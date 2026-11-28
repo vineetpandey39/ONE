@@ -17,7 +17,7 @@ STYLE = {
               'Correct Nirmala UI shaping; no AI lettering',
               'No invented view counts, scripture claims or duration badges',
               'Inspect at 320x180 before upload; retain title safe space',
-              'Shorts use portrait crop and a truthful curiosity hook, never PART labels'],
+              'Shorts use portrait crop and truthful retention hooks; never generic PART labels'],
 }
 
 def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks):
@@ -46,20 +46,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks):
     <div class="brand">SHLOKA BY SHLOKA</div><div class="copy"><div class="title">{title}</div>
     <div class="sub">{escape(subtitle)}</div></div></html>'''
     files=[]
-    cards=cards_module(config)
-    # A lost CUDA/NVIDIA device can also break Chrome's screenshot compositor.
-    # Thumbnail typography still needs Chromium shaping, so launch this scoped
-    # renderer with software compositing rather than degrading Hindi to Pillow.
-    def software_chromium(pw):
-        errors=[]
-        for channel in ('chrome','msedge'):
-            try:
-                return pw.chromium.launch(channel=channel,args=['--disable-gpu','--disable-gpu-compositing'])
-            except Exception as exc:
-                errors.append(f'{channel}: {str(exc).splitlines()[0]}')
-        raise RuntimeError('No software Chromium renderer: '+' | '.join(errors))
-    cards.launch_chromium=software_chromium
-    with cards.CardRenderer() as r:
+    with cards_module(config).CardRenderer() as r:
         p=r.page
         def capture(name, markup, w, h):
             p.set_viewport_size({'width':w,'height':h});p.set_content(markup);p.evaluate('document.fonts.ready')
@@ -78,13 +65,13 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks):
             title_size=130 if long_title else 166
             portrait=f'''<html lang="hi"><meta charset="utf-8"><style>{common}
             html,body{{width:1080px;height:1920px}}
-            .art{{position:absolute;inset:0;background:url('{art}') 30% top/auto 1920px no-repeat}}
-            .shade{{position:absolute;inset:0;background:linear-gradient(0deg,#03284ef2 0%,#03284ecc 27%,transparent 64%)}}
-            .part{{position:absolute;left:55px;right:55px;top:105px;padding:18px 28px;border:3px solid #ffdc62;border-radius:20px;background:linear-gradient(120deg,#7822b7ee,#bb216cee);font-family:'Nirmala UI';font-size:62px;font-weight:900;line-height:1.35;color:#ffe475;text-align:center}}
+            .art{{position:absolute;inset:0;background:url('{art}') 35% top/auto 1480px no-repeat}}
+            .shade{{position:absolute;inset:0;background:linear-gradient(0deg,#03284e 0%,#03284ef5 20%,transparent 55%)}}
+            .retention{{position:absolute;left:55px;right:55px;top:420px;padding:16px 24px;border:3px solid #ffdc62;border-radius:20px;background:linear-gradient(120deg,#052c60e8,#7a236ee8);font:800 54px 'Nirmala UI';text-align:center;color:#ffe475;text-shadow:0 3px 8px #000}}
             .copy{{position:absolute;left:45px;right:45px;top:{copy_top}px;text-align:center}}
             .title{{font-size:{title_size}px;line-height:1.3}}.hook{{font:600 48px 'Nirmala UI';color:white;line-height:1.6;margin-top:24px}}
             .brand{{font-size:26px;margin-top:50px}}
-            </style><div class="art"></div><div class="shade"></div><div class="part">{escape(hook)}</div>
+            </style><div class="art"></div><div class="shade"></div><div class="retention">{escape(hook)}</div>
             <div class="copy"><div class="title">{portrait_title}</div>
             <div class="brand">SHLOKA BY SHLOKA</div></div></html>'''
             capture(f'short-{n}-thumbnail-golden-blue-v2',portrait,1080,1920)

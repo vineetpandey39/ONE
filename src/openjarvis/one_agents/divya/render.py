@@ -21,12 +21,12 @@ CANVAS = r'''(preset) => {
  const beat=0.5+0.5*Math.sin(t*Math.PI*2*p.bpm/60);ctx.globalCompositeOperation='screen';
  // Slow radial rays and bloom; the beat contribution is deliberately subtle.
  let halo=ctx.createRadialGradient(960,390,5,960,390,440);halo.addColorStop(0,p.color+'24');halo.addColorStop(.3,p.color+'0e');halo.addColorStop(1,p.color+'00');ctx.fillStyle=halo;ctx.fillRect(0,0,1920,1080);
- ctx.save();ctx.translate(960,390);ctx.rotate(.018*t);
+ ctx.save();ctx.translate(960,390);ctx.rotate(.065*t);
  for(let j=0;j<9;j++){ctx.rotate(Math.PI*2/9);ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-85,1200);ctx.lineTo(85,1200);ctx.closePath();let g=ctx.createLinearGradient(0,0,0,1200);g.addColorStop(0,p.color+'00');g.addColorStop(.6,p.color+'08');g.addColorStop(1,p.color+'00');ctx.fillStyle=g;ctx.fill();}ctx.restore();
  // Deterministic particles at different velocities create depth without changing deity anatomy.
- for(let i=0;i<76;i++){let x=(i*137.508+35*Math.sin(t*.15+i))%1920;let y=1080-((i*83.1+t*(12+(i%7)*3))%1200);let r=1+(i%4);ctx.globalAlpha=.22+.12*Math.sin(t+i);ctx.shadowBlur=12;ctx.shadowColor=p.accent;ctx.fillStyle=p.accent;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}ctx.shadowBlur=0;ctx.globalAlpha=1;
+ for(let i=0;i<108;i++){let depth=1+(i%3)*.7;let x=(i*137.508+65*Math.sin(t*.4+i))%1920;let y=1080-((i*83.1+t*(28+(i%7)*5)*depth)%1200);let r=(1+(i%4))*depth;ctx.globalAlpha=.30+.18*Math.sin(t+i);ctx.shadowBlur=15;ctx.shadowColor=p.accent;ctx.fillStyle=p.accent;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}ctx.shadowBlur=0;ctx.globalAlpha=1;
  // Drifting fog across the lower landscape, never opaque over the face.
- for(let i=0;i<5;i++){let x=(i*520+t*13)%2500-200;let g=ctx.createRadialGradient(x,940,20,x,940,420);g.addColorStop(0,'rgba(170,205,230,'+p.fog+')');g.addColorStop(1,'rgba(170,205,230,0)');ctx.fillStyle=g;ctx.fillRect(0,600,1920,480);}
+ for(let i=0;i<5;i++){let x=(i*520+t*65)%2500-200;let g=ctx.createRadialGradient(x,940+50*Math.sin(t*.5+i),20,x,940,420);g.addColorStop(0,'rgba(170,205,230,'+Math.min(.25,p.fog*1.8)+')');g.addColorStop(1,'rgba(170,205,230,0)');ctx.fillStyle=g;ctx.fillRect(0,600,1920,480);}
  if(p.petals){for(let i=0;i<18;i++){ctx.save();let x=(i*177+t*(10+i%5))%2020-50,y=(i*93+t*20)%1180-50;ctx.translate(x,y);ctx.rotate(t*.4+i);ctx.globalAlpha=.28;ctx.fillStyle=p.accent;ctx.beginPath();ctx.ellipse(0,0,4,13,0,0,Math.PI*2);ctx.fill();ctx.restore();}}
  // A single low-opacity distant lightning trace per 12 seconds; no strobe.
  if(p.lightning && t%12>8 && t%12<8.35){ctx.globalAlpha=.12*Math.sin((t%12-8)/.35*Math.PI);ctx.strokeStyle=p.color;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(1540,50);ctx.lineTo(1505,185);ctx.lineTo(1530,170);ctx.lineTo(1485,320);ctx.stroke();ctx.globalAlpha=1;}
@@ -47,7 +47,10 @@ def render_scene(root, config, mission, scene, target, seconds, preview_mode=Fal
     preset=PRESETS[mission['preset']]
     # Pure camera movement over the still. Optional depth mattes are not fabricated.
     frames=round(seconds*30)
-    camera=f"[0:v]scale=2400:1350:force_original_aspect_ratio=increase,crop=2400:1350,zoompan=z='1.04+0.035*on/{frames}':x='iw/2-iw/zoom/2+12*sin(on/{frames}*PI)':y='ih/2-ih/zoom/2':d={frames}:s=1920x1080:fps=30,setsar=1,fade=t=in:d=0.7,fade=t=out:st={max(0,seconds-.7)}:d=0.7[base]"
+    zoom=f'1.04+0.20*on/{frames}' if preview_mode else f'1.04+0.12*on/{frames}'
+    if scene['id'].endswith('02'):
+        zoom=f'1.24-0.18*on/{frames}'
+    camera=f"[0:v]scale=2880:1620:force_original_aspect_ratio=increase,crop=2880:1620,zoompan=z='{zoom}':x='iw/2-iw/zoom/2+35*sin(on/{frames}*PI)':y='ih/2-ih/zoom/2':d={frames}:s=1920x1080:fps=30,setsar=1,fade=t=in:d=0.3,fade=t=out:st={max(0,seconds-.3)}:d=0.3[base]"
     cards=cards_module(config)
     with cards.CardRenderer() as renderer:
         original_build=renderer._build
@@ -74,7 +77,8 @@ def loudness(path):
     return json.loads(match.group())
 
 def mix(root, mission):
-    source=root/'audio/composition.mp3'
+    from .core import selected_music
+    source=selected_music(root)
     binding={'audio_sha256':digest(source),'lyrics_sha256':fingerprint(mission['lyrics'])}
     review=require_review(root,'music-and-pronunciation',binding)
     if review.get('pronunciation_verified') is not True or review.get('lyrics_match_verified') is not True:
@@ -181,9 +185,18 @@ def package(root, mission):
     return {'files':[str(target)],'status':'PILOT_REVIEWED'}
 
 def preview(root, config, mission):
-    target=root/'preview/shiva-visual-preview.mp4';target.parent.mkdir(parents=True,exist_ok=True)
-    receipt=render_scene(root,config,mission,mission['scenes'][0],target,6,True)
-    still=root/'preview/shiva-preview.jpg'
-    _run(['ffmpeg','-y','-v','error','-ss','3','-i',str(target),'-frames:v','1','-q:v','2',str(still)])
-    write(root/'preview/receipt.json',{'status':'VISUAL_ONLY_NOT_MUSIC_PILOT',**receipt,'audio':False,'paid_generation_usd':0})
-    return {'status':'VISUAL_ONLY_NOT_MUSIC_PILOT','files':[str(target),str(still),str(root/'preview/receipt.json')]}
+    folder=root/'preview/v2';folder.mkdir(parents=True,exist_ok=True)
+    target=folder/'shiva-motion-study-SILENT.mp4'
+    receipts=[]
+    for i,scene in enumerate(mission['scenes'],1):
+        print(f'Rendering motion study shot {i}/3',flush=True)
+        receipts.append(render_scene(root,config,mission,scene,folder/f'shot-{i}.mp4',4,True))
+    listing=folder/'concat.txt'
+    listing.write_text("file 'shot-1.mp4'\nfile 'shot-2.mp4'\nfile 'shot-3.mp4'\n",encoding='utf-8')
+    _run(['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(listing),'-c','copy','-movflags','+faststart',str(target)])
+    _run(['ffmpeg','-v','error','-xerror','-i',str(target),'-f','null','-'])
+    still=folder/'shiva-motion-study.jpg'
+    _run(['ffmpeg','-y','-v','error','-ss','6','-i',str(target),'-frames:v','1','-q:v','2',str(still)])
+    write(folder/'receipt.json',{'status':'INTERNAL_SILENT_MOTION_STUDY_NOT_DELIVERY','shots':receipts,'audio':False,'paid_generation_usd':0,
+          'duration_seconds':12,'limitations':['Still-image camera animation and atmospheric overlays, not animated deity limbs','No song available; do not present as a finished pilot']})
+    return {'status':'INTERNAL_SILENT_MOTION_STUDY_NOT_DELIVERY','files':[str(target),str(still),str(folder/'receipt.json')]}

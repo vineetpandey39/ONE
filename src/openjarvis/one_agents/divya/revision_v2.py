@@ -11,9 +11,14 @@ from openjarvis.one_agents.chandan_render import _run,_probe,_ffmpeg_env,_timest
 class Revision(Motion):
     def __init__(self,root,brand_label='D I V Y A'):
         self.brand_label=brand_label
-        self.mission=read(root/'mission.json')
+        self.atlas={}
+        for item in read(root/'edit/v2/caption-atlas.json'):
+            tile=cv2.imread(str(root/item['file']),cv2.IMREAD_UNCHANGED)
+            self.atlas[item['text']]=tile
+        mission=read(root/'mission.json')
+        self.short_hook_overlays=mission.get('short_hook_overlays',[])
         treatments=('petals','rays','mist','stars','flame','rays','petals','mist')
-        for index,scene in enumerate(self.mission['scenes']):
+        for index,scene in enumerate(mission['scenes']):
             scene.setdefault('motion_treatment',treatments[index%len(treatments)])
             prompt=scene.get('prompt','').casefold()
             if any(name in prompt for name in ('krishna portrait','vishnu presence','krishna and radha')):
@@ -22,17 +27,13 @@ class Revision(Motion):
                 scene.setdefault('portrait_focus_x',.36)
             else:
                 scene.setdefault('portrait_focus_x',.5)
-        self.atlas={}
-        for item in read(root/'edit/v2/caption-atlas.json'):
-            tile=cv2.imread(str(root/item['file']),cv2.IMREAD_UNCHANGED)
-            self.atlas[item['text']]=tile
-        super().__init__(root,self.mission,read(root/'edit/v2/caption-cues.json'))
-        self.portrait_scenes=self.mission['scenes']
+        super().__init__(root,mission,read(root/'edit/v2/caption-cues.json'))
+        self.portrait_scenes=mission['scenes']
         self.profile=read(root/'edit/v2/editorial-profile.json') if (root/'edit/v2/editorial-profile.json').exists() else None
         if root.name!='shiva-pilot' and not self.profile:
             from .core import Blocked
             raise Blocked('New missions require a reviewed editorial profile; pilot defaults are forbidden')
-        self.display_title=self.mission.get('display_title','भक्ति संगीत')
+        self.display_title=read(root/'mission.json').get('display_title','शिव शरण')
         if self.profile:
             from .core import artifact, Blocked
             self.bank=[artifact(root,s['image']) for s in read(root/'mission.json')['scenes']]
@@ -167,51 +168,28 @@ class Revision(Motion):
         if t<6.4 and not current:self.paste_text(frame,self.display_title,1400,1000)
         if self.brand_label:
             cv2.putText(frame,self.brand_label,(55,100),cv2.FONT_HERSHEY_SIMPLEX,.8,(220,225,232),1,cv2.LINE_AA)
-        short=getattr(self,'active_short',None)
-        if short:
-            offset=t-float(short['start'])
-            hook=next((item for item in short.get('hook_overlays',[])
-                       if float(item['start_offset'])<=offset<float(item['end_offset'])),None)
+        short_number=getattr(self,'active_short_number',None)
+        short_start=getattr(self,'active_short_start',None)
+        if short_number and short_start is not None and short_number<=len(self.short_hook_overlays):
+            elapsed=t-short_start
+            pair=self.short_hook_overlays[short_number-1]
+            hook=pair[0] if 0<=elapsed<5 else pair[1] if 5<=elapsed<10 else None
             if hook:
-                edge=min(offset-float(hook['start_offset']),float(hook['end_offset'])-offset)
-                opacity=min(1.0,max(0.0,edge*5.0))
-                # A lower-middle glass panel preserves the deity face and keeps
-                # the first ten seconds legible on the Shorts action-button UI.
-                panel=frame[1050:1275,40:1040]
-                panel[:]=(panel*(1-.62*opacity)).astype(np.uint8)
-                cv2.rectangle(frame,(40,1050),(1040,1275),(70,195,246),3,cv2.LINE_AA)
-                self.paste_text(frame,hook['text'],1065,1000,opacity)
+                panel=frame[970:1210].copy()
+                panel=(panel*.38).astype(np.uint8)
+                frame[970:1210]=panel
+                cv2.rectangle(frame,(55,970),(1025,1210),(60,210,255),3)
+                self.paste_text(frame,hook,1000,900,min(1,elapsed*5,(10-elapsed)*5))
         return frame
 
 def frame_sequence(fn,start,count):
     """Bound frame buffers and CPU workers inside the one admitted render job."""
-    # A 1080p frame passes through several float32 working buffers.  Keeping
-    # twelve frames in flight can exhaust RAM when the production tower is
-    # also hosting models and Chrome sessions.  The environment override lets
-    # an idle tower scale up, while the safe default remains resumable.
-    import os
-    batch=max(1,int(os.environ.get('DIVYA_RENDER_FRAME_BATCH','2')))
-    workers=max(1,min(batch,int(os.environ.get('DIVYA_RENDER_WORKERS','2'))))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for offset in range(0,count,batch):
-            yield from pool.map(fn,(start+n/30 for n in range(offset,min(count,offset+batch))))
-
-_NVENC_AVAILABLE=None
-
-def _encoder_args():
-    """Use installed NVENC when healthy, otherwise retain a local CPU path."""
-    global _NVENC_AVAILABLE
-    if _NVENC_AVAILABLE is None:
-        probe=['ffmpeg','-y','-v','error','-f','lavfi','-i','color=s=64x64:d=0.04',
-               '-frames:v','1','-c:v','h264_nvenc','-f','null','-']
-        _NVENC_AVAILABLE=subprocess.run(probe,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                                        env=_ffmpeg_env(probe)).returncode==0
-    if _NVENC_AVAILABLE:
-        return ['-c:v','h264_nvenc','-preset','p5','-cq','19','-b:v','0']
-    return ['-c:v','libx264','-preset','fast','-crf','19']
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for offset in range(0,count,12):
+            yield from pool.map(fn,(start+n/30 for n in range(offset,min(count,offset+12))))
 
 def encode_frames(target,width,height,frames,seconds,log):
-    cmd=['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{width}x{height}','-r','30','-i','-','-an','-t',f'{seconds:.6f}',*_encoder_args(),'-pix_fmt','yuv420p','-movflags','+faststart',str(target)]
+    cmd=['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{width}x{height}','-r','30','-i','-','-an','-t',f'{seconds:.6f}','-c:v','h264_nvenc','-preset','p5','-cq','19','-b:v','0','-pix_fmt','yuv420p','-movflags','+faststart',str(target)]
     with log.open('a') as err:
         proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=err,env=_ffmpeg_env(cmd))
         try:
@@ -226,22 +204,22 @@ def main():
     from .release_quality import require_no_hold
     require_no_hold(root)
     out=root/('edit/unbranded' if args.unbranded else 'edit/v2');out.mkdir(parents=True,exist_ok=True);motion=Revision(root,'' if args.unbranded else 'D I V Y A');beatmap=read(root/'edit/v2/beat-map.json')
-    write(out/'scene-manifest.json',{'distinct_images':len(motion.bank),'shots':[{'start':a,'end':b,'asset':str(motion.bank[i]),'sha256':digest(motion.bank[i])} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'source_music':digest(root/'audio/composition.mp3'),'additional_music_credits':0})
+    from .core import selected_music
+    music=selected_music(root)
+    write(out/'scene-manifest.json',{'distinct_images':len(motion.bank),'shots':[{'start':a,'end':b,'asset':str(motion.bank[i]),'sha256':digest(motion.bank[i])} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'source_music':digest(music),'additional_music_credits':0})
     for t in [3,9,20,27,34,40,49,60,80,92,130,160]:
         if t<motion.duration:cv2.imwrite(str(out/f'proof-{t:03}.jpg'),motion.frame(t))
     cv2.imwrite(str(out/'portrait-proof.jpg'),motion.portrait(min(52,motion.duration/2)))
     if args.proof:return
     # New renders must use the measured vocal-first plan; historic exports stay intact.
-    from .shorts_policy import validate_cut, validate_retention_hooks
+    from .shorts_policy import validate_cut
     from .core import Blocked
     plan_path=root/'edit/v2/vocals-first-plan.json'
     if not plan_path.exists():raise Blocked('RAAG shorts_plan required before rendering')
     plan=read(plan_path)
-    if plan.get('source_sha256')!=digest(root/'audio/composition.mp3') or plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
+    if plan.get('source_sha256')!=digest(music) or plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
         raise Blocked('Vocal-first plan is stale')
-    for cut in plan['shorts']:
-        validate_cut(cut,motion.cues,plan['beats'],float(_probe(root/'audio/composition.mp3')['format']['duration']))
-        validate_retention_hooks(cut)
+    for cut in plan['shorts']:validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
     beatmap=plan
     signature=fingerprint({'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
     chunks=out/'chunks';chunks.mkdir(exist_ok=True);paths=[]
@@ -260,7 +238,8 @@ def main():
     elif not target.exists():raise Blocked('Existing long-form required for Shorts-only correction')
     outputs=[target]
     for short_number,short in enumerate(beatmap['shorts'],1):
-        motion.active_short=short
+        motion.active_short_number=short_number
+        motion.active_short_start=short['start']
         start=short['start'];end=short['end'];duration=end-start
         silent=out/(short['id']+'-silent.mp4');dest=out/(short['id']+'-v2.mp4')
         print(f"Rendering {short['id']} musical excerpt {start:.3f}–{end:.3f}",flush=True)
@@ -283,11 +262,7 @@ def main():
         reports.append({'path':str(p),'duration':info['format']['duration'],'sha256':digest(p),'loudness':level,'full_decode':'PASS','av_motion_qa':audit(p,portrait=p!=target)})
     thumb=motion.images[1].copy();thumb[810:1080]=(thumb[810:1080]*.18).astype(np.uint8)
     motion.paste_text(thumb,motion.display_title,820,1680)
-    devotional_label=(f"{str(motion.mission.get('deity') or 'DEVOTIONAL').upper()} AARTI"
-                      if motion.mission.get('composition_type')=='traditional_aarti' else
-                      f"{str(motion.mission.get('deity') or 'DEVOTIONAL').upper()} DEVOTIONAL")
-    cv2.putText(thumb,('D I V Y A  |  ' if motion.brand_label else '')+devotional_label,
-                (635,1045),cv2.FONT_HERSHEY_SIMPLEX,.7,(225,230,238),1,cv2.LINE_AA)
+    cv2.putText(thumb,('D I V Y A  |  ' if motion.brand_label else '')+'ORIGINAL SHIVA BHAJAN',(635,1045),cv2.FONT_HERSHEY_SIMPLEX,.7,(225,230,238),1,cv2.LINE_AA)
     cv2.imwrite(str(out/'thumbnail-v2.jpg'),cv2.resize(thumb,(1280,720)))
     (out/'lyrics.hi.srt').write_text('\n\n'.join(f"{i}\n{_timestamp(c['start'],True)} --> {_timestamp(c['end'],True)}\n{c['text']}" for i,c in enumerate(motion.cues,1))+'\n',encoding='utf-8')
     approval_path=root/'reviews/user-pronunciation-approval.json'

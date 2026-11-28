@@ -24,9 +24,7 @@ def shot_plan(scenes,beats,duration):
         import math
         # Encoders commonly report a few milliseconds beyond the requested
         # duration; do not demand an extra scene for that container padding.
-        # Permit a final sub-shot remainder instead of demanding a whole new
-        # approved image for only a couple of seconds beyond a 20s boundary.
-        minimum=max(6, math.floor(duration/20))
+        minimum=math.ceil(max(0.0,duration-0.1)/20)
         if len(set(s['image'] for s in scenes))<minimum:
             raise Blocked(f'Long-form requires at least {minimum} distinct narrative scene assets')
         if len(set(s.get('motion_treatment') for s in scenes)-{None})<4:
@@ -76,7 +74,8 @@ def prepare(root, draft=False):
         validate_cues(cs,duration,lyric_fragments(m['lyrics']))
         require_review(root,'lyric-timing',{'audio_sha256':digest(audio),'cues':cs})
     beatmap=read(root/'edit/v2/beat-map.json')
-    if beatmap['source_sha256']!=digest(root/'audio/composition.mp3'):raise Blocked('Stale beats')
+    from .core import selected_music
+    if beatmap['source_sha256']!=digest(selected_music(root)):raise Blocked('Stale beats')
     images=[]
     for scene in m['scenes']:
         p=artifact(root,scene['image'])
@@ -84,23 +83,20 @@ def prepare(root, draft=False):
         if not draft:require_review(root,'image-'+scene['id'],{'image_sha256':digest(p),'prompt':scene['prompt']})
         images.append(digest(p))
     import math
-    minimum=max(6,math.floor(duration/20)) if duration>=300 else 6
+    minimum=max(6,math.ceil(max(0.0,duration-0.1)/20)) if duration>=300 else 6
     if len(set(images))<minimum:raise Blocked(f'{minimum} distinct image hashes required, not duplicate files')
     profile={'duration':duration,'review_status':'DRAFT_UNREVIEWED' if draft else 'REVIEWED','title':m['display_title'],'shots':shot_plan(m['scenes'],beatmap['beats'],duration),
              'audio_sha256':digest(audio),'image_sha256':images,
              'camera_modes':[s.get('camera_mode','motion') for s in m['scenes']]}
     write(root/'edit/v2/editorial-profile.json',profile)
     write(root/'edit/v2/caption-cues.json',cs)
-    from .shorts_policy import plan
-    result=plan(root)
-    hook_texts={hook['text'] for short in result['shorts'] for hook in short['hook_overlays']}
     atlas=[]
     with cards_module(config).CardRenderer() as r:
         p=r.page
         p.set_content('''<html lang="hi"><meta charset="utf-8"><style>html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;align-items:center;justify-content:center;font-family:"Nirmala UI";font-size:64px;line-height:1.7;color:#fff3d6;white-space:nowrap}</style><div id="tile"></div></html>''')
-        for n,text in enumerate(dict.fromkeys([c['text'] for c in cs]+[m['display_title']]+sorted(hook_texts))):
+        hook_texts=[text for pair in m.get('short_hook_overlays',[]) for text in pair]
+        for n,text in enumerate(dict.fromkeys([c['text'] for c in cs]+[m['display_title']]+hook_texts)):
             p.locator('#tile').evaluate('(el,text)=>el.textContent=text',text)
-            p.locator('#tile').evaluate('(el,isHook)=>{el.style.fontSize=isHook?"92px":"64px";el.style.fontWeight=isHook?"800":"400"}',text in hook_texts)
             p.evaluate('document.fonts.ready')
             if p.locator('#tile').evaluate('(el)=>el.scrollWidth>el.clientWidth'):
                 raise Blocked('Hindi caption too long; split at measured word boundary')
@@ -108,4 +104,6 @@ def prepare(root, draft=False):
             p.locator('#tile').screenshot(path=str(path),omit_background=True)
             atlas.append({'text':text,'file':str(path.relative_to(root)),'sha256':digest(path),'renderer':'Chromium complex-script shaping'})
     write(root/'edit/v2/caption-atlas.json',atlas)
+    from .shorts_policy import plan
+    result=plan(root)
     return {'status':'REVIEW_READY','files':[str(root/'edit/v2/editorial-profile.json'),str(root/'edit/v2/caption-atlas.json')]+result['files']}

@@ -31,15 +31,36 @@ def fit_scene(image,width=W,height=H):
     return back
 
 def master(root):
-    src=root/'audio/composition.mp3'; dst=root/'audio/master.wav'
+    from .core import selected_music
+    src=selected_music(root); dst=root/'audio/master.wav'
     measure=loudness(src)
     if not math.isfinite(float(measure['input_i'])): raise ValueError('Silent music')
     chain=f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I={measure['input_i']}:measured_TP={measure['input_tp']}:measured_LRA={measure['input_lra']}:measured_thresh={measure['input_thresh']}:offset={measure['target_offset']}:linear=true"
     _run(['ffmpeg','-y','-v','error','-i',str(src),'-af',chain,'-ar','48000','-ac','2','-c:a','pcm_s24le',str(dst)])
-    write(root/'audio/mastering.json',{'source_sha256':digest(src),'before':measure,'after':loudness(dst),'human_pronunciation_review':'PENDING','additional_credits':0})
+    write(root/'audio/mastering.json',{'source':str(src),'source_sha256':digest(src),'before':measure,'after':loudness(dst),'human_pronunciation_review':'PENDING','additional_credits':0})
 
 def cues(root,mission):
     data=read(root/'audio/local-transcript.json'); result=[]
+    segments=[s for s in data['segments'] if s.get('text','').strip()]
+    # For a complete production song, preserve the approved spelling while using
+    # one measured ASR segment per authored occurrence. This remains a draft gate:
+    # it does not claim pronunciation or word-level human verification.
+    if len(segments)==len(mission['lyrics']):
+        result=[{'start':float(s['start']),'end':float(s['end']),'text':line,
+                 'timing_source':'local_faster_whisper'}
+                for s,line in zip(segments,mission['lyrics'])]
+    else:
+        result=_legacy_pilot_cues(data,mission)
+    for previous,current in zip(result,result[1:]):
+        previous['end']=min(previous['end'],current['start'])
+    write(root/'lyrics-cues.json',result)
+    write(root/'edit/lyric-timing-review.json',{'human_verified':False,'source':'Local ASR measured timestamps; approved lyric spelling retained','cues':result,'warning':'ASR-derived timing and sung pronunciation require listening review; not certified pronunciation'})
+    srt='\n\n'.join(f"{i}\n{_timestamp(c['start'],True)} --> {_timestamp(c['end'],True)}\n{c['text']}" for i,c in enumerate(result,1))+'\n'
+    (root/'edit/lyrics.hi.srt').write_text(srt,encoding='utf-8')
+    return result
+
+def _legacy_pilot_cues(data,mission):
+    result=[]
     for s in data['segments']:
         text=s['text'].strip()
         matches=[i for i,k in enumerate(['नील','करुणा','पर्वत','शरण']) if k in text]
@@ -50,11 +71,6 @@ def cues(root,mission):
         if i==3: parts=['हे शिव शंकर, शरण तुम्हारी','प्रेम के गीत सुनाएँ']
         if pivot and len(parts)==2:
             result.extend([{'start':s['start'],'end':pivot,'text':parts[0].strip(),'timing_source':'local_faster_whisper'}, {'start':pivot,'end':s['end']+.25,'text':parts[1].strip()+'।','timing_source':'local_faster_whisper'}])
-    for previous,current in zip(result,result[1:]):
-        previous['end']=min(previous['end'],current['start'])
-    write(root/'edit/lyric-timing-review.json',{'human_verified':False,'source':'Local ASR measured timestamps; approved lyric spelling retained','cues':result,'warning':'ASR disagreement on शांति, पग, final refrain and possible outro hallucination needs listening review; not certified pronunciation'})
-    srt='\n\n'.join(f"{i}\n{_timestamp(c['start'],True)} --> {_timestamp(c['end'],True)}\n{c['text']}" for i,c in enumerate(result,1))+'\n'
-    (root/'edit/lyrics.hi.srt').write_text(srt,encoding='utf-8')
     return result
 
 class Motion:
@@ -148,7 +164,8 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--test',action='store_true');args=ap.parse_args()
     root=args.root.resolve();out=root/'edit';out.mkdir(exist_ok=True);mission=read(root/'mission.json')
     master(root); lyriccues=cues(root,mission); motion=Motion(root,mission,lyriccues)
-    write(out/'scene-manifest-local.json',{'shots':[{'start':a,'end':b,'image':mission['scenes'][i]['image']} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'effects':['camera push/pull/pan','foreground edge parallax','animated fog','drifting particles','rotating light shafts','measured audio RMS glow','cross dissolves'],'character_animation':False,'source_audio_sha256':digest(root/'audio/composition.mp3')})
+    from .core import selected_music
+    write(out/'scene-manifest-local.json',{'shots':[{'start':a,'end':b,'image':mission['scenes'][i]['image']} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'effects':['camera push/pull/pan','foreground edge parallax','animated fog','drifting particles','rotating light shafts','measured audio RMS glow','cross dissolves'],'character_animation':False,'source_audio_sha256':digest(selected_music(root))})
     duration=12 if args.test else 180;target=out/('motion-test.mp4' if args.test else 'shiva-sharan-final-review.mp4')
     chunks=out/'local-chunks';chunks.mkdir(exist_ok=True)
     signature=fingerprint({'code':digest(Path(__file__)),'audio':digest(root/'audio/master.wav'),'cues':lyriccues,'images':[digest(root/s['image']) for s in mission['scenes']]})

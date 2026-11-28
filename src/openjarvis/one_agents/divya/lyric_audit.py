@@ -2,7 +2,7 @@
 import re
 import unicodedata
 from difflib import SequenceMatcher
-from .core import Blocked, read, write, digest
+from .core import read, write, digest
 
 
 def tokens(text):
@@ -48,10 +48,6 @@ def occurrence_audit(mission,transcript):
 
 
 def audit(root):
-    missing=[str(path.relative_to(root)) for path in
-             (root/'audio/composition.mp3',root/'audio/local-transcript.json') if not path.is_file()]
-    if missing:
-        raise Blocked('Post-audio lyric audit requires: '+', '.join(missing))
     transcript=read(root/'audio/local-transcript.json')
     mission=read(root/'mission.json');lines=mission['lyrics']
     findings=[]
@@ -62,7 +58,8 @@ def audit(root):
         findings.append({'start':seg['start'],'end':seg['end'],'asr':observed,
                          'candidate_lyric':candidate,'differences':compare(candidate,observed),
                          'status':'LISTENING_REQUIRED','candidate_is_not_verified_alignment':True})
-    result={'status':'REVIEW_REQUIRED','audio_sha256':digest(root/'audio/composition.mp3'),
+    from .core import selected_music
+    result={'status':'REVIEW_REQUIRED','audio_sha256':digest(selected_music(root)),
             'transcript_sha256':digest(root/'audio/local-transcript.json'),
             'limitations':'ASR errors and segment boundaries can create false discrepancies. No pronunciation approval inferred.',
             'segments':findings,'captions_modified':False,'full_song':occurrence_audit(mission,transcript)}

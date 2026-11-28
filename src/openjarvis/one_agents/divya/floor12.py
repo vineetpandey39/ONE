@@ -12,7 +12,7 @@ BRAND='shloka_by_shloka'
 CHANNEL='UCBT4mvZShb768lDFc6NcUvw'
 ROLES={'naad':'Production coordination and package QA','raag':'Lyrics, music direction and existing audio audit','alankaar':'Consistent imagery, local animation, captions and Shorts'}
 ROLES.update(ares='Shloka Unicode-safe metadata',lyra='Shloka verified local package')
-ROLES['echo']='Channel-bound publisher preflight, private delivery and read-only channel counters'
+ROLES['echo']='Channel-bound publisher preflight and read-only channel counters'
 
 def _run_local(job):
     payload=json.loads(job.get('task') or '{}')
@@ -30,8 +30,8 @@ def _run_local(job):
     allowed['alankaar'].add('prepare_draft')
     allowed['alankaar'].add('reframe_shorts')
     allowed.update(ares={'metadata'},lyra={'assemble'})
-    allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
-    allowed['raag'].update({'lyric_audit','songwriting_audit'})
+    allowed['echo']={'publisher_preflight','analytics'}
+    allowed['raag'].add('lyric_audit')
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
     journal=Journal(root)
@@ -42,12 +42,9 @@ def _run_local(job):
             result={'status':'BLOCKED' if hold and hold.get('active') is not False else 'READY',
                     'release_hold':hold,'youtube_changes':remote_status(root),
                     'stages':journal.data.get('stages',{}),'render_qa':read(root/'edit/unbranded/qa.json') if (root/'edit/unbranded/qa.json').is_file() else None}
-        elif action in {'publisher_preflight','private_upload','public_release','analytics'}:
-            from .publishing import preflight,upload_private,release_public,analytics
-            if action=='publisher_preflight':result=preflight(root)
-            elif action=='private_upload':result=upload_private(root,private_upload_authorized=payload.get('private_upload_authorized') is True)
-            elif action=='public_release':result=release_public(root,public_release_authorized=payload.get('public_release_authorized') is True)
-            else:result=analytics(root)
+        elif action in {'publisher_preflight','analytics'}:
+            from .publishing import preflight,analytics
+            result=(preflight if action=='publisher_preflight' else analytics)(root)
         elif action in {'prepare_edit','prepare_draft'}:
             from .editorial import prepare
             result=prepare(root,draft=action=='prepare_draft')
@@ -60,11 +57,13 @@ def _run_local(job):
         elif action=='shorts_qa':
             from .shorts_policy import validate_cut
             from .render import _probe
+            from .core import selected_music
             beatmap=read(root/'edit/v2/vocals-first-plan.json')
             cues=read(root/'edit/v2/caption-cues.json')
-            if beatmap.get('source_sha256')!=digest(root/'audio/composition.mp3') or beatmap.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
+            music=selected_music(root)
+            if beatmap.get('source_sha256')!=digest(music) or beatmap.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
                 raise Blocked('Shorts plan is stale')
-            duration=float(_probe(root/'audio/composition.mp3')['format']['duration'])
+            duration=float(_probe(music)['format']['duration'])
             result={'status':'PASS','cuts':[validate_cut(c,cues,beatmap['beats'],duration) for c in beatmap['shorts']]}
         elif action=='scripture':
             from .worker import scripture, lyrics_binding
@@ -73,13 +72,10 @@ def _run_local(job):
         elif action=='lyric_audit':
             from .lyric_audit import audit
             result=audit(root)
-        elif action=='songwriting_audit':
-            from .songwriting import audit
-            mission=read(root/'mission.json')
-            result=audit(root,mission)
         elif action=='audio_audit':
             from .render import _probe
-            p=root/'audio/composition.mp3'
+            from .core import selected_music
+            p=selected_music(root)
             result={'status':'PASS','source_sha256':digest(p),'probe':_probe(p),'music_regenerated':False}
         elif action=='short_labels':
             from .short_labels import label_shorts
@@ -218,13 +214,9 @@ def run_job(job):
 
 
 def head_job(job,enqueue):
-    raw=json.loads(job.get('task') or '{}')
-    if raw.get('brand')==BRAND and raw.get('action')=='daily_commission':
-        from .autonomy import commission_daily
-        return commission_daily(job,enqueue)
     payload=bound_payload(job)
     action=payload.get('action','status')
-    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
+    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','audio_audit':'raag','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad'}.get(action)
     seat=seat or {'lyric_audit':'raag','publisher_preflight':'echo','analytics':'echo','prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra','package_pipeline':'alankaar'}.get(action)
     if not seat:raise ValueError('Unknown devotional action')
     follow=handoff(job,payload,seat,enqueue)

@@ -31,10 +31,31 @@ def digest(path):
     return _sha(Path(path))
 
 def artifact(root, relative):
-    path = (Path(root) / relative).resolve()
-    if not path.is_relative_to(Path(root).resolve()):
+    # Validate the lexical workspace path before resolving a reviewed junction.
+    # Production media may live on a larger local volume while remaining mounted
+    # under the mission root; resolving first would incorrectly reject it.
+    root = Path(root).absolute()
+    lexical = Path(os.path.abspath(Path(root) / relative))
+    if not lexical.is_relative_to(root):
         raise ValueError('Artifact path escapes DIVYA mission')
-    return path
+    return lexical
+
+def selected_music(root):
+    """Return an audited local cleanup when present, otherwise the immutable provider source."""
+    root = Path(root)
+    original = root/'audio/composition.mp3'
+    receipt_path = root/'runtime/local-audio-cleanup.json'
+    if not receipt_path.exists():
+        return original
+    receipt = read(receipt_path)
+    if receipt.get('source_immutable') is not True or receipt.get('additional_music_credits') != 0:
+        raise Blocked('Local audio cleanup receipt is invalid')
+    if receipt.get('source_sha256') != digest(original):
+        raise Blocked('Local audio cleanup source is stale')
+    cleaned = Path(receipt.get('output', ''))
+    if not cleaned.is_file() or receipt.get('output_sha256') != digest(cleaned):
+        raise Blocked('Local audio cleanup output is missing or stale')
+    return cleaned
 
 def require_review(root, purpose, binding):
     path = artifact(root, 'reviews/' + purpose + '.json')
@@ -105,3 +126,4 @@ def validate_cues(cues, duration, lyrics):
         if cue['text'] not in lyrics or cue.get('timing_source') not in ('human_audio_review','provider_word_timestamps'):
             raise ValueError('Cue must match approved lyric exactly and identify measured timing source')
         end = b
+
