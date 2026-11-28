@@ -297,6 +297,13 @@ def nasa_subject_matches(query, metadata):
     if not depicted_subject_matches(query, metadata):
         return False
     words=set(re.findall(r'[a-z0-9]{3,}',query.casefold()))
+    # Earth-Moon briefs must depict the Moon, not another planet's satellite
+    # or a star field whose long description happens to mention a full Moon.
+    earth_moon = (bool(words & {'supermoon', 'perigee', 'apogee', 'beaver'})
+                  or ('moon' in words and bool(words & {'full', 'cold', 'lunar', 'phases'})))
+    if earth_moon and not re.search(r'\b(moon|lunar|supermoon)\b',
+                                    str(metadata.get('title', '')).casefold()):
+        return False
     subject_text=' '.join([str(metadata.get('title','')), str(metadata.get('description','')),
                            ' '.join(metadata.get('keywords') or [])]).casefold()
     blocked={'insignia','logo','patch','emblem','badge'}
