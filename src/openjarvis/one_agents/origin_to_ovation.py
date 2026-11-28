@@ -351,6 +351,7 @@ def image_batch_provider(path, shots, *, reference_already_attached=True):
             "timeout_ms": 120000}},
         {"action": "generate_chatgpt_image_batch", "args": {
             "plan_path": str(batch_plan),
+            "conversation_url": browser["chat_url"],
             "reference_image_path": missing[0]["reference"],
             "reference_already_attached": reference_already_attached,
             "output_root": str(output_root),
