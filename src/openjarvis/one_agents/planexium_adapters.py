@@ -622,7 +622,7 @@ def normalize_free_stock_1080p(path: Path) -> tuple[Path, dict]:
 
 
 def materialize_stock_download(path: Path) -> Path:
-    """Extract Envato's single-video ZIP while preserving the source archive."""
+    """Extract one video; multi-clip packs require a hash-bound reviewed selection."""
     path = Path(path)
     if not path.is_file():
         return path
@@ -640,6 +640,13 @@ def materialize_stock_download(path: Path) -> Path:
                 raise ValueError("Envato archive contains an unsafe member path")
             if member.suffix.casefold() in {".mp4", ".mov", ".m4v"}:
                 members.append(info)
+        if len(members) > 1:
+            selection_path = path.with_suffix(path.suffix + ".selection.json")
+            if selection_path.is_file():
+                selection = json.loads(selection_path.read_text(encoding="utf-8"))
+                if selection.get("archive_sha256") != hashlib.sha256(path.read_bytes()).hexdigest():
+                    raise ValueError("Envato archive selection hash mismatch")
+                members = [item for item in members if item.filename == selection.get("member")]
         if len(members) != 1:
             raise ValueError("Envato archive must contain exactly one video rendition")
         member = members[0]
