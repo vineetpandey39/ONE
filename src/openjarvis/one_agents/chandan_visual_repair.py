@@ -92,6 +92,15 @@ def render_reviewed(path, payload):
     thumbnail_fix = next((s for s in audit["rejected"] if s["shot_id"] == "thumbnail-repair"), None)
     if thumbnail_fix:
         metadata["thumbnail_prompt"] = thumbnail_fix["repair_prompt"]
+        # Older packages have a concept image without a thumbnail_concepts
+        # metadata list. ECHO may still select that existing file.
+        concept_dir = master / "thumbnails"
+        if concept_dir.is_dir():
+            for concept_image in concept_dir.glob("*.png"):
+                old = archive / (concept_image.stem + "-thumbnail.png")
+                if not old.exists():
+                    shutil.copy2(concept_image, old)
+                shutil.copy2(master / "thumbnail.png", concept_image)
         for concept in metadata.get("thumbnail_concepts", []):
             concept["prompt"] = thumbnail_fix["repair_prompt"]
             name = concept.get("name", "concept-01")
