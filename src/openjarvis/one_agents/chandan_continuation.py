@@ -8,6 +8,7 @@ from . import origin_to_ovation as pipeline
 
 PRODUCTION = 'reviewed_reference_to_production'
 REGENERATE = 'regenerate_rejected_reference'
+PREPRODUCTION = 'reviewed_reference_to_preproduction'
 
 
 def owned_manifest(path):
@@ -28,7 +29,7 @@ def reference_file(path, manifest):
     return reference
 
 
-def validate_pack(path):
+def validate_reference(path):
     manifest = owned_manifest(path)
     reference = reference_file(path, manifest)
     review_path = path / 'runtime/reference-review.json'
@@ -38,6 +39,11 @@ def validate_pack(path):
     if (review.get('status') != 'passed' or review.get('reference_sha256') != pipeline.digest(reference)
             or not review.get('reviewer') or not all(review.get(k) is True for k in checks)):
         raise ValueError('Hash-bound reference editorial review has not passed')
+    return manifest, reference, review_path
+
+
+def validate_pack(path):
+    manifest, reference, review_path = validate_reference(path)
     master = path / 'production/master-v1'
     required = [master / name for name in ('shot-plan.json', 'narration.txt', 'editorial-metadata.json', 'generate_narration.py')]
     required += [path / 'research/claim-ledger.md', path / 'research/source-register.json']
@@ -86,6 +92,9 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
         raise ValueError('Terminal same-mission CHANDAN lineage required')
     if checkpoint == PRODUCTION:
         evidence = validate_pack(path)
+    elif checkpoint == PREPRODUCTION:
+        _, reference, review_path = validate_reference(path)
+        evidence = [reference, review_path, path / 'research/commission-brief.json']
     elif checkpoint == REGENERATE:
         if not reason.strip():
             raise ValueError('Explicit rejection reason required')
@@ -112,6 +121,13 @@ def run_checkpoint(path, job, payload):
     manifest = owned_manifest(path)
     manifest.update(upload_authorized=False, public_publish_authorized=False,
                     upload_policy='package_only_until_later_explicit_user_instruction', fresh_code_required=True)
+    if payload['checkpoint'] == PREPRODUCTION:
+        validate_reference(path)
+        from .chandan_preproduction import generate
+        result = generate(path)
+        validate_pack(path)
+        return {**result, 'status': 'production_pack_ready_for_editorial_review',
+                'upload_authorized': False}
     if payload['checkpoint'] == PRODUCTION:
         validate_pack(path)
         manifest['production_phase'] = 'reference_then_produce'

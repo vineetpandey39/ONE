@@ -31,7 +31,10 @@ def supplement(plan, voice, stock, *, original_count):
         raise ValueError(f'Motion coverage still short after {MAX_SUPPLEMENTS} additional licensed clips: '
                          f'{motion:.1f}s available; {target:.1f}s required')
     maximum = float(plan['visual_policy']['archive_shot_ratio_max'])
-    selected = max(rows, key=lambda row: (row['seconds'] * (1 - maximum) - row['motion'], row['scene']))
+    eligible = [row for row in rows if plan['scene_assets'][str(row['scene'])]]
+    if not eligible:
+        raise ValueError('Motion coverage requires an authored stock brief; no scene is eligible for supplementation')
+    selected = max(eligible, key=lambda row: (row['seconds'] * (1 - maximum) - row['motion'], row['scene']))
     scene = str(selected['scene'])
     # Reuse an authored brief in this scene, never invent a generic filler.
     source_index = plan['scene_assets'][scene][-1]
