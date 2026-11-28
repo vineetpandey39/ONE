@@ -10,7 +10,7 @@ _THUMBNAIL_FILLER = {
 
 _GENERIC_PROMISE_WORDS = {
     'a', 'an', 'and', 'are', 'does', 'for', 'from', 'here', 'how', 'in', 'is',
-    'it', 'of', 'on', 'the', 'this', 'to', 'what', 'why', 'with',
+    'it', 'of', 'on', 'the', 'this', 'to', 'up', 'what', 'why', 'with',
 }
 
 
@@ -35,16 +35,24 @@ def _compact_thumbnail_hook(text):
 
 
 def repair_thumbnail_hooks(value, science):
-    """Repair only a generic hook, using literal episode words already present in its own concept brief."""
+    """Repair generic or title-repeating hooks with literal episode words.
+
+    The editorial model is asked to author complementary title/thumbnail
+    promises, but an otherwise grounded response can still repeat a short
+    title phrase verbatim.  Keep the blocking validator and deterministically
+    replace only that display hook from the concept/focus evidence already in
+    the sealed science plan.
+    """
     if not isinstance(value, dict):
         return value
     titles = value.get('titles') or []
     scene = value.get('focus_scene')
     focus = science['scenes'][scene-1].get('screen_text', '') if type(scene) is int and 1 <= scene <= len(science['scenes']) else ''
     episode = set(re.findall(r'[a-z0-9]+', ' '.join([science.get('video_title',''), *titles, focus]).casefold()))
-    generic = {'the','and','why','how','where','what','times','every','one','does','this','new','two'}
+    generic = {'the','and','why','how','where','what','times','every','one','does','this','new','two','up'}
     eligible = episode - generic
-    for concept in value.get('concepts') or []:
+    used_hooks = set()
+    for index, concept in enumerate(value.get('concepts') or []):
         original = str(concept.get('text') or '')
         compact = _compact_thumbnail_hook(original)
         if compact != original:
@@ -53,24 +61,44 @@ def repair_thumbnail_hooks(value, science):
                                       'policy': 'remove display filler and keep at most three literal words'}
         else:
             concept['text'] = original
-        hook = set(re.findall(r'[a-z0-9]+', original.casefold())) - generic
-        if hook & eligible:
-            continue
         evidence = ' '.join(str(concept.get(field) or '') for field in
-                            ('left_usp','name','composition','visual_direction'))
+                            ('visual_direction','left_usp','name','composition'))
+        current = str(concept.get('text') or '')
+        hook = _promise_words(current)
+        title = titles[index] if index < len(titles) else ''
+        title_promise = _promise_words(title)
+        names_episode = bool(hook & eligible)
+        repeats_title = bool(hook) and hook <= title_promise
+        if names_episode and not repeats_title and current.casefold() not in used_hooks:
+            used_hooks.add(current.casefold())
+            continue
         chosen = []
-        for word in re.findall(r'[A-Za-z0-9]+', evidence):
+        # Prefer this concept's own authored visual contract, then the sealed
+        # focus scene and episode title.  Other title candidates are last-resort
+        # factual vocabulary; no new claim is synthesized here.
+        sources = [evidence, focus, science.get('video_title', ''), *titles]
+        for word in re.findall(r'[A-Za-z0-9]+', ' '.join(sources)):
             lowered = word.casefold()
-            if lowered in eligible and lowered not in {w.casefold() for w in chosen}:
+            if (lowered in eligible and lowered not in title_promise
+                    and lowered not in {w.casefold() for w in chosen}):
                 chosen.append(word.upper())
             if len(chosen) == 2:
                 break
         if not chosen:
             continue
         repaired = ' '.join(chosen)
+        if repaired.casefold() in used_hooks:
+            alternate = next((word.upper() for word in re.findall(r'[A-Za-z0-9]+', ' '.join(sources))
+                              if word.casefold() in eligible
+                              and word.casefold() not in title_promise
+                              and word.casefold() not in {w.casefold() for w in chosen}), None)
+            if alternate:
+                repaired = alternate
         concept['text'] = repaired
         concept['text_repair'] = {'from': original, 'to': repaired,
-                                  'policy': 'literal episode term from this concept brief'}
+                                  'policy': ('literal complementary episode term from concept/focus evidence'
+                                             if repeats_title else 'literal episode term from this concept brief')}
+        used_hooks.add(repaired.casefold())
     return value
 
 
