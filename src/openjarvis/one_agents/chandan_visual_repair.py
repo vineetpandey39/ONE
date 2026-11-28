@@ -11,14 +11,21 @@ def run(path, payload):
         raise ValueError("Visual repair requires a hash-bound request")
     audit = p.read(audit_path)
     manifest = p.read(path / "mission.json")
-    reference = Path(manifest["character_reference"])
-    if p.digest(reference) != audit["reference_sha256"]:
+    identity_reference = Path(manifest["character_reference"])
+    if p.digest(identity_reference) != audit["reference_sha256"]:
         raise ValueError("Reviewed reference changed")
-    staging = path / "production/visual-repair-v1"
+    reference = Path(audit.get("conditioning_reference") or identity_reference)
+    if not reference.resolve().is_relative_to(path.resolve()) or not reference.is_file():
+        raise ValueError("Repair conditioning must be mission-scoped")
+    staging = path / "production" / audit.get("staging_name", "visual-repair-v1")
+    if not staging.resolve().is_relative_to((path / "production").resolve()):
+        raise ValueError("Repair staging escapes mission")
     staging.mkdir(exist_ok=True)
     plan = {s["shot_id"]: s for s in p.read(path / "production/master-v1/shot-plan.json")}
     shots = []
     for item in audit["rejected"]:
+        if payload.get("shot_ids") and item["shot_id"] not in payload["shot_ids"]:
+            continue
         original = Path(item["original"])
         if p.digest(original) != item["original_sha256"]:
             raise ValueError("Rejected source changed before review")
@@ -26,7 +33,7 @@ def run(path, payload):
                       "image": str(staging / (item["shot_id"] + ".png")),
                       "prompt": item["repair_prompt"]})
     p.image_batch_provider(path, shots)
-    receipt = {"status": "visual_review_required", "reference_sha256": p.digest(reference),
+    receipt = {"status": "visual_review_required", "reference_sha256": p.digest(identity_reference),
                "candidates": [{"shot_id": s["shot_id"], "image": s["image"],
                                "sha256": p.digest(Path(s["image"]))} for s in shots],
                "originals_preserved": True, "upload_authorized": False}
