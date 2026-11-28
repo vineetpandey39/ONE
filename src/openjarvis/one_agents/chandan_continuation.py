@@ -106,6 +106,12 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
         if audit.get('reference_sha256') != pipeline.digest(reference) or not audit.get('rejected'):
             raise ValueError('Visual repair requires the current reference and explicit rejected evidence')
         evidence = [request, reference]
+        if audit.get('conditioning_reference'):
+            conditioning = Path(audit['conditioning_reference']).resolve()
+            if (not conditioning.is_relative_to(path.resolve()) or not conditioning.is_file()
+                    or pipeline.digest(conditioning) != audit.get('conditioning_reference_sha256')):
+                raise ValueError('Visual repair conditioning reference is missing or changed')
+            evidence.append(conditioning)
         for item in audit['rejected']:
             original = Path(item['original']).resolve()
             if (not original.is_relative_to(path.resolve()) or not original.is_file()
