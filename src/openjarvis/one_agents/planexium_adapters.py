@@ -890,6 +890,16 @@ def concrete_stock_brief(request):
             contextual_label=("Illustrative energized gas around a star; "
                               "stellar wind not directly shown"),
         )
+    elif subject == "galaxy" and "primordial" in query and "formation" in query:
+        # Stock catalogues describe the visible event as galaxy formation but
+        # rarely claim an object's primordial age in the title.  Keep the
+        # visible galaxy + formation pair, and label the scientific limitation
+        # instead of exhausting candidates on an unverifiable age adjective.
+        request.update(
+            semantic_fallback_query="galaxy formation animation",
+            contextual_label=("Illustrative galaxy-formation animation; "
+                              "primordial age not visually verified"),
+        )
     elif subject == "meteorite" and re.search(r"\b(carbonaceous|metallic|stony)\b", query):
         # A stock preview can prove that a rock is a meteorite specimen, but
         # cannot establish its exact composition from appearance. Try
