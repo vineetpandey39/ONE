@@ -1049,7 +1049,9 @@ def cancel_job(job_id: str) -> dict[str, Any]:
     worker_stage = stages.get_stages().get(job["agent_id"]) or {}
 
     lao_job_id = ""
-    if worker_stage.get("worker_job") == job_id or not worker_stage.get("worker_job"):
+    owns_worker_stage = (worker_stage.get("worker_job") == job_id or
+                         (job["status"] == "running" and not worker_stage.get("worker_job")))
+    if owns_worker_stage:
         lao_job_id = str(worker_stage.get("lao_job") or "")
 
     if lao_job_id:
@@ -1073,7 +1075,8 @@ def cancel_job(job_id: str) -> dict[str, Any]:
             (f"Cancelled by user from the dashboard{' (LAO job ' + lao_job_id + ' stop requested)' if lao_job_id else ''}", _now(), job_id),
         )
 
-    stages.clear_stage(job["agent_id"])
+    if owns_worker_stage:
+        stages.clear_stage(job["agent_id"])
     # Release the floor head that was blocked on this worker -- but only if it
     # was actually waiting on THIS job. A head that has already moved on to
     # something else must not be reset out from under itself.
@@ -8131,6 +8134,15 @@ def _run_shloka(job: dict[str, Any]) -> dict[str, Any]:
 def _run_helios(job: dict[str, Any]) -> dict[str, Any]:
     """Floor 12 head for all YouTube channel flows."""
     task = str(job.get("task") or "")
+    # Scheduler envelopes must not hide an explicit channel from its handler.
+    # Normalize only the in-memory copy; retain the original task for audit.
+    unwrapped = re.sub(r"^\[ONE trigger: [^\]]+\]\s*", "", task)
+    if unwrapped != task and unwrapped.lstrip().startswith("{"):
+        parsed = json.loads(unwrapped)
+        if not isinstance(parsed, dict):
+            raise ValueError("Scheduled HELIOS payload must be an object")
+        job = {**job, "task": unwrapped}
+        task = unwrapped
     mode = str(job.get("mode") or "plan").strip().lower()
     payload = _json_task(job)
     if payload.get("brand") == "shloka_by_shloka":

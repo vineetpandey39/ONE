@@ -900,6 +900,16 @@ def concrete_stock_brief(request):
             contextual_label=("Illustrative galaxy-formation animation; "
                               "primordial age not visually verified"),
         )
+    elif subject == "infrared" and "camera" in query and "laboratory" in query:
+        # Catalogue metadata normally calls the visible instrument a thermal
+        # camera.  Preserve camera + laboratory context and label it as an
+        # analogue rather than accepting unrelated generic lab equipment.
+        request.update(
+            semantic_fallback_query="thermal camera laboratory",
+            semantic_fallback_subject="camera",
+            contextual_label=("Illustrative laboratory thermal camera; "
+                              "not Webb flight hardware"),
+        )
     elif subject == "meteorite" and re.search(r"\b(carbonaceous|metallic|stony)\b", query):
         # A stock preview can prove that a rock is a meteorite specimen, but
         # cannot establish its exact composition from appearance. Try
