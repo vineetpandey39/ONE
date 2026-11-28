@@ -271,7 +271,7 @@ def image_provider(path, shot):
     return receipt
 
 
-def image_batch_provider(path, shots):
+def image_batch_provider(path, shots, *, reference_already_attached=True):
     """Generate all missing episode frames in one persistent ChatGPT chat."""
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     from openjarvis.one_agents.planexium_adapters import LaoDraft
@@ -351,7 +351,7 @@ def image_batch_provider(path, shots):
         {"action": "generate_chatgpt_image_batch", "args": {
             "plan_path": str(batch_plan),
             "reference_image_path": missing[0]["reference"],
-            "reference_already_attached": True,
+            "reference_already_attached": reference_already_attached,
             "output_root": str(output_root),
             "reference_settle_seconds": 12,
             "retry_backoff_seconds": 60, "poll_ms": 3000,

@@ -33,7 +33,13 @@ def run(path, payload):
         shots.append({"shot_id": item["shot_id"], "reference": item.get("conditioning_reference", str(reference)),
                       "image": str(staging / (item["shot_id"] + ".png")),
                       "prompt": item["repair_prompt"]})
-    p.image_batch_provider(path, shots)
+    # Reattach conditioning when changing between identity portraits and action
+    # poses. A reference from an old turn may no longer be in model context.
+    groups = {}
+    for shot in shots:
+        groups.setdefault(shot["reference"], []).append(shot)
+    for group in groups.values():
+        p.image_batch_provider(path, group, reference_already_attached=False)
     receipt = {"status": "visual_review_required", "reference_sha256": p.digest(identity_reference),
                "candidates": [{"shot_id": s["shot_id"], "image": s["image"],
                                "sha256": p.digest(Path(s["image"]))} for s in shots],
