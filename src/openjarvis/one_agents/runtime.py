@@ -509,7 +509,7 @@ def list_agent_jobs(agent_id: str, limit: int = 20) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def resume_yatra_visual_job(job_id: str) -> dict[str, Any]:
+def resume_yatra_visual_job(job_id: str, *, reserved: bool = False) -> dict[str, Any]:
     """Safely retry a failed YATRA visual/render or OCULUS capture checkpoint.
 
     This intentionally refuses discovery/script/narration jobs: those stages
@@ -619,7 +619,8 @@ def resume_yatra_visual_job(job_id: str) -> dict[str, Any]:
                    else "oculus-capture")
     return enqueue_job(agent_id, str(previous["task"]), mode="execute",
                        tier=str(previous.get("tier") or "fast"),
-                       dedupe_key=f"{resume_kind}-resume:{job_id}")
+                       dedupe_key=f"{resume_kind}-resume:{job_id}",
+                       **({"reserved": True} if reserved else {}))
 
 
 def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
@@ -11352,7 +11353,9 @@ def _yatra_cut_video(plan_file: Path, asset_folder: str, run=None, *, director_c
         # One point per ~6 s of narration, so cards in a scene say different things instead of repeating one
         # title. Optional: without it (no hosted model) the composer shows the scene title once, then footage.
         ("scene_points", _YATRA_EDIT_TOOLS / "scene_points.py", [str(asset_root)], 40),
-        ("director_manifest", _YATRA_EDIT_TOOLS / "compile_director.py", [str(asset_root)], 10),
+        # Includes local CPU speech alignment for all narration scenes plus
+        # stock decoding and map preparation, not just JSON compilation.
+        ("director_manifest", _YATRA_EDIT_TOOLS / "compile_director.py", [str(asset_root)], 30),
         ("director_render", None, [str(asset_root)], 0),  # drawn by _yatra_render_director below
         ("assemble", _YATRA_EDIT_TOOLS / "assemble.py", [str(plan_file), asset_folder], 90),
         ("qc", _YATRA_EDIT_TOOLS / "qc.py", [asset_folder], 30),

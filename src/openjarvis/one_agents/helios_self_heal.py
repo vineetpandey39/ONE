@@ -448,10 +448,15 @@ def _resume_checkpoint_uncoordinated(connect: Connect, job_id: str, *, fresh_cod
             payload = json.loads(str(previous.get("task") or "{}"))
         except (TypeError, ValueError):
             return ""
-        if payload.get("stage") != "visuals":
+        if payload.get("stage") not in {"visuals", "render"}:
             return ""  # never repeat discovery/script/paid voice work
         from openjarvis.one_agents import runtime
-        queued = runtime.resume_yatra_visual_job(job_id)
+        queued = runtime.resume_yatra_visual_job(job_id, **({"reserved": True} if fresh_code else {}))
+        if fresh_code:
+            if queued.get("status") != "reserved":
+                return f"YATRA checkpoint already dispatched {queued['id']} ({queued.get('status')})"
+            pid = _launch_fresh_code_job(queued['id'])
+            return f"queued fresh-code YATRA checkpoint resume {queued['id']} (runner {pid})"
         return f"queued checkpoint-safe YATRA visual resume {queued['id']}"
 
     if agent == "helios":
