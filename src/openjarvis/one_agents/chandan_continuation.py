@@ -10,6 +10,7 @@ PRODUCTION = 'reviewed_reference_to_production'
 REGENERATE = 'regenerate_rejected_reference'
 PREPRODUCTION = 'reviewed_reference_to_preproduction'
 SAVED_PREPRODUCTION = 'validate_repaired_preproduction'
+IMAGES = 'reviewed_pack_to_scene_images'
 
 
 def owned_manifest(path):
@@ -91,7 +92,7 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
     if (previous['agent_id'] != 'chandan' or packet.get('mission_id') != mission_id
             or packet.get('brand') != pipeline.BRAND or previous['status'] not in ('completed', 'review_required', 'failed', 'blocked')):
         raise ValueError('Terminal same-mission CHANDAN lineage required')
-    if checkpoint in {PRODUCTION, SAVED_PREPRODUCTION}:
+    if checkpoint in {PRODUCTION, SAVED_PREPRODUCTION, IMAGES}:
         evidence = validate_pack(path)
         if checkpoint == SAVED_PREPRODUCTION:
             if previous['status'] != 'failed' or packet.get('checkpoint') != PREPRODUCTION:
@@ -126,6 +127,22 @@ def run_checkpoint(path, job, payload):
     manifest = owned_manifest(path)
     manifest.update(upload_authorized=False, public_publish_authorized=False,
                     upload_policy='package_only_until_later_explicit_user_instruction', fresh_code_required=True)
+    if payload['checkpoint'] == IMAGES:
+        validate_pack(path)
+        master = path / 'production/master-v1'
+        plan = pipeline.read(master / 'shot-plan.json')
+        from .origin_to_ovation_story import write_contract
+        contract = write_contract(master, plan, pipeline.read(master / 'editorial-metadata.json'),
+                                  manifest['subject'], pipeline.write)
+        if contract['validation']['status'] != 'passed':
+            raise ValueError('; '.join(contract['validation']['errors']))
+        result = pipeline.image_batch_provider(path, plan, reference_already_attached=False)
+        receipt = {'status': 'scene_images_ready_for_editorial_review',
+                   'continuation_of': payload['continuation_of'], 'provider': result,
+                   'evidence': {s['image']: pipeline.digest(Path(s['image'])) for s in plan},
+                   'editorial_review': 'pending', 'upload_authorized': False}
+        pipeline.write(path / 'runtime/scene-images-result.json', receipt)
+        return receipt
     if payload['checkpoint'] == SAVED_PREPRODUCTION:
         files = validate_pack(path)
         plan = pipeline.read(path / 'production/master-v1/shot-plan.json')
