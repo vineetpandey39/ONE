@@ -1,5 +1,6 @@
 """Generate rejected scenes into staging; never turn provider success into QC."""
 from pathlib import Path
+import shutil
 from . import origin_to_ovation as p
 
 
@@ -40,3 +41,55 @@ def run(path, payload):
     p.write(path / "runtime/visual-repair-result.json", receipt)
     return {"_blocked": True, **receipt,
             "blocked_reason": "Corrected candidates require visual QC before replacement and final render"}
+
+
+def render_reviewed(path, payload):
+    """Apply only hash-reviewed candidates, retain originals, rebuild cached cut."""
+    review_path = path / "runtime/visual-repair-approval.json"
+    bound = next((sha for name, sha in payload.get("evidence", {}).items()
+                  if Path(name).resolve() == review_path.resolve()), None)
+    if bound != p.digest(review_path):
+        raise ValueError("Render requires a hash-bound visual approval")
+    review = p.read(review_path)
+    audit = p.read(path / "runtime/visual-repair-request.json")
+    if review.get("status") != "passed" or not review.get("reviewer"):
+        raise ValueError("Visual approval missing")
+    master = path / "production/master-v1"
+    archive = path / "production/pre-visual-repair-archive"
+    archive.mkdir(exist_ok=True)
+    for item in audit["rejected"]:
+        gate = review["shots"].get(item["shot_id"], {})
+        source = Path(gate.get("candidate", ""))
+        if (not source.resolve().is_relative_to((path / "production").resolve())
+                or not source.is_file() or p.digest(source) != gate.get("sha256")
+                or gate.get("anatomy") is not True or gate.get("visual") is not True):
+            raise ValueError("Unreviewed repair: " + item["shot_id"])
+        if item["shot_id"] in review["batting_shots"] and gate.get("left_handed") is not True:
+            raise ValueError("Left-handed action approval required")
+    # Validate every candidate before replacing anything. Re-entry is idempotent.
+    for item in audit["rejected"]:
+        target = Path(item["original"])
+        if not target.resolve().is_relative_to(master.resolve()):
+            raise ValueError("Original target escapes master")
+        backup = archive / (item["shot_id"] + "-" + item["original_sha256"][:12] + ".png")
+        if not backup.exists():
+            if p.digest(target) != item["original_sha256"]:
+                raise ValueError("Original changed")
+            shutil.copy2(target, backup)
+        shutil.copy2(review["shots"][item["shot_id"]]["candidate"], target)
+    for filename in ("master.mp4", "technical-qc.json", "shot-plan.json", "editorial-metadata.json"):
+        source = master / filename
+        if source.is_file() and not (archive / filename).exists():
+            shutil.copy2(source, archive / filename)
+    plan = p.read(master / "shot-plan.json")
+    fixes = {s["shot_id"]:s for s in audit["rejected"]}
+    for shot in plan:
+        if shot["shot_id"] in fixes:
+            shot["prompt"] = fixes[shot["shot_id"]]["repair_prompt"]
+            shot["visual_qc_revision"] = "left-handed-v3"
+    p.write(master / "shot-plan.json", plan)
+    from .chandan_render import render
+    result = render(master)
+    p.write(path / "runtime/render-result.json", result)
+    return {"status": "corrected_master_rendered_review_required", "master":result["master"],
+            "master_sha256":result["master_sha256"], "upload_authorized":False}

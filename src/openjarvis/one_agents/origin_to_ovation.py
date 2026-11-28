@@ -424,6 +424,9 @@ def run_stage(job, *, enqueue):
         if payload.get("checkpoint") == "visual_qc_repair":
             from openjarvis.one_agents.chandan_visual_repair import run
             return run(path, payload)
+        if payload.get("checkpoint") == "visual_qc_render":
+            from openjarvis.one_agents.chandan_visual_repair import render_reviewed
+            return render_reviewed(path, payload)
         from openjarvis.one_agents.chandan_continuation import PRODUCTION, REGENERATE, run_checkpoint, validate_pack
         if payload.get("checkpoint") in {PRODUCTION, REGENERATE}:
             checkpoint_result = run_checkpoint(path, job, payload)
