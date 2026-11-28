@@ -421,6 +421,9 @@ def run_stage(job, *, enqueue):
                         [master_dir / "shot-plan.json", path / "mission.json"])
     if agent == "chandan":
         manifest = read(path / "mission.json")
+        if payload.get("checkpoint") == "visual_qc_repair":
+            from openjarvis.one_agents.chandan_visual_repair import run
+            return run(path, payload)
         from openjarvis.one_agents.chandan_continuation import PRODUCTION, REGENERATE, run_checkpoint, validate_pack
         if payload.get("checkpoint") in {PRODUCTION, REGENERATE}:
             checkpoint_result = run_checkpoint(path, job, payload)
