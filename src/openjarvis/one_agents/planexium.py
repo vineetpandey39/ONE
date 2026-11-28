@@ -429,8 +429,8 @@ class Pipeline:
                 return uploaded
             ledger_path = self.context.root.parent / "production-ledger.json"
             ledger = json.loads(ledger_path.read_text(encoding="utf-8")) if ledger_path.exists() else {}
-            unfinished = [key for key, row in ledger.items() if key != self.context.mission_id
-                          and row.get("status") in {"producing", "needs_resume"}]
+            unfinished = [key for key in unfinished_for_commission(self.context, ledger, commission)
+                          if key != self.context.mission_id]
             if unfinished:
                 raise RuntimeError("An earlier PLANEXIUM production needs resume; do not create backlog")
             ledger[self.context.mission_id] = {"topic": commission["topic"], "status": "producing"}
@@ -825,7 +825,7 @@ def run_job(job: dict) -> dict:
     )
     ledger_path = context.root.parent / "production-ledger.json"
     ledger = json.loads(ledger_path.read_text(encoding="utf-8")) if ledger_path.exists() else {}
-    unfinished = next((key for key, row in ledger.items() if row.get("status") in {"producing", "needs_resume"}), None)
+    unfinished = next(iter(unfinished_for_commission(context, ledger, requested_commission)), None)
     # An old, dated news commission must not consume every subsequent daily
     # slot indefinitely. Preserve its files for a separately researched revision.
     if unfinished and unfinished != requested_commission["mission_id"]:
@@ -907,6 +907,32 @@ def run_job(job: dict) -> dict:
     if result.get("production_complete") and requested_commission["mission_id"] != context.mission_id:
         result["deferred_commission"] = requested_commission
     return result
+
+
+def unfinished_for_commission(context, ledger: dict, requested: dict) -> list[str]:
+    """Retain overdue daily checkpoints without spending a later day's slot on them.
+
+    Only a durable date-bound daily commission proves that a backlog item is
+    overdue. Undated and unproven work continues to block concurrent production.
+    This is selection only: neither the old receipt nor its status is rewritten.
+    """
+    pending = []
+    requested_date = requested.get("production_date")
+    for key, row in ledger.items():
+        if row.get("status") not in {"producing", "needs_resume"}:
+            continue
+        if requested_date and key != context.mission_id:
+            path = context.root.parent / key / "commission.json"
+            try:
+                previous = json.loads(path.read_text(encoding="utf-8"))
+                day = datetime.fromisoformat(previous["production_date"]).date()
+                if (key == previous.get("mission_id") == f"daily-{day:%Y%m%d}"
+                        and day < datetime.fromisoformat(requested_date).date()):
+                    continue
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        pending.append(key)
+    return pending
 
 
 def news_commission_expired(previous: dict, requested: dict) -> bool:
