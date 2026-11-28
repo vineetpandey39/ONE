@@ -346,8 +346,9 @@ def image_batch_provider(path, shots, *, reference_already_attached=True):
         {"action": "navigate", "args": {
             "url": "https://chatgpt.com/" if recovery_only else browser["chat_url"]}},
         {"action": "wait_for_any_selector", "args": {
-            "selectors": ["#prompt-textarea", "[contenteditable='true']", "textarea"],
-            "timeout_ms": 60000}},
+            "selectors": ["#prompt-textarea:visible", "[contenteditable='true']:visible",
+                          "textarea:visible", "[role='textbox']:visible"],
+            "timeout_ms": 120000}},
         {"action": "generate_chatgpt_image_batch", "args": {
             "plan_path": str(batch_plan),
             "reference_image_path": missing[0]["reference"],
