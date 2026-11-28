@@ -12,8 +12,33 @@ _DEITY_TERMS={
     'hanuman':['hanuman bhajan shorts','hanuman chalisa shorts','bajrangbali bhajan','हनुमान भजन','बजरंगबली','jai hanuman'],
     'durga':['durga bhajan shorts','mata rani shorts','devi bhajan','दुर्गा भजन','माता रानी भजन','jai mata di'],
     'tulsi-vishnu':['tulsi vivah shorts','tulsi mata bhajan','shaligram bhajan','तुलसी विवाह भजन','तुलसी मैया','शालिग्राम','dev uthani ekadashi','shri hari bhajan'],
+    'vishnu':['om jai jagdish hare','om jai jagdish hare aarti','vishnu aarti','vishnu bhajan shorts','shri hari bhajan','narayan bhajan','ॐ जय जगदीश हरे','विष्णु आरती','श्री हरि','नारायण','kartik purnima aarti','dev deepawali 2026'],
+    'lakshmi':['lakshmi aarti shorts','om jai lakshmi mata','laxmi ji ki aarti','माँ लक्ष्मी आरती','लक्ष्मी माता की आरती','friday aarti','mahalakshmi aarti'],
+    'ganesh':['ganesh bhajan shorts','ganpati bhajan','ganesh ji ke bhajan','बुधवार गणेश भजन','गणपति भजन','ganesh song 2026','lord ganesha'],
+}
+_DEITY_MARKERS={
+    'shiva':('shiv','shiva','mahadev','भोलेनाथ','शिव','महादेव'),
+    'krishna':('krishna','radha','kanha','कृष्ण','राधा','कान्हा'),
+    'hanuman':('hanuman','bajrang','हनुमान','बजरंग'),
+    'durga':('durga','mata rani','दुर्गा','माता रानी'),
+    'tulsi-vishnu':('tulsi','shaligram','तुलसी','शालिग्राम'),
+    'vishnu':('vishnu','jagdish','narayan','विष्णु','जगदीश','नारायण'),
+    'lakshmi':('lakshmi','laxmi','mahalakshmi','लक्ष्मी'),
+    'ganesh':('ganesh','ganpati','ganesha','गणेश','गणपति','गजानन'),
 }
 
+def _topic_safe_tags(m,brief,generated):
+    """Keep ARES discovery coverage while removing cross-deity leakage."""
+    deity=str(m.get('deity') or '').casefold()
+    forbidden=tuple(marker for key,markers in _DEITY_MARKERS.items() if key!=deity for marker in markers)
+    safe=[tag for tag in generated if not any(marker in str(tag).casefold() for marker in forbidden)]
+    keyword=str(brief.get('keyword') or '').strip()
+    display=_clean_hook(m.get('display_title') or m.get('title','').split('|',1)[0])
+    additions=[keyword,display,f'{keyword} hindi',f'{keyword} lyrics',f'{keyword} morning prayer',
+               'hindi devotional song','bhakti songs','morning bhajan','devotional music',
+               'Shloka By Shloka','shlokabyshloka']
+    additions+=list(brief.get('tags') or [])+_DEITY_TERMS.get(deity,[])
+    return valid_tags(additions+safe)
 def _clean_hook(value):
     return re.sub(r'\s+',' ',str(value or '')).strip().rstrip('।.!? ')
 
@@ -24,35 +49,142 @@ def _short_hook(root,m,number):
         cues=read(cues_path);cuts=read(plan_path).get('shorts',[])
         if len(cuts)>=number:
             cut=cuts[number-1]
+            hooks=cut.get('hook_overlays') or []
+            if hooks:return re.sub(r'\s+',' ',str(hooks[0]['text'])).strip()
             inside=[c for c in cues if float(c['start'])>=float(cut['start'])-0.05 and float(c['start'])<float(cut['end'])]
             if inside:return _clean_hook(min(inside,key=lambda c:float(c['start']))['text'])
     lyrics=m.get('lyrics') or []
     if lyrics:return _clean_hook(lyrics[min(number-1,len(lyrics)-1)])
     return _clean_hook(m.get('display_title') or m['title'].split('|',1)[0])
 
-def _short_title(hook,keyword,number):
-    candidates=[f'{hook} 🔱 | {keyword} | Part {number} #Shorts',
-                f'{hook} | {keyword} | Part {number} #Shorts',
-                f'{hook} | Part {number} #Shorts']
+def _short_title(hook,keyword,number,deity=''):
+    deity_emoji={'shiva':'🔱','krishna':'🪈','hanuman':'🚩','durga':'🔴','lakshmi':'🪷','ganesh':'🪔','tulsi-vishnu':'🪷','vishnu':'🪷'}
+    emoji=deity_emoji.get(str(deity).casefold(),'✨')
+    candidates=[f'{hook} {emoji} | {keyword} #Shorts',
+                f'{hook} | {keyword} #Shorts',
+                f'{hook} #Shorts']
     for title in candidates:
         if len(title)<=100:return title
-    suffix=f' | Part {number} #Shorts'
+    suffix=' #Shorts'
     return hook[:100-len(suffix)].rstrip()+suffix
 
 def _visible_hashtags(m):
     deity=str(m.get('deity','Shiva')).casefold()
-    first={'shiva':'#ShivBhajan','krishna':'#KrishnaBhajan','hanuman':'#HanumanBhajan','durga':'#DurgaBhajan','tulsi-vishnu':'#TulsiVivah'}.get(deity,'#Bhakti')
-    second={'shiva':'#Mahadev','krishna':'#RadhaKrishna','hanuman':'#Bajrangbali','durga':'#MataRani','tulsi-vishnu':'#TulsiMata'}.get(deity,'#Devotional')
+    first={'shiva':'#ShivBhajan','krishna':'#KrishnaBhajan','hanuman':'#HanumanBhajan','durga':'#DurgaBhajan','lakshmi':'#LakshmiAarti','ganesh':'#GaneshBhajan','tulsi-vishnu':'#TulsiVivah','vishnu':'#VishnuAarti'}.get(deity,'#Bhakti')
+    second={'shiva':'#Mahadev','krishna':'#RadhaKrishna','hanuman':'#Bajrangbali','durga':'#MataRani','lakshmi':'#MaaLakshmi','ganesh':'#GanpatiBappa','tulsi-vishnu':'#TulsiMata','vishnu':'#OmJaiJagdishHare'}.get(deity,'#Devotional')
     return [first,second,'#Shorts']
+
+def _long_visible_hashtags(m):
+    """Return exactly three topic-correct discovery hashtags for long-form."""
+    return [*_visible_hashtags(m)[:2], '#ShlokaByShloka']
+
+def _replace_visible_hashtag_line(description, hashtags):
+    """Replace only standalone hashtag lines; preserve the ARES description."""
+    lines=[]
+    for line in str(description or '').splitlines():
+        tokens=line.split()
+        if tokens and all(re.fullmatch(r'#\w+', token) for token in tokens):
+            continue
+        lines.append(line)
+    return '\n'.join(lines).rstrip()+'\n\n'+' '.join(hashtags)
+
+def _ares_long_form(root,m,brief):
+    """Adapt the devotional mission to the shared ARES SEO package contract."""
+    from openjarvis.one_agents import youtube_seo
+    from openjarvis.one_agents.youtube_channels import SHLOKA_BY_SHLOKA
+    display=_clean_hook(m.get('display_title') or m['title'].split('|',1)[0])
+    keyword=brief['keyword'].strip()
+    deity=str(m.get('deity') or 'Devotional').strip()
+    deity_key=deity.casefold()
+    deity_emoji={'shiva':'🔱','krishna':'🪈','hanuman':'🚩','durga':'🔴','lakshmi':'🪷','ganesh':'🪔','tulsi-vishnu':'🪷','vishnu':'🪷'}.get(deity_key,'✨')
+    worship_label={'shiva':'शिव आराधना','krishna':'कृष्ण भक्ति','hanuman':'हनुमान भक्ति',
+                   'durga':'माता की आराधना','lakshmi':'लक्ष्मी आरती','ganesh':'गणपति आराधना',
+                   'tulsi-vishnu':'तुलसी-श्रीहरि भक्ति','vishnu':'विष्णु आरती'}.get(deity_key,'भक्ति और आराधना')
+    english_hybrid={'shiva':'Peaceful Mahadev Bhajan 2026','krishna':'Peaceful Krishna Bhajan 2026',
+                    'hanuman':'Powerful Hanuman Bhajan 2026','durga':'Powerful Mata Bhajan 2026',
+                    'lakshmi':'Full Lakshmi Aarti with Lyrics','ganesh':'Powerful Ganesh Bhajan 2026',
+                    'tulsi-vishnu':'Peaceful Tulsi Vivah Bhajan 2026','vishnu':'Full Vishnu Aarti with Lyrics'}.get(deity_key,f'Peaceful {deity} Devotional 2026')
+    traditional=m.get('composition_type') in {'traditional_aarti','traditional_mantra','traditional_stuti'}
+    year_suffix='' if re.search(r'\b20\d{2}\b',keyword) else ' 2026'
+    title=(f'{display} | संपूर्ण {keyword} | Shloka By Shloka' if traditional else
+           f'{display} {deity_emoji} | मन की शांति के लिए Powerful {keyword}{year_suffix}')
+    sections=m.get('sections') or []
+    duration=max(1,int(m.get('requested_duration_seconds') or 480))
+    cues=[];scene_blocks=[]
+    for index,section in enumerate(sections):
+        seconds=round(index*duration/max(1,len(sections)))
+        stamp=f'{seconds//60}:{seconds%60:02d}'
+        body=' '.join(section.get('lines') or [])
+        cues.append(f'[{stamp} – {section.get("name","Bhajan")} ]\n{body}')
+        scene_blocks.append(f'{index+1}:\npurpose: {section.get("name","Devotional section")}\non_screen_text: "{_clean_hook((section.get("lines") or [display])[0])}"')
+    if not cues:
+        # The shared ARES contract requires searchable chapters even when an
+        # older/minimal mission has no explicit section manifest.
+        lyrics=' '.join(m.get('lyrics') or [display])
+        cues=[f'[0:00 – आरंभ]\n{lyrics}',
+              f'[{duration//6//60}:{duration//6%60:02d} – {worship_label}]\n{lyrics}',
+              f'[{duration//3//60}:{duration//3%60:02d} – ध्यान और प्रार्थना]\n{lyrics}']
+    core_promise=re.sub(r'(?<!\w)#\w+','',brief['description'].splitlines()[0]).strip()
+    packaging='\n'.join([
+        f'recommended_title: {title}',
+        f'title_a_searchable: {title}',
+        f'title_b_intriguing: {display} | पूजा, प्रार्थना और ध्यान के लिए {keyword}',
+        (f'title_c_hybrid: {display} | Full Hindi Aarti with Lyrics' if traditional else
+         f'title_c_hybrid: {display} {deity_emoji} | {english_hybrid}'),
+        f'core_promise: {core_promise}',
+        'audience: Hindi devotional listeners seeking prayer, Aarti, peace and meditation',
+        f'thumbnail_concept_a: Text: "{display}"; cinematic deity portrait with clean text-safe area',
+        f'thumbnail_concept_b: Text: "{keyword}"; sacred setting with strong mobile contrast',
+    ])
+    source_note=("Traditional text verified against the listed source editions. This video uses a fresh original "
+                 "recording and arrangement; no third-party sound recording was copied." if traditional else
+                 "This is an original devotional composition, not a scripture quotation. Pronunciation and final audio require human review.")
+    record={'brand':'shloka_by_shloka','language':'hi','video_title':title,
+            'full_script':'\n\n'.join(cues),'scene_plan':'\n\n'.join(scene_blocks),
+            'packaging':packaging,
+            'claim_ledger':m.get('text_origin','')+'\n'+'\n'.join(m.get('scripture_sources') or []),
+            'source_note':source_note,
+            'original_footage_required':False,'thumbnail_style':'golden-blue devotional cinematic'}
+    master=root/'edit/unbranded/master.mp4'
+    llm=None if m.get('seo_model')=='deterministic_test' else youtube_seo.ollama_json
+    package=youtube_seo.build_package(record,master=master,plan_path=root/'mission.json',
+                                      channel=SHLOKA_BY_SHLOKA,llm=llm)
+    package['tags']=_topic_safe_tags(m,brief,list(package.get('tags') or []))
+    description=str(package.get('description') or '')
+    deity_repairs={
+        'vishnu': [('राम भक्ति','विष्णु भक्ति'),('Ram devotional','Vishnu devotional'),
+                   ('Original devotional text reviewed for pronunciation',
+                    'Traditional Aarti text; final sung pronunciation review pending')],
+    }
+    for wrong,correct in deity_repairs.get(deity_key,[]):
+        description=description.replace(wrong,correct)
+    package['description']=_replace_visible_hashtag_line(description,_long_visible_hashtags(m))[:5000]
+    package['description_audit']=youtube_seo.description_audit(
+        package['description'],package.get('primary_query',''),list(package.get('tags') or []),SHLOKA_BY_SHLOKA)
+    package.update(channel_id=m['channel_id'],content_format='long_form',contains_synthetic_media=True)
+    if package.get('owner')!='ARES' or 'ECHO' not in package.get('handoff',''):
+        raise Blocked('Shared ARES/ECHO SEO ownership was not preserved')
+    if not package.get('description_audit',{}).get('ok') or not package.get('seo_strategy_audit',{}).get('ok'):
+        failed=[]
+        for audit_name in ('description_audit','seo_strategy_audit'):
+            failed.extend(f'{audit_name}.{name}' for name,ok in package.get(audit_name,{}).get('checks',{}).items() if not ok)
+        raise Blocked('Shared ARES SEO audit did not pass: '+', '.join(failed))
+    write(root/'publishing/youtube-seo-package.json',package)
+    return package
 
 def _short_description(m,keyword,hook,number):
     display=m.get('display_title') or m['title'].split('|',1)[0].strip()
     full_song=m.get('long_video_url') or _CHANNEL_VIDEOS
     hashtags=' '.join(_visible_hashtags(m))
-    return (f'{keyword} “{display}” • PART {number}\n'
-            f'{hook} — हमारे मूल हिंदी devotional bhajan का यह beat-synced अंश सुनें।\n\n'
+    traditional=m.get('composition_type') in {'traditional_aarti','traditional_mantra','traditional_stuti'}
+    format_line=('verified traditional devotional text की fresh recording' if traditional else
+                 'हमारे मूल हिंदी devotional bhajan')
+    rights_line=('यह पारंपरिक पाठ है; recording और arrangement नए हैं, किसी third-party audio को copy नहीं किया गया।' if traditional else
+                 'यह मूल भक्ति-गीत है, धर्मग्रंथ का उद्धरण नहीं।')
+    return (f'{keyword} “{display}”\n'
+            f'{hook} — {format_line} का यह beat-synced अंश सुनें।\n\n'
             f'पूरा गीत / Full song:\n{full_song}\n\n'
-            'यह मूल भक्ति-गीत है, धर्मग्रंथ का उद्धरण नहीं। AI-assisted music, vocals and imagery; '
+            f'{rights_line} AI-assisted music, vocals and imagery; '
             'edited with Hindi lyrics by Shloka By Shloka.\n\n'
             'कौन-सी पंक्ति आपके मन को छू गई?\n'
             f'Subscribe: {_SUBSCRIBE}\n\n{hashtags}')
@@ -60,7 +192,7 @@ def _short_description(m,keyword,hook,number):
 def _short_tags(m,tags,keyword,hook,number):
     deity=str(m.get('deity','Shiva')).casefold()
     additions=[f'{keyword} shorts',hook,'devotional shorts','bhakti shorts','hindi devotional song',
-               'morning bhajan','spiritual music','Shloka By Shloka','shlokabyshloka',f'part {number}']
+               'morning bhajan','spiritual music','Shloka By Shloka','shlokabyshloka']
     additions+=_DEITY_TERMS.get(deity,[f'{deity} bhajan shorts','hindi bhajan shorts'])
     return valid_tags(additions+tags)
 
@@ -72,6 +204,7 @@ def _validate_short_seo(item,hook,keyword):
     if not title.startswith(hook):problems.append('title is not lyric-hook first')
     if keyword.casefold() not in title.casefold():problems.append('keyword missing from title')
     if title.casefold().count('#shorts')!=1:problems.append('title must contain one #Shorts')
+    if re.search(r'\bpart\s*\d+\b',title+' '+description,re.I):problems.append('PART labels are forbidden')
     if hook not in description:problems.append('hook missing from description')
     if 'Full song:' not in description or 'Subscribe:' not in description:problems.append('conversion links missing')
     if not 3<=len(hashtags)<=5:problems.append('visible hashtag count must be 3-5')
@@ -83,22 +216,13 @@ def metadata(root):
     m=read(root/'mission.json')
     brief=read(root/'review-package/metadata-brief.json')
     keyword=brief['keyword'].strip()
-    title=m['title']
-    description=brief['description'].strip()
-    tags=valid_tags([keyword,'Shloka By Shloka']+brief['tags'])
-    if not keyword or keyword.casefold() not in title.casefold() or keyword.casefold() not in description.casefold():
-        raise Blocked('Primary keyword must naturally match title and description')
-    if len(title)>100 or len(description)>5000 or len([w for w in description.split() if w.startswith('#')])>5:
-        raise Blocked('Title/description/hashtag budget exceeded')
-    if 'divya' in (title+' '+description+' '.join(tags)).casefold():
-        raise Blocked('Internal project branding in public metadata')
-    if m['composition_type']=='original_bhajan' and 'original' not in description.casefold():
-        raise Blocked('Original lyrics disclosure missing')
+    package=_ares_long_form(root,m,brief)
+    title=package['recommended_title'];description=package['description'];tags=package['tags']
     p=root/'publishing/seo.json'
     short_metadata=[]
     for n in (1,2):
         hook=_short_hook(root,m,n)
-        item={'id':f'short-0{n}','title':_short_title(hook,keyword,n),
+        item={'id':f'short-0{n}','title':_short_title(hook,keyword,n,m.get('deity')),
             'description':_short_description(m,keyword,hook,n),
             'tags':_short_tags(m,tags,keyword,hook,n),'privacy':'private','language':'hi',
             'thumbnail':f'publishing/thumbnails/short-{n}-thumbnail-golden-blue-v2.jpg'}
@@ -115,7 +239,8 @@ def thumbnails(root):
     art=artifact(root,b['art'])
     if digest(art)!=read(art.with_suffix('.json'))['sha256']:
         raise Blocked('Thumbnail artwork provenance mismatch')
-    result=render_thumbnails(read(root/'config.json'),art,root/'publishing/thumbnails',b['title_lines'],b['subtitle'],b['hooks'])
+    hooks=[_short_hook(root,read(root/'mission.json'),n) for n in (1,2)]
+    result=render_thumbnails(read(root/'config.json'),art,root/'publishing/thumbnails',b['title_lines'],b['subtitle'],hooks)
     return {'status':'REVIEW_READY','manifest':result,'visual_review':'PENDING'}
 
 def assemble(root):

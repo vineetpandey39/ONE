@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 from scipy.io import wavfile
 
-from .core import Blocked, digest, read, write
+from .core import Blocked, digest, read, selected_music, write
 from .local_finish import master
 
 
@@ -28,7 +28,7 @@ def _norm(value: str) -> str:
 def _analysis_audio(root: Path) -> Path:
     target = root / "audio" / "analysis.wav"
     command = [
-        "ffmpeg", "-y", "-v", "error", "-i", str(root / "audio" / "composition.mp3"),
+        "ffmpeg", "-y", "-v", "error", "-i", str(selected_music(root)),
         "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(target),
     ]
     subprocess.run(command, check=True)
@@ -105,7 +105,7 @@ def align_lyrics(root: Path) -> list[dict]:
         root / "qa" / "caption-alignment-diagnostic.json",
         {
             "status": "LISTENING_REQUIRED",
-            "audio_sha256": digest(root / "audio" / "composition.mp3"),
+            "audio_sha256": digest(selected_music(root)),
             "transcript_sha256": digest(root / "audio" / "local-transcript.json"),
             "caption_spelling": "authoritative mission lyrics; ASR never rewrites Devanagari",
             "occurrences": diagnostic,
@@ -158,7 +158,7 @@ def beat_map(root: Path, analysis: Path) -> dict:
         if 0 <= moment <= duration and (not beats or moment - beats[-1] > 0.15):
             beats.append(moment)
     result = {
-        "source_sha256": digest(root / "audio" / "composition.mp3"),
+        "source_sha256": digest(selected_music(root)),
         "method": "local spectral-flux autocorrelation with transient snapping",
         "bpm": round(bpm, 4),
         "phase": round(phase * hop / rate, 4),

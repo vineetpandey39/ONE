@@ -42,25 +42,17 @@ def master(root):
 def cues(root,mission):
     data=read(root/'audio/local-transcript.json'); result=[]
     segments=[s for s in data['segments'] if s.get('text','').strip()]
-    # For a complete production song, preserve the approved spelling while using
-    # one measured ASR segment per authored occurrence. This remains a draft gate:
-    # it does not claim pronunciation or word-level human verification.
     if len(segments)==len(mission['lyrics']):
         result=[{'start':float(s['start']),'end':float(s['end']),'text':line,
                  'timing_source':'local_faster_whisper'}
                 for s,line in zip(segments,mission['lyrics'])]
-    else:
-        result=_legacy_pilot_cues(data,mission)
-    for previous,current in zip(result,result[1:]):
-        previous['end']=min(previous['end'],current['start'])
-    write(root/'lyrics-cues.json',result)
-    write(root/'edit/lyric-timing-review.json',{'human_verified':False,'source':'Local ASR measured timestamps; approved lyric spelling retained','cues':result,'warning':'ASR-derived timing and sung pronunciation require listening review; not certified pronunciation'})
-    srt='\n\n'.join(f"{i}\n{_timestamp(c['start'],True)} --> {_timestamp(c['end'],True)}\n{c['text']}" for i,c in enumerate(result,1))+'\n'
-    (root/'edit/lyrics.hi.srt').write_text(srt,encoding='utf-8')
-    return result
-
-def _legacy_pilot_cues(data,mission):
-    result=[]
+        for previous,current in zip(result,result[1:]):
+            previous['end']=min(previous['end'],current['start'])
+        write(root/'lyrics-cues.json',result)
+        write(root/'edit/lyric-timing-review.json',{'human_verified':False,'source':'Local ASR measured timestamps; approved lyric spelling retained','cues':result,'warning':'ASR-derived timing and sung pronunciation require listening review; not certified pronunciation'})
+        srt='\n\n'.join(f"{i}\n{_timestamp(c['start'],True)} --> {_timestamp(c['end'],True)}\n{c['text']}" for i,c in enumerate(result,1))+'\n'
+        (root/'edit/lyrics.hi.srt').write_text(srt,encoding='utf-8')
+        return result
     for s in data['segments']:
         text=s['text'].strip()
         matches=[i for i,k in enumerate(['नील','करुणा','पर्वत','शरण']) if k in text]
@@ -71,6 +63,11 @@ def _legacy_pilot_cues(data,mission):
         if i==3: parts=['हे शिव शंकर, शरण तुम्हारी','प्रेम के गीत सुनाएँ']
         if pivot and len(parts)==2:
             result.extend([{'start':s['start'],'end':pivot,'text':parts[0].strip(),'timing_source':'local_faster_whisper'}, {'start':pivot,'end':s['end']+.25,'text':parts[1].strip()+'।','timing_source':'local_faster_whisper'}])
+    for previous,current in zip(result,result[1:]):
+        previous['end']=min(previous['end'],current['start'])
+    write(root/'edit/lyric-timing-review.json',{'human_verified':False,'source':'Local ASR measured timestamps; approved lyric spelling retained','cues':result,'warning':'ASR disagreement on शांति, पग, final refrain and possible outro hallucination needs listening review; not certified pronunciation'})
+    srt='\n\n'.join(f"{i}\n{_timestamp(c['start'],True)} --> {_timestamp(c['end'],True)}\n{c['text']}" for i,c in enumerate(result,1))+'\n'
+    (root/'edit/lyrics.hi.srt').write_text(srt,encoding='utf-8')
     return result
 
 class Motion:
