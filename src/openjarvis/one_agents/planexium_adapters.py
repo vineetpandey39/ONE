@@ -900,6 +900,14 @@ def concrete_stock_brief(request):
             contextual_label=("Illustrative galaxy-formation animation; "
                               "primordial age not visually verified"),
         )
+    elif subject == "infrared" and query.strip() == "infrared lamp heat shield":
+        # Search the visible reflector hardware rather than generic shield
+        # graphics. Keep infrared + lamp evidence and every blocked subject;
+        # this is an illustrative source, not a claim to show Webb's sunshield.
+        request.update(
+            semantic_fallback_query="infrared lamp reflector",
+            contextual_label="Illustrative infrared lamp; not Webb sunshield hardware",
+        )
     elif subject == "infrared" and "camera" in query and "laboratory" in query:
         # Catalogue metadata normally calls the visible instrument a thermal
         # camera.  Preserve camera + laboratory context and label it as an
