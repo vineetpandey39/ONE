@@ -638,6 +638,10 @@ def materialize_stock_download(path: Path) -> Path:
                 continue
             if member.is_absolute() or ".." in member.parts:
                 raise ValueError("Envato archive contains an unsafe member path")
+            # Finder resource forks are metadata, even when they inherit the
+            # video's extension. Keep genuine multi-video packs fail-closed.
+            if "__MACOSX" in member.parts or member.name.startswith("._"):
+                continue
             if member.suffix.casefold() in {".mp4", ".mov", ".m4v"}:
                 members.append(info)
         if len(members) > 1:
