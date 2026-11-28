@@ -10253,20 +10253,24 @@ def _iris_report_revenue(job: dict[str, Any], payload: dict[str, Any]) -> dict[s
             f"Images and listing copy: {payload.get('run_dir') or payload.get('output') or '(not reported)'}"
         )
     elif pulse:
+        revenue = floors_bridge.load("floor_04_media", "kairos_revenue")
+        payload = revenue.honest_pulse(payload)
         def count(value: Any) -> str:
             return f"{int(value):,}" if isinstance(value, (int, float)) else "n/a"
 
         change = payload.get("follower_change")
-        alerts = "\n".join(f"- {alert}" for alert in payload.get("alerts") or []) or "- none, all good"
+        alerts = "\n".join(f"- {alert}" for alert in payload.get("alerts") or []) or ("- Assessment incomplete; restore Instagram access and rerun the pulse." if payload.get("failures") else "- none, all good")
         message = (
             f"Sir, {display}'s daily pulse.\n\n"
             f"Followers: {count(payload.get('followers'))}"
             + (f" ({'+' if change >= 0 else ''}{change} since yesterday)" if isinstance(change, int) else "")
             + f"\nLast 24h: reach {count(payload.get('reach_1d'))}, profile visits "
             f"{count(payload.get('profile_views_1d'))}, link taps {count(payload.get('link_taps_1d'))}\n"
-            f"Bio: collab email {'present' if payload.get('has_contact') else 'MISSING'}, "
-            f"link {'present' if payload.get('has_link') else 'MISSING'}\n\n"
-            f"Alerts:\n{alerts}\n\nFull pulse: {payload.get('output') or '(not reported)'}"
+            f"Bio: collab email {revenue.pulse_presence(payload.get('has_contact'))}, "
+            f"link {revenue.pulse_presence(payload.get('has_link'))}\n\n"
+            f"Alerts:\n{alerts}\n"
+            + ("\nCould not read:\n" + "\n".join(f"- {failure}" for failure in payload.get("failures") or []) + "\n" if payload.get("failures") else "")
+            + f"\nFull pulse: {payload.get('output') or '(not reported)'}"
         )
     else:
         leaks = "\n".join(f"- {leak}" for leak in payload.get("leaks") or []) or "- none found"
