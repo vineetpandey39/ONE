@@ -493,11 +493,21 @@ def wait_for_resolve_exit(timeout=90):
         time.sleep(.5)
 
 
-def _resolve_process_running():
-    """Dependency-free Windows process probe for the isolated MCP environment."""
-    result = subprocess.run(
-        ["tasklist", "/FI", "IMAGENAME eq Resolve.exe", "/FO", "CSV", "/NH"],
-        capture_output=True, text=True, timeout=15, check=False)
+def _resolve_process_running(attempts=3, delay=.25):
+    """Dependency-free Windows probe with bounded transient tasklist recovery."""
+    result = None
+    for attempt in range(attempts):
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq Resolve.exe", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, timeout=5, check=False)
+            break
+        except subprocess.TimeoutExpired:
+            if attempt + 1 >= attempts:
+                raise RuntimeError("Could not verify whether Resolve exited: tasklist timed out") from None
+            time.sleep(delay)
+    if result is None:
+        raise RuntimeError("Could not verify whether Resolve exited")
     if result.returncode:
         raise RuntimeError("Could not verify whether Resolve exited")
     return any(line.strip().casefold().startswith('"resolve.exe"')
