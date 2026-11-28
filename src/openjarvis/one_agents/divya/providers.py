@@ -272,6 +272,13 @@ def unsent_image_recovery_receipt(receipt):
         previous=read(receipt)
         error=str(previous.get('provider_error',''))
         if (previous.get('terminal_status')=='Failed'
+            and error.startswith('Timed out waiting for selectors')
+            and '#prompt-textarea' in error):
+            # The composer never became available, therefore no prompt could
+            # have been transmitted and no image generation could have begun.
+            # Preserve the failed receipt and allow exactly one fresh attempt.
+            return receipt.with_name(receipt.stem+'-composer-recovery1.json')
+        if (previous.get('terminal_status')=='Failed'
             and 'ChatGPT prompt remained in the composer after 3 verified submission attempts.' in error
             and 'unsent prompt' in error):
             return receipt.with_name(receipt.stem+'-unsent-recovery1.json')
