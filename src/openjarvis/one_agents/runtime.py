@@ -7193,7 +7193,10 @@ def _echo_missing_languages(uploader: Any) -> list[dict[str, Any]]:
             added, failed = youtube_publish.ensure_localizations(Path(entry["package"]), tuple(missing),
                                                                  budget_seconds=ECHO_LANGUAGE_BUDGET_SECONDS)
             fresh = uploader.ledger_load().get(sha) or entry
-            applied = uploader.apply_localizations(sha, fresh) if added else {"localized": []}
+            # A previous attempt can save translations and fail before the API
+            # update. Resume that checkpoint even when nothing new was generated.
+            ready = set(missing) - set(failed)
+            applied = uploader.apply_localizations(sha, fresh) if added or ready else {"localized": []}
             results.append({"video_id": entry.get("video_id"), "translated": sorted(added),
                             "localized": applied.get("localized"), "still_missing": sorted(failed)})
         except Exception as exc:  # noqa: BLE001 - one upload's trouble never stops the next one
