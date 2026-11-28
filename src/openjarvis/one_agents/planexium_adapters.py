@@ -1010,6 +1010,19 @@ def catalog_request_for_query(request, catalog_query):
     return request
 
 
+def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inputs):
+    """Version a terminal pre-download receipt when its semantic brief changed."""
+    if (catalog_query != request.get("semantic_fallback_query") or not receipt.is_file()):
+        return receipt
+    saved = json.loads(receipt.read_text(encoding="utf-8"))
+    expected = fingerprint({"steps": steps, "inputs": inputs})
+    if (saved.get("terminal_status") == "Failed"
+            and saved.get("request_hash") != expected
+            and draft.subject_rejected(receipt)):
+        return receipt.with_name(receipt.stem + "-semantic-recovery.json")
+    return receipt
+
+
 def verified_stock_subject(title, subject, outputs):
     if subject.casefold() in title.casefold():
         return True
@@ -1336,6 +1349,8 @@ class EnvatoAdapter:
                         f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}.json" if candidate == first_candidate
                         else f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}.json")
                     receipt = verified_browser_reset_receipt(student_inflection_recovery(receipt))
+                    receipt = semantic_recovery_receipt(
+                        self.draft, receipt, request, catalog_query, asset_steps, inputs)
                     try:
                         out, job = self.draft.run("planexium-envato", asset_steps, inputs, receipt, timeout=10800)
                         query_positions[query] = candidate
