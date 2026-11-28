@@ -211,8 +211,14 @@ def music_preflight_navigation_failure(draft, receipt):
     if not receipt.is_file():
         return False
     saved = json.loads(receipt.read_text(encoding='utf-8'))
-    error = 'Locator.count: Execution context was destroyed, most likely because of a navigation'
-    if saved.get('terminal_status') != 'Failed' or saved.get('provider_error') != error:
+    error = str(saved.get('provider_error') or '')
+    navigation_destroyed = error == (
+        'Locator.count: Execution context was destroyed, most likely because of a navigation')
+    browser_closed_during_envato_preflight = error.startswith(
+        'Page.goto: Target page, context or browser has been closed\nCall log:\n'
+        'navigating to "https://account.envato.com/sign_in?to=envatoapp"')
+    if (saved.get('terminal_status') != 'Failed'
+            or not (navigation_destroyed or browser_closed_during_envato_preflight)):
         return False
     probe = draft.tool.execute(action='status', job_id=saved['job_id'], process_name='', include_logs=True)
     if not probe.success:
