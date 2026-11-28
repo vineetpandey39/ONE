@@ -5,7 +5,9 @@ from . import origin_to_ovation as p
 
 def run(path, payload):
     audit_path = path / "runtime/visual-repair-request.json"
-    if str(audit_path) not in payload.get("evidence", {}):
+    bound = next((sha for name, sha in payload.get("evidence", {}).items()
+                  if Path(name).resolve() == audit_path.resolve()), None)
+    if bound != p.digest(audit_path):
         raise ValueError("Visual repair requires a hash-bound request")
     audit = p.read(audit_path)
     manifest = p.read(path / "mission.json")

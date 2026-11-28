@@ -819,6 +819,193 @@ def create_wednesday_ganesh_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
 
 
+def create_saturday_hanuman_mission(root: Path, *, day: date) -> dict:
+    """Prepare a strict original Saturday Hanuman bhajan without provider side effects."""
+    root = Path(root).resolve()
+    if (root / "mission.json").exists():
+        return {"status": "existing", "root": str(root), "mission": str(root / "mission.json")}
+    lyrics = [
+        "राम नाम की शक्ति जगा दो, वीर हनुमान हमारे।",
+        "डगमग मन को राह दिखा दो, संकट मोचन प्यारे।",
+        "अंजनीसुत, पवन के नंदन, साहस हृदय में भर दो।",
+        "सेवा, सत्य और नम्रता से, जीवन पावन कर दो।",
+        "जब-जब मन में भय घिर आए, राम-स्मरण सिखलाना।",
+        "टूटी आशा फिर जुड़ जाए, ऐसा बल दे जाना।",
+        "कठिन डगर पर धीरज रखना, तुमने जग को सिखाया।",
+        "भक्ति बनी जब कर्म की शक्ति, हर संकट मिट पाया।",
+        "सागर लाँघा राम-काज में, दृढ़ संकल्प तुम्हारा।",
+        "छोटा समझे खुद को जो भी, उसको दो विश्वास तुम्हारा।",
+        "ज्ञान, विनय और शौर्य तुम्हारा, तीनों दीप जलाएँ।",
+        "अहंकार के घोर अँधेरे, सेवा से मिट जाएँ।",
+        "लक्ष्मण के हित पर्वत लाए, करुणा धर्म निभाया।",
+        "अपने बल का मान न करके, राम-नाम ही गाया।",
+        "ऐसी निष्ठा हम भी पाएँ, वचन सदा निभाएँ।",
+        "दीन-दुखी की सेवा करके, जीवन सफल बनाएँ।",
+        "बजरंगी, बल के दाता, क्रोध विवेक में ढालो।",
+        "कटु वाणी को मधुर बनाकर, रिश्तों में सुख डालो।",
+        "मेहनत से जो पथ बनता है, उस पर कदम बढ़ाएँ।",
+        "हार मिले तो सीख सँजोकर, फिर साहस दिखलाएँ।",
+        "सिंदूरी प्रभा तुम्हारी, भोर नया जगाती।",
+        "मन-मंदिर में राम की छवि, हर संशय मिटाती।",
+        "श्वास-श्वास में नाम बसे तो, चंचलता थम जाए।",
+        "भक्ति और पुरुषार्थ मिलें तो, भाग्य स्वयं मुस्काए।",
+        "विद्या पाने वाले मन को, एकाग्रता दे देना।",
+        "श्रम करने वाले हाथों को, सच्ची दिशा दे देना।",
+        "बल का उपयोग रक्षा में हो, छल से दूर रहें हम।",
+        "राम-काज की भावना लेकर, जन-हित में बढ़ें हम।",
+        "शनिवार की पावन बेला, दीप तुम्हारे द्वारे।",
+        "मन का बोझ उतार रहे हैं, सुन लो भाव हमारे।",
+        "रोग, शोक और चिंता में भी, आशा कभी न टूटे।",
+        "नाम तुम्हारा लेते-लेते, साहस फिर से फूटे।",
+        "केसरिया ध्वजा लहराए, राम-धुन मन में गूँजे।",
+        "भक्ति का यह सरल उजाला, घर-आँगन में पूजे।",
+        "जाति-पाँति के भेद मिटाकर, प्रेम सभी अपनाएँ।",
+        "मानवता की सच्ची सेवा, पूजा बनती जाए।",
+        "रामदूत, तुम राह दिखाओ, सत्य पथ न बिसराएँ।",
+        "संकट में भी धर्म सँभालें, निर्बल को अपनाएँ।",
+        "राम नाम की शक्ति जगा दो, वीर हनुमान हमारे।",
+        "डगमग मन को राह दिखा दो, संकट मोचन प्यारे।",
+    ]
+    section_names = [
+        "Immediate Hanuman hook", "Courage in fear", "Resolve and humility", "Compassionate service",
+        "Strength with wisdom", "Inner Ram devotion", "Focused effort", "Saturday prayer",
+        "Community and duty", "Final Sankat Mochan blessing",
+    ]
+    section_styles = [
+        "Powerful warm male lead begins on beat one; sing all four lines before any instrumental answer",
+        "Lead remains forward over steady dholak; no missing consonants or stretched filler syllables",
+        "Confident melodic lift with restrained male response chorus only after complete written lines",
+        "Voice, harmonium and tanpura lead; bells appear only between completed couplets",
+        "Energetic but devotional delivery; keep exact word order and avoid shouted distortion",
+        "Softer intimate verse, then restore the full Keharwa groove without adding lyrics",
+        "Clear syllabic phrasing with bansuri answers only after the fourth line",
+        "Temple atmosphere and warm chorus; no long instrumental break or repeated hook loop",
+        "Strong ensemble supports the lead while every Hindi word remains intelligible",
+        "Repeat only the two written closing hook lines, complete the last word, then a short bell resolution",
+    ]
+    sections = [
+        {"name": name, "duration": 48, "lines": lyrics[index * 4:(index + 1) * 4],
+         "styles": [style, "94 BPM Keharwa 8-beat Hanuman bhajan", "precise Hindi diction"]}
+        for index, (name, style) in enumerate(zip(section_names, section_styles))
+    ]
+    scene_details = [
+        "Lord Hanuman standing at a sunrise temple gateway, right hand blessing and saffron flag behind him.",
+        "Close compassionate Hanuman portrait, clear expressive eyes, gold crown and soft diya bokeh.",
+        "Hanuman kneeling respectfully before distant Lord Rama and Sita in a luminous forest shrine.",
+        "Wide mountain ridge at dawn, Hanuman holding the Sanjeevani mountain in one connected raised hand.",
+        "Quiet temple courtyard with Hanuman seated in Ram meditation, saffron and sapphire morning light.",
+        "Dynamic but reverent leap above the ocean, one coherent body and one natural tail, no battle violence.",
+        "Hanuman carrying Rama's ring in a forest clearing, calm alert posture and warm god rays.",
+        "Close view of Hanuman's blessing hand and gada while the full face remains visible.",
+        "Hanuman beside a riverside Ram shrine at blue hour, lamps reflected on still water.",
+        "Devotees seen as distant respectful silhouettes beneath a grand Hanuman temple arch.",
+        "Hanuman reading the Ramayana in a lamp-lit stone chamber, book text not visible.",
+        "Temple bells and saffron flags in foreground with Hanuman framed at the far carved doorway.",
+        "Hanuman protecting a small village from a distant storm, peaceful guardian stance, no combat.",
+        "Close profile portrait with saffron rim light and clean dark-blue caption space.",
+        "Devotional still life of sindoor, marigold, diya and gada before a distant Hanuman shrine.",
+        "Golden forest pavilion with Hanuman, soft petals and restrained volumetric sunlight.",
+        "Hanuman and a small group of vanaras building the Ram Setu from a respectful wide distance.",
+        "Moonlit temple steps with Hanuman seated in prayer to Lord Rama, no self-worship.",
+        "Festival evening courtyard, suspended lamps and Hanuman as the single dominant subject.",
+        "Rain-washed temple exterior reflecting saffron lamps, Hanuman beneath a carved canopy.",
+        "Hanuman opening his heart symbolically to reveal a tiny radiant Rama-Sita image, tasteful and non-graphic.",
+        "Wide sunrise tableau with a saffron flag leading toward a luminous Hanuman shrine.",
+        "Final uplifting Hanuman portrait with expanding antique-gold light and marigold petals.",
+        "Closing prayer image of Hanuman beside one steady diya against a calm midnight-blue background.",
+    ]
+    bible = (
+        "Premium cinematic Hindu devotional artwork with one consistent canonical Lord Hanuman identity. "
+        "Compassionate vanara face, clear expressive eyes, traditional gold crown, saffron-red dhoti, sacred thread, "
+        "athletic but devotional proportions and one natural connected tail. Exactly two arms and two legs unless a "
+        "specific traditional symbolic scene requires otherwise; no extra hands, feet, toes, tails, faces or detached "
+        "objects. Gada must be intact and held naturally. Hanuman worships Lord Rama and never worships himself or "
+        "performs his own puja. No text, logo, watermark, collage, duplicate deity, modern superhero costume, violent "
+        "gore or malformed anatomy. Each scene must use a distinct location, camera distance, pose and lighting design. "
+        "16:9 landscape with safe 9:16 crop, sapphire blue, saffron and antique-gold palette, cinematic depth and "
+        "controlled volumetric light. "
+    )
+    scenes = [
+        {"id": f"hanuman-{index:02d}", "image": f"images-quality-v2/quality-{index:02d}.png",
+         "duration": 20, "reference_mode": "none" if index == 1 else "canonical",
+         "prompt": bible + detail}
+        for index, detail in enumerate(scene_details, 1)
+    ]
+    mission_id = root.name
+    mission = {
+        "schema": "one.divya-mission/v2", "brand": BRAND, "agent_id": "naad",
+        "head_agent": "helios", "floor_id": "12", "mission_id": mission_id,
+        "production_date": day.isoformat(), "deity": "Hanuman", "preset": "HANUMAN_DIVINE_POWER",
+        "vocal_style": "powerful_male", "composition_type": "original_bhajan",
+        "music_model": "music_v2_5", "title": "राम नाम की शक्ति जगा दो | शनिवार हनुमान भजन | Shloka By Shloka",
+        "display_title": "राम नाम की शक्ति जगा दो", "estimated_music_credits": 7198,
+        "lyrics": lyrics, "strict_lyric_plan": True,
+        "allowed_repeat_lines": [lyrics[0], lyrics[1]],
+        "text_origin": "Original Hindi Hanuman devotional lyrics for Saturday; not a scripture quotation",
+        "scripture_sources": [], "text_review": "PENDING", "pronunciation_review": "PENDING",
+        "requested_duration_seconds": 480, "sections": sections, "scenes": scenes,
+        "music_direction": {
+            "bpm": 94, "rhythm": "Keharwa, steady 8-beat energetic devotional groove",
+            "melodic_language": "Immediate memorable North Indian Hanuman-bhajan hook with a heroic but reverent contour",
+            "vocal_delivery": "Powerful warm Indian male devotional lead from beat one, exact Hindi words, restrained male response chorus",
+            "instruments": ["tanpura", "harmonium", "dholak", "tabla", "manjira", "bansuri", "restrained temple bells", "low strings"],
+            "phrasing": "Sing every four-line block exactly once in written order; only the two final written hook lines may repeat",
+            "sync": "Resolve couplets on sam; continuous vocals support two complete vocal-first Shorts with no mid-word cuts",
+            "avoid": "No instrumental intro, missing or substituted words, invented lyrics, refrain-only loop, spoken narration, EDM, trailer drums or excessive alaap",
+        },
+        "pronunciation_notes": {"अंजनीसुत": "an-ja-nee-sut", "पवन": "pa-van", "संकट मोचन": "san-kat mo-chan", "बजरंगी": "ba-jran-gee"},
+        "shorts_policy": "vocals_first_retention_hooks_v2", "shorts": [], "channel_id": CHANNEL,
+        "public_publish_authorized": False, "upload_authorized": False, "schedule_enabled": False,
+    }
+    config = {
+        "lao_folder_id": "446427d7-5722-4d59-a487-8de321325cbc",
+        "artifact_roots": ["E:/ONE-Suite/lao-robot/worker"],
+        "edit_tools": "C:/Users/pc/Documents/LAO/yatra-edit",
+        "uploader_script": "C:/Users/pc/Documents/LAO/yatra-upload/youtube_api_upload.py",
+        "voice_overrides": {}, "credential_asset": None,
+        "oauth_refresh_file": "C:/Users/pc/.one/credentials/youtube/shloka-by-shloka/oauth-refresh.json",
+        "channel_id": CHANNEL, "reuse_logged_in_image_session": True,
+        "autonomy_policy_path": "E:/ONE-Suite/one-company/floors/floor_12_youtube_studio/shloka_autonomy.json",
+        "daily_schedule": {"enabled": False},
+    }
+    request = music_payload(mission)
+    write(root / "mission.json", mission)
+    write(root / "config.json", config)
+    write(root / "channel-binding.json", {"brand": BRAND, "channel_id": CHANNEL, "mission_id": mission_id})
+    write(root / "review-package/music-request.json", request)
+    write(root / "review-package/metadata-brief.json", {
+        "keyword": "Hanuman Bhajan 2026", "primary_keyword": "Hanuman Bhajan 2026",
+        "secondary_keywords": ["Saturday Hanuman Bhajan", "Sankat Mochan Hanuman", "शनिवार हनुमान भजन"],
+        "description": "Original Hindi Saturday Hanuman bhajan for courage, Ram devotion, service and inner strength.",
+        "tags": ["hanuman bhajan 2026", "शनिवार हनुमान भजन", "sankat mochan hanuman", "bajrangbali bhajan", "ram bhajan", "hindi devotional song"],
+    })
+    write(root / "review-package/thumbnail-brief.json", {
+        "art": "images-quality-v2/quality-14.png", "title_lines": ["राम नाम की", "शक्ति"],
+        "subtitle": "8 मिनट का शनिवार हनुमान भजन", "hooks": ["डर कैसे मिटे?", "साहस कैसे जागे?"],
+        "style": "SHLOKA_GOLDEN_BLUE_V1",
+        "composition": "Hanuman on the left; clean sapphire-and-gold text-safe area on the right",
+        "ctr_rules": ["large correct Hindi title", "no text over deity face or body", "mobile readability at 320x180", "single dominant subject", "no fake views or claims"],
+    })
+    write(root / "review-package/commission.json", {
+        "duration_seconds": 480, "variants": 1, "paid_attempts_authorized": 0,
+        "credit_quote": 7198, "automatic_paid_retry": False,
+        "lyrics_review": "PENDING", "pronunciation_review": "PENDING", "publish": False,
+    })
+    write(root / "review-package/review-templates.json", {
+        purpose: {"approved": False, "reviewer": None, "authorization_reference": None,
+                  "binding_sha256": fingerprint(binding)}
+        for purpose, binding in (("lyrics", lyrics_binding(mission)), ("music-spend-and-rights", request))
+    })
+    journal = Journal(root)
+    journal.stage("TOPIC_SELECTION", {"mission_id": mission_id},
+                  lambda: {"files": [str(root / "mission.json")], "deity": "Hanuman", "cost_usd": 0})
+    for name in STAGES[1:]:
+        journal.data["stages"].setdefault(name, {"status": "PENDING", "attempts": 0, "cost_usd": 0})
+    journal.save()
+    return {"status": "REVIEW_READY", "root": str(root), "mission": str(root / "mission.json"),
+            "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
+
+
 def create_daily_mission(root: Path, *, day: date, deity: str = "Lakshmi") -> dict:
     """Create today's review package without provider or publishing side effects."""
     root = Path(root).resolve()
@@ -832,8 +1019,10 @@ def create_daily_mission(root: Path, *, day: date, deity: str = "Lakshmi") -> di
         return create_kartik_purnima_vishnu_mission(root, day=day)
     if deity.casefold() in {"ganesh", "ganesha", "ganpati", "wednesday ganesh"}:
         return create_wednesday_ganesh_mission(root, day=day)
+    if deity.casefold() in {"hanuman", "bajrangbali", "sankat mochan", "saturday hanuman"}:
+        return create_saturday_hanuman_mission(root, day=day)
     if deity.casefold() != "lakshmi":
-        raise ValueError("This reviewed daily template currently supports Lakshmi, Ganesh and approved festival presets")
+        raise ValueError("This reviewed daily template currently supports Lakshmi, Ganesh, Hanuman and approved festival presets")
 
     title = "माँ लक्ष्मी आओ, दीप जलाओ | Lakshmi Bhajan | Shloka By Shloka"
     hook = FRIDAY_LAKSHMI_LYRICS[:4]
