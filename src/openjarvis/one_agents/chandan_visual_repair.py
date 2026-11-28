@@ -82,7 +82,9 @@ def render_reviewed(path, payload):
             if p.digest(target) != item["original_sha256"]:
                 raise ValueError("Original changed")
             shutil.copy2(target, backup)
-        shutil.copy2(review["shots"][item["shot_id"]]["candidate"], target)
+        candidate = Path(review["shots"][item["shot_id"]]["candidate"])
+        if not target.samefile(candidate):
+            shutil.copy2(candidate, target)
     for filename in ("master.mp4", "technical-qc.json", "shot-plan.json", "editorial-metadata.json"):
         source = master / filename
         if source.is_file() and not (archive / filename).exists():
@@ -118,6 +120,21 @@ def render_reviewed(path, payload):
             shot["prompt"] = fixes[shot["shot_id"]]["repair_prompt"]
             shot["visual_qc_revision"] = "left-handed-v3"
     p.write(master / "shot-plan.json", plan)
+    # A visual review can reject coded overlays independently of scene art.
+    # Preserve specific kinetic facts and camera movement while removing only
+    # the reviewed placeholder/schematic layers from both render plans.
+    overlay_review = review.get("overlay_repair", {})
+    remove_overlays = set(overlay_review.get("remove_effects_for", []))
+    if remove_overlays:
+        if not overlay_review.get("reason"):
+            raise ValueError("Overlay cleanup requires an editorial reason")
+        for name in ("shot-plan.json", "timed-shot-plan.json"):
+            shots = p.read(master / name)
+            for shot in shots:
+                if shot["shot_id"] in remove_overlays:
+                    shot.setdefault("director", {})["effects"] = []
+                    shot["director"]["effect_reason"] = overlay_review["reason"]
+            p.write(master / name, shots)
     from .chandan_render import render
     result = render(master)
     p.write(path / "runtime/render-result.json", result)
