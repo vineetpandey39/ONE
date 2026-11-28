@@ -24,6 +24,9 @@ ARCHIVE_LABELS = {
 }
 
 PIPELINE_LABELS = {
+    'Illustrative glowing heating element; not Webb sunshield hardware or an infrared observation',
+    'Illustrative laboratory thermal camera; not Webb flight hardware',
+    'Illustrative galaxy-formation animation; primordial age not visually verified',
     'Illustrative audience - not NASA event footage',
     'Illustrative capsule descent - not actual Soyuz footage',
     'Illustrative bioprinter - not ISS experiment footage',

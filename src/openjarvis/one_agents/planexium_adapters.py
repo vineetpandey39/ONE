@@ -901,12 +901,15 @@ def concrete_stock_brief(request):
                               "primordial age not visually verified"),
         )
     elif subject == "infrared" and query.strip() == "infrared lamp heat shield":
-        # Search the visible reflector hardware rather than generic shield
-        # graphics. Keep infrared + lamp evidence and every blocked subject;
-        # this is an illustrative source, not a claim to show Webb's sunshield.
+        # Lamp/reflector searches exhausted the catalogue on studio lights.
+        # A glowing heating element illustrates the heat source only; official
+        # imagery still carries the sunshield explanation. Require both visible
+        # facts and retain every exclusion, including therapy and cooking.
         request.update(
-            semantic_fallback_query="infrared lamp reflector",
-            contextual_label="Illustrative infrared lamp; not Webb sunshield hardware",
+            semantic_fallback_query="glowing heating element",
+            semantic_fallback_subject="heating",
+            contextual_label=("Illustrative glowing heating element; "
+                              "not Webb sunshield hardware or an infrared observation"),
         )
     elif subject == "infrared" and "camera" in query and "laboratory" in query:
         # Catalogue metadata normally calls the visible instrument a thermal
@@ -1027,7 +1030,17 @@ def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inp
     if (saved.get("terminal_status") == "Failed"
             and saved.get("request_hash") != expected
             and draft.subject_rejected(receipt)):
-        return receipt.with_name(receipt.stem + "-semantic-recovery.json")
+        recovery = receipt.with_name(receipt.stem + "-semantic-recovery.json")
+        if recovery.is_file():
+            prior = json.loads(recovery.read_text(encoding="utf-8"))
+            if prior.get("request_hash") != expected:
+                # A second revised brief must not overwrite or replay a live,
+                # accepted, or uncertain first repair. Only a proven terminal
+                # pre-download rejection permits a new hash-bound checkpoint.
+                if prior.get("terminal_status") == "Failed" and draft.subject_rejected(recovery):
+                    return receipt.with_name(receipt.stem + "-semantic-" + expected[:16] + ".json")
+                return recovery  # LaoDraft rejects the mismatch, preserving it.
+        return recovery
     return receipt
 
 

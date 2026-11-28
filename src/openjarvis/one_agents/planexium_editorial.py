@@ -224,6 +224,7 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
         # One authored query may yield several distinct relevant images. A
         # bounded second pass uses the accumulated exclusion set instead of
         # stretching a scarce archive still past its renderer duration cap.
+        exhausted_queries = set()
         for index, query in enumerate(queries + queries, 1):
             if len(pictures) >= needed:
                 break
@@ -239,9 +240,12 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
                     or hashlib.sha256(Path(asset['path']).read_bytes()).hexdigest() != asset['sha256']):
                 if offline:
                     continue
+                if query in exhausted_queries:
+                    continue
                 try:
                     asset = image_search(query, directory, exclude_sha256=used)
                 except ValueError:
+                    exhausted_queries.add(query)
                     continue
                 asset['editorial_query'] = query
                 receipt.write_text(json.dumps(asset, indent=2), encoding='utf-8')
