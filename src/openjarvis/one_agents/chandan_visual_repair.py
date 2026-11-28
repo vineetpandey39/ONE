@@ -81,6 +81,21 @@ def render_reviewed(path, payload):
         source = master / filename
         if source.is_file() and not (archive / filename).exists():
             shutil.copy2(source, archive / filename)
+    metadata_path = master / "editorial-metadata.json"
+    metadata = p.read(metadata_path)
+    thumbnail_fix = next((s for s in audit["rejected"] if s["shot_id"] == "thumbnail-repair"), None)
+    if thumbnail_fix:
+        metadata["thumbnail_prompt"] = thumbnail_fix["repair_prompt"]
+        for concept in metadata.get("thumbnail_concepts", []):
+            concept["prompt"] = thumbnail_fix["repair_prompt"]
+            name = concept.get("name", "concept-01")
+            concept_image = master / "thumbnails" / (name + ".png")
+            if concept_image.is_file():
+                old = archive / (name + "-thumbnail.png")
+                if not old.exists():
+                    shutil.copy2(concept_image, old)
+                shutil.copy2(master / "thumbnail.png", concept_image)
+        p.write(metadata_path, metadata)
     plan = p.read(master / "shot-plan.json")
     fixes = {s["shot_id"]:s for s in audit["rejected"]}
     for shot in plan:
