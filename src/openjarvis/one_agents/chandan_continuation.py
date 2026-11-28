@@ -9,6 +9,7 @@ from . import origin_to_ovation as pipeline
 PRODUCTION = 'reviewed_reference_to_production'
 REGENERATE = 'regenerate_rejected_reference'
 PREPRODUCTION = 'reviewed_reference_to_preproduction'
+SAVED_PREPRODUCTION = 'validate_repaired_preproduction'
 
 
 def owned_manifest(path):
@@ -90,8 +91,12 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
     if (previous['agent_id'] != 'chandan' or packet.get('mission_id') != mission_id
             or packet.get('brand') != pipeline.BRAND or previous['status'] not in ('completed', 'review_required', 'failed', 'blocked')):
         raise ValueError('Terminal same-mission CHANDAN lineage required')
-    if checkpoint == PRODUCTION:
+    if checkpoint in {PRODUCTION, SAVED_PREPRODUCTION}:
         evidence = validate_pack(path)
+        if checkpoint == SAVED_PREPRODUCTION:
+            if previous['status'] != 'failed' or packet.get('checkpoint') != PREPRODUCTION:
+                raise ValueError('Failed preproduction checkpoint required for saved-pack recovery')
+            evidence += [path / 'production/master-v1/effects-direction.json']
     elif checkpoint == PREPRODUCTION:
         _, reference, review_path = validate_reference(path)
         evidence = [reference, review_path, path / 'research/commission-brief.json']
@@ -121,6 +126,14 @@ def run_checkpoint(path, job, payload):
     manifest = owned_manifest(path)
     manifest.update(upload_authorized=False, public_publish_authorized=False,
                     upload_policy='package_only_until_later_explicit_user_instruction', fresh_code_required=True)
+    if payload['checkpoint'] == SAVED_PREPRODUCTION:
+        files = validate_pack(path)
+        plan = pipeline.read(path / 'production/master-v1/shot-plan.json')
+        return {'status': 'production_pack_ready_for_editorial_review', 'shots': len(plan),
+                'shot_plan': str(path / 'production/master-v1/shot-plan.json'),
+                'continuation_of': payload['continuation_of'], 'reused_saved_pack': True,
+                'evidence': {str(p): pipeline.digest(p) for p in files},
+                'upload_authorized': False}
     if payload['checkpoint'] == PREPRODUCTION:
         validate_reference(path)
         from .chandan_preproduction import generate

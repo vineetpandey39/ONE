@@ -144,6 +144,14 @@ def _roadmap(manifest: dict) -> tuple[str, ...]:
 def _sport_profile(manifest: dict, brief: dict) -> dict:
     """Return commission-specific language; never silently turn another sport into football."""
     subject = str(manifest.get("subject_id") or "")
+    explicit = str((brief.get("direction_requirements") or {}).get("sport") or "").strip().casefold()
+    if explicit:
+        if explicit not in {"swimming", "tennis", "badminton", "cricket", "basketball", "athletics", "football"}:
+            raise ValueError("Unsupported commissioned sport")
+        if subject in SPORT_PROFILES and SPORT_PROFILES[subject]["sport"] != explicit:
+            raise ValueError("Commissioned sport conflicts with subject profile")
+        if subject not in SPORT_PROFILES:
+            return {"sport": explicit, "mechanics": f"physically correct {explicit} anatomy, equipment handling and action mechanics", "equipment": f"{explicit} equipment"}
     if subject in SPORT_PROFILES:
         return SPORT_PROFILES[subject]
     haystack = " ".join(
