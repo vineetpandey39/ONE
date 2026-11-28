@@ -59,6 +59,9 @@ def lyrics_binding(mission):
     return {k:mission[k] for k in ('lyrics','text_origin','scripture_sources')}
 
 def scripture(root, mission):
+    if mission.get('composition_type') == 'original_bhajan':
+        from .songwriting import audit as songwriting_audit
+        songwriting_audit(root, mission)
     review = require_review(root,'lyrics',lyrics_binding(mission))
     if not all(review.get(k) is True for k in ('text_accuracy_checked','source_rights_checked','pronunciation_plan_checked')):
         raise Blocked('Text accuracy, rights and pronunciation plan require review')
