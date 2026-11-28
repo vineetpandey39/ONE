@@ -70,7 +70,7 @@ def reference_prompt(manifest, brief):
     adult_stages=[stage for stage in stages if int(stage['age']) >= 18]
     if len(adult_stages) < 2:
         raise ValueError('At least two sourced adult reference stages required')
-    if subject_id == 'yuvraj-singh':
+    if subject_id in {'yuvraj-singh', 'rahul-dravid'}:
         # This commissioned subject is absent from the legacy sport profiles.
         # Preserve the actual brief instead of silently generating a generic athlete.
         era_rows = ' '.join(
@@ -79,7 +79,7 @@ def reference_prompt(manifest, brief):
             for stage in adult_stages
         )
         return (
-            "Generate one cinematic CGI editorial character-design sheet for the cricketer Yuvraj Singh. "
+            f"Generate one cinematic CGI editorial character-design sheet for the cricketer {manifest['subject']}. "
             "Show a recognisable, age-appropriate editorial interpretation, clearly CGI artwork rather than "
             "a photograph or archival record. Use one row per sourced adult era, each with front, "
             "three-quarter and true side-profile head-and-shoulders views of the same subject. "
