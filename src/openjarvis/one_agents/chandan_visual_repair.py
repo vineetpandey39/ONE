@@ -29,7 +29,7 @@ def run(path, payload):
         original = Path(item["original"])
         if p.digest(original) != item["original_sha256"]:
             raise ValueError("Rejected source changed before review")
-        shots.append({"shot_id": item["shot_id"], "reference": str(reference),
+        shots.append({"shot_id": item["shot_id"], "reference": item.get("conditioning_reference", str(reference)),
                       "image": str(staging / (item["shot_id"] + ".png")),
                       "prompt": item["repair_prompt"]})
     p.image_batch_provider(path, shots)
