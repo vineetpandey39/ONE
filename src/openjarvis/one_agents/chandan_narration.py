@@ -17,6 +17,16 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def policy_model(root: Path, voice_id: str, voice_name: str) -> str:
+    policy = json.loads((root / 'content-policy.json').read_text(encoding='utf-8-sig'))['narration']
+    if policy.get('provider') != 'elevenlabs' or not str(policy.get('model_id') or '').strip():
+        raise ValueError('Explicit ElevenLabs narration model policy required')
+    if not any(v.get('voice_id') == voice_id and v.get('name') == voice_name
+               for v in policy.get('rotation', [])):
+        raise ValueError('Narration voice differs from approved rotation')
+    return policy['model_id']
+
+
 def _run(command: list[str]) -> None:
     subprocess.run(command, check=True, capture_output=True, text=True, timeout=3600)
 
@@ -44,6 +54,7 @@ def generate(master: Path, *, voice_id: str, voice_name: str, title: str, missio
     if mission.name != mission_id or not master.is_relative_to(mission):
         raise ValueError("Narration master is outside its mission")
     config = read(ROOT / "runtime-config.json")
+    model_id = policy_model(ROOT, voice_id, voice_name)
     provider = LaoDraft(LaoOrchestratorTool(), config.get("lao_folder_id"),
                         tuple(Path(p) for p in config["artifact_roots"]))
     folder = master / f"narration-{voice_name.lower()}"
@@ -68,7 +79,7 @@ def generate(master: Path, *, voice_id: str, voice_name: str, title: str, missio
             steps = [{"action": "synthesize_elevenlabs", "args": {
                 "text": text, "voice_id": voice_id, "dest_dir": str(folder),
                 "filename": audio.name, "split_on_timecodes": False,
-                "model_id": "eleven_multilingual_v2", "stability": 0.50,
+                "model_id": model_id, "stability": 0.50,
                 "similarity_boost": 0.75, "style": 0.0}, "as": "narration"}]
             outputs, job_id = provider.run(
                 f"Origin to Ovation - {mission_id} - narration chapter {chapter:02d}",
@@ -76,7 +87,7 @@ def generate(master: Path, *, voice_id: str, voice_name: str, title: str, missio
             if not audio.is_file() or audio.stat().st_size < 1000:
                 raise FileNotFoundError(f"LAO narration artifact missing for chapter {chapter}")
             write(receipt, {"status": "completed", "chapter": chapter, "voice": voice_name,
-                            "voice_id": voice_id, "provider_job": job_id,
+                            "voice_id": voice_id, "model_id": model_id, "provider_job": job_id,
                             "text_sha256": text_hash, "audio_sha256": _sha(audio)})
         chapter_rows.append({"chapter": chapter, "text": text, "audio": str(audio),
                              "seconds": _duration(audio), "text_sha256": text_hash,

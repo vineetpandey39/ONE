@@ -11,6 +11,7 @@ REGENERATE = 'regenerate_rejected_reference'
 PREPRODUCTION = 'reviewed_reference_to_preproduction'
 SAVED_PREPRODUCTION = 'validate_repaired_preproduction'
 IMAGES = 'reviewed_pack_to_scene_images'
+VISUAL_REPAIR = 'visual_qc_repair'
 
 
 def owned_manifest(path):
@@ -98,6 +99,20 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
             if previous['status'] != 'failed' or packet.get('checkpoint') != PREPRODUCTION:
                 raise ValueError('Failed preproduction checkpoint required for saved-pack recovery')
             evidence += [path / 'production/master-v1/effects-direction.json']
+    elif checkpoint == VISUAL_REPAIR:
+        request = path / 'runtime/visual-repair-request.json'
+        audit = pipeline.read(request)
+        reference = reference_file(path, manifest)
+        if audit.get('reference_sha256') != pipeline.digest(reference) or not audit.get('rejected'):
+            raise ValueError('Visual repair requires the current reference and explicit rejected evidence')
+        evidence = [request, reference]
+        for item in audit['rejected']:
+            original = Path(item['original']).resolve()
+            if (not original.is_relative_to(path.resolve()) or not original.is_file()
+                    or pipeline.digest(original) != item.get('original_sha256')
+                    or not str(item.get('repair_prompt') or '').strip()):
+                raise ValueError('Visual repair source is missing, changed, or outside the mission')
+            evidence.append(original)
     elif checkpoint == PREPRODUCTION:
         _, reference, review_path = validate_reference(path)
         evidence = [reference, review_path, path / 'research/commission-brief.json']
