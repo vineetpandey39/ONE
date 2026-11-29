@@ -82,10 +82,18 @@ def resume_evidence_job(job_id: str, *, checkpoint: str, sha256: str) -> dict:
     with coordination.external_repair_guard(runtime._connect, previous):
         _checkpoint(previous, checkpoint, sha256)
         with runtime._connect() as db:
+            replacement = db.execute(
+                "SELECT job_id FROM handoff_keys WHERE key LIKE ? LIMIT 1",
+                (f"kairos-evidence:{job_id}:%",),
+            ).fetchone()
             active = db.execute(
                 "SELECT id FROM jobs WHERE agent_id IN ('ia', 'kairos') "
                 "AND mode='execute' AND status IN ('running', 'queued', 'reserved')"
             ).fetchone()
+        if replacement:
+            raise coordination.RepairDeferred(
+                f"KAIROS replacement {replacement['job_id']} must be reconciled first"
+            )
         if active:
             raise coordination.RepairDeferred(f"IRIS/KAIROS already has active production: {active['id']}")
         task = {**json.loads(previous["task"]), "recovery_of": job_id,
