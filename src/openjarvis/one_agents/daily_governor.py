@@ -290,7 +290,7 @@ def choose_batch(now=None):
         db.execute('BEGIN IMMEDIATE')
         # Fair across floor heads: a long failing floor cannot starve another head.
         candidates = [dict(r) for r in db.execute("SELECT o.*,COALESCE((SELECT MAX(started) FROM runs r WHERE r.head=o.head),0) last_run "
-            "FROM obligations o WHERE o.day=? AND o.state IN ('pending','blocked','waiting') AND o.next_at<=? "
+            "FROM obligations o WHERE o.day=? AND o.state IN ('pending','blocked','waiting') AND (o.next_at<=? OR EXISTS (SELECT 1 FROM repair_gates g WHERE g.key=o.key AND g.mode='hold')) "
             "ORDER BY CASE WHEN o.kind='manual' AND o.attempts=0 THEN 0 ELSE 1 END,last_run,o.attempts,o.updated",(day,now))]
         actionable=[]
         for item in candidates:
