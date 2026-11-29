@@ -26,6 +26,68 @@ DATA = ROOT / 'data'
 STATE = DATA / 'daily_governor'
 IST = timezone(timedelta(hours=5, minutes=30))
 ACTIVE = {'queued', 'running', 'reserved', 'accepted'}
+LIGHT_MODEL = 'gpt-6.2-sol'
+REPAIR_MODEL = 'gpt-6-astra'
+EXTERNAL_BLOCKERS = {'approval', 'authentication', 'capacity', 'operator_stop'}
+
+
+def material(value):
+    # Telemetry must not buy another model invocation.
+    if isinstance(value, dict):
+        return {k: material(v) for k, v in value.items() if k not in {
+            'updated_at', 'heartbeat', 'heartbeat_at', 'progress', 'last_seen', 'attempts'}}
+    if isinstance(value, list):
+        return [material(v) for v in value]
+    return value
+
+
+def watch_snapshot(paths):
+    result = {}
+    for raw in paths[:12]:
+        try:
+            if isinstance(raw,str) and raw.startswith('job:'):
+                _, database, job_id = raw.split(':',2)
+                if database not in {'agent_queue.db','company_jobs.db'}:
+                    continue
+                column='job_id' if database=='company_jobs.db' else 'id'
+                found=rows(database,'SELECT * FROM jobs WHERE '+column+'=?',(job_id,))
+                # Follow child status without token-consuming AI polling.
+                value={k: found[0].get(k) for k in ('status','error','result','output')} if found else None
+                result[raw]=hashlib.sha256(json.dumps(material(value),sort_keys=True).encode()).hexdigest()
+                continue
+            p = Path(raw).resolve()
+            if not any(p.is_relative_to(r.resolve()) for r in (ROOT, Path('C:/Users/pc/Documents/LAO'))):
+                continue
+            # No credential/browser files, directories or arbitrarily large content reads.
+            if p.suffix.lower() not in {'.py', '.json', '.txt', '.yaml', '.yml', '.toml'}:
+                continue
+            if any(x.lower() in {'browser-sessions', '.git', 'secrets', 'credentials'} for x in p.parts):
+                continue
+            if p.exists():
+                st = p.stat()
+                if not p.is_file() or st.st_size > 2_000_000:
+                    continue
+                result[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
+            else:
+                result[str(p)] = 'missing'
+        except (OSError, ValueError, TypeError):
+            continue
+    return result
+
+
+def eligible(db, item):
+    gate = db.execute('SELECT * FROM repair_gates WHERE key=?', (item['key'],)).fetchone()
+    if gate is None:
+        return True
+    if gate['fingerprint'] != item['fingerprint']:
+        db.execute('DELETE FROM repair_gates WHERE key=?', (item['key'],))
+        return True
+    watched = json.loads(gate['watch_json'])
+    if watched and watch_snapshot(list(watched)) != watched:
+        db.execute('DELETE FROM repair_gates WHERE key=?', (item['key'],))
+        return True
+    return gate['mode'] == 'ready'
+
 
 
 def day_bounds(now=None):
@@ -55,6 +117,10 @@ def store():
         updated REAL NOT NULL, reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '[]');
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,head TEXT,started REAL,finished REAL,
         status TEXT,cli TEXT,keys_json TEXT,output TEXT);
+      CREATE TABLE IF NOT EXISTS repair_gates(key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
+        mode TEXT NOT NULL, tier TEXT NOT NULL, rounds INTEGER NOT NULL DEFAULT 0,
+        watch_json TEXT NOT NULL DEFAULT '{}', reason TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS run_policy(run_id TEXT PRIMARY KEY,model TEXT,effort TEXT,tier TEXT);
       CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY,day TEXT,head TEXT,task TEXT,job_id TEXT);
     ''')
     try:
@@ -93,7 +159,7 @@ def discover(now=None):
     obligations = []
     def add(key, head, kind, payload):
         serialized = json.dumps(payload, sort_keys=True)
-        fingerprint = hashlib.sha256(serialized.encode()).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps(material(payload),sort_keys=True).encode()).hexdigest()
         obligations.append((key, day, head, kind, serialized, fingerprint, now))
     for fire in rows('company_triggers.db', 'SELECT * FROM trigger_fires WHERE scheduled_for>=? AND scheduled_for<?', (start, min(end, now+1))):
         trigger = triggers.get(fire['trigger_id'])
@@ -138,10 +204,15 @@ def public_status():
     day, _, _ = day_bounds()
     with store() as db:
         items = [dict(r) for r in db.execute('SELECT key,day,head,kind,state,attempts,next_at,updated,reason,evidence FROM obligations WHERE day=?', (day,))]
-        runs = [dict(r) for r in db.execute('SELECT * FROM runs ORDER BY started DESC LIMIT 12')]
+        runs = [dict(r) for r in db.execute('SELECT r.*,p.model,p.effort,p.tier FROM runs r LEFT JOIN run_policy p ON p.run_id=r.id ORDER BY r.started DESC LIMIT 12')]
+        for item in items:
+            gate = db.execute('SELECT mode,tier,reason,watch_json FROM repair_gates WHERE key=?',(item['key'],)).fetchone()
+            item['repair_gate'] = dict(gate) if gate else None
     return {'business_date': day, 'updated_at': datetime.now(IST).isoformat(),
             'pid': os.getpid(), 'interval_seconds': 60, 'counts': dict(Counter(i['state'] for i in items)),
             'obligations': items, 'runs': runs,
+            'model_policy': {'default': LIGHT_MODEL, 'default_effort': 'low', 'escalation': REPAIR_MODEL,
+                             'escalation_effort': 'medium', 'unchanged_blockers': 'wait_for_change'},
             'completion_rule': 'Verified output evidence, never CLI exit status or parent dispatch alone.'}
 
 
@@ -195,20 +266,36 @@ def choose_batch(now=None):
     with store() as db:
         db.execute('BEGIN IMMEDIATE')
         # Fair across floor heads: a long failing floor cannot starve another head.
-        candidate = db.execute("SELECT o.head,COALESCE(MAX(r.started),0) last_run FROM obligations o "
-            "LEFT JOIN runs r ON r.head=o.head WHERE o.day=? AND o.state IN ('pending','blocked','waiting') "
-            "AND o.next_at<=? GROUP BY o.head ORDER BY MAX(CASE WHEN o.kind='manual' AND o.attempts=0 THEN 1 ELSE 0 END) DESC,last_run LIMIT 1", (day,now)).fetchone()
-        if not candidate:
+        candidates = [dict(r) for r in db.execute("SELECT o.*,COALESCE((SELECT MAX(started) FROM runs r WHERE r.head=o.head),0) last_run "
+            "FROM obligations o WHERE o.day=? AND o.state IN ('pending','blocked','waiting') AND o.next_at<=? "
+            "ORDER BY CASE WHEN o.kind='manual' AND o.attempts=0 THEN 0 ELSE 1 END,last_run,o.attempts,o.updated",(day,now))]
+        actionable=[]
+        for item in candidates:
+            payload=json.loads(item['payload'])
+            job=payload.get('job') or payload
+            if job.get('status') in {'queued','running','accepted'}:
+                db.execute("UPDATE obligations SET state='waiting',reason='Local monitor: production active; waiting for job transition' WHERE key=?",(item['key'],))
+                continue
+            if eligible(db,item):
+                actionable.append(item)
+        candidates=actionable
+        if not candidates:
             return None
-        batch = [dict(r) for r in db.execute("SELECT * FROM obligations WHERE day=? AND head=? "
-            "AND state IN ('pending','blocked','waiting') AND next_at<=? "
-            "ORDER BY CASE WHEN kind='manual' AND attempts=0 THEN 0 WHEN payload LIKE '%failed%' THEN 1 WHEN payload LIKE '%deferred_missed%' THEN 2 ELSE 3 END,attempts,updated DESC",
-            (day,candidate['head'],now))]
+        candidate = candidates[0]
+        batch = [r for r in candidates if r['head']==candidate['head']]
         # One agent per batch; historical siblings stay expandable, not unrelated repair targets.
         target=obligation_agent(batch[0])
         batch=([batch[0]] if batch[0]['kind']=='manual' else
                [item for item in batch if obligation_agent(item)==target][:8])
+        # Never mix escalation and routine work into one paid call.
+        def tier_for(item):
+            row=db.execute('SELECT tier FROM repair_gates WHERE key=?',(item['key'],)).fetchone()
+            return row['tier'] if row else 'light'
+        tier=tier_for(batch[0])
+        batch=[r for r in batch if tier_for(r)==tier]
         rid = uuid.uuid4().hex
+        db.execute('INSERT INTO run_policy VALUES(?,?,?,?)',
+            (rid,REPAIR_MODEL if tier=='astra' else LIGHT_MODEL,'medium' if tier=='astra' else 'low',tier))
         db.execute('INSERT INTO runs(id,head,started,status,keys_json) VALUES(?,?,?,?,?)',
                    (rid,candidate['head'],now,'running',json.dumps([r['key'] for r in batch])))
         db.executemany("UPDATE obligations SET state='working',attempts=attempts+1 WHERE key=?", [(r['key'],) for r in batch])
@@ -265,6 +352,25 @@ def finish_batch(rid, batch, response, cli):
                     evidence = validate_evidence(item['key'], item['day'], result.get('evidence', []))
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     state, reason = 'blocked', 'Verification rejected: '+str(exc)
+            prior=db.execute('SELECT * FROM repair_gates WHERE key=?',(item['key'],)).fetchone()
+            selected=db.execute('SELECT tier FROM run_policy WHERE run_id=?',(rid,)).fetchone()
+            tier=selected['tier'] if selected else 'light'
+            rounds=(prior['rounds'] if prior and prior['fingerprint']==item['fingerprint'] else 0)+1
+            actions=result.get('actions') or []
+            attempted=any(isinstance(a,dict) and a.get('type') in {'repair','test'} and a.get('detail') for a in actions)
+            difficult=(result.get('blocker_kind')=='repairable' and result.get('needs_astra') is True
+                       and bool(result.get('escalation_reason')) and attempted)
+            mode='hold'
+            if state=='blocked' and difficult and tier=='light' and rounds<3:
+                mode,tier='ready','astra'
+            elif state in {'waiting','blocked'} and result.get('blocker_kind')=='transient' and rounds<3:
+                mode='ready'
+            paths=result.get('watch_paths') or []
+            watched=watch_snapshot(paths if isinstance(paths,list) else [])
+            db.execute('INSERT OR REPLACE INTO repair_gates VALUES(?,?,?,?,?,?,?)',
+                (item['key'],item['fingerprint'],mode,tier,rounds,json.dumps(watched),
+                 'Escalation after evidenced repair attempt' if mode=='ready' and tier=='astra' else
+                 ('Bounded transient retry' if mode=='ready' else 'Watching for changed job/checkpoint/prerequisite; no identical AI replay')))
             cooldown = min(3600, 300 * 2**min(item['attempts'], 4))
             db.execute('UPDATE obligations SET state=?,reason=?,evidence=?,next_at=?,updated=? WHERE key=?',
                        (state,reason,json.dumps(evidence),time.time()+cooldown,time.time(),item['key']))
@@ -272,7 +378,7 @@ def finish_batch(rid, batch, response, cli):
                    (time.time(),cli,json.dumps(response),rid))
 
 
-def cli_commands(output):
+def cli_commands(output, model=LIGHT_MODEL, effort="low"):
     commands=[]
     standalone=Path.home()/'AppData/Local/Programs/OpenAI/Codex/bin/codex.exe'
     codex=str(standalone) if standalone.is_file() else shutil.which('codex')
@@ -280,7 +386,7 @@ def cli_commands(output):
         candidates = sorted(Path('C:/Program Files/WindowsApps').glob('OpenAI.Codex_*/app/resources/codex.exe'), key=lambda p:p.stat().st_mtime, reverse=True)
         codex = str(candidates[0]) if candidates else None
     if codex:
-        commands.append(('codex',[codex,'exec','--approve-for-me','--ephemeral','-c','features.prefer_mxc=true','--cd',str(ROOT/'src'),
+        commands.append(('codex',[codex,'exec','--model',model,'-c','model_reasoning_effort='+json.dumps(effort),'--approve-for-me','--ephemeral','-c','features.prefer_mxc=true','--cd',str(ROOT/'src'),
              '--add-dir',str(ROOT/'one-company'),'--add-dir',str(DATA),
              '--add-dir',str(Path('C:/Users/pc/Documents/LAO')),'--output-last-message',str(output),'-']))
     claude=shutil.which('claude')
@@ -318,7 +424,11 @@ def run_batch(rid, head, batch):
     (run_dir/'request.txt').write_text(prompt,encoding='utf-8')
     response={'error':'Neither Codex nor Claude CLI is installed'}
     used='none'
-    for name,command in cli_commands(output):
+    with store() as db:
+        selected=db.execute('SELECT model,effort FROM run_policy WHERE run_id=?',(rid,)).fetchone()
+    model,effort=(selected['model'],selected['effort']) if selected else (LIGHT_MODEL,'low')
+    (run_dir/'model-policy.json').write_text(json.dumps({'model':model,'effort':effort}),encoding='utf-8')
+    for name,command in cli_commands(output,model,effort):
         used=name
         with store() as db: db.execute('UPDATE runs SET cli=? WHERE id=?',(name,rid))
         try:
@@ -421,6 +531,9 @@ def serve():
             try:
                 discover()
                 if worker is None or not worker.is_alive():
+                    if (STATE/'reload-requested').exists():
+                        (STATE/'reload-requested').unlink()
+                        return
                     chosen=choose_batch()
                     if chosen:
                         def work(args=chosen):
@@ -441,11 +554,20 @@ def main():
     for name in ('serve','scan','status'): sub.add_parser(name)
     r=sub.add_parser('recover-slot');r.add_argument('trigger');r.add_argument('scheduled',type=float)
     r=sub.add_parser('request');r.add_argument('--key',required=True);r.add_argument('--head',required=True);r.add_argument('--task',required=True)
+    retry=sub.add_parser('retry');retry.add_argument('key')
     a=p.parse_args()
     if a.command=='serve': serve()
     elif a.command=='scan': print(json.dumps({'discovered':discover()}))
     elif a.command=='status': print(json.dumps(public_status(),indent=2))
     elif a.command=='recover-slot': print(json.dumps(recover_slot(a.trigger,a.scheduled)))
+    elif a.command=='retry':
+        with store() as db:
+            item=db.execute('SELECT * FROM obligations WHERE key=? AND day=?',(a.key,day_bounds()[0])).fetchone()
+            if not item or item['state'] in {'working','verified','superseded'}:
+                raise ValueError('Only unresolved, idle current-day work can be rearmed')
+            db.execute('DELETE FROM repair_gates WHERE key=?',(a.key,))
+            db.execute("UPDATE obligations SET next_at=0,reason='Operator requested prerequisite recheck' WHERE key=?",(a.key,))
+        print('Current-day obligation rearmed; output verification still required')
     else:
         if a.head not in roster().values(): raise ValueError('Unknown floor head')
         day,_,_=day_bounds()
