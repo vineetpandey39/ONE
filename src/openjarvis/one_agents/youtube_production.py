@@ -213,6 +213,13 @@ class ProductionServices:
         if spec.get("portrait_library") or "portrait" in str(spec.get("generation_mode", "")).lower().replace("no portrait reference", ""):
             raise ValueError("Original thumbnail cannot carry portrait inputs")
         chosen = spec["variants"][variant]
+        story_visual = str(chosen.get("left_usp") or "")
+        if channel.brand == "planexium":
+            from openjarvis.one_agents import planexium_thumbnail_bible
+            if not planexium_thumbnail_bible.usable_story_visual(story_visual):
+                story_visual = next((str(row.get("left_usp") or "") for row in spec["variants"]
+                                     if planexium_thumbnail_bible.usable_story_visual(str(row.get("left_usp") or ""))),
+                                    f"One recognisable large-scale scientific moment involving {package['destination']}")
         if channel.brand == "planexium":
             # Concepts may rotate hero composition, but the channel must still
             # look like one publication in the Home grid. Keep typography and
@@ -228,13 +235,14 @@ class ProductionServices:
         template = PLANEXIUM_THUMBNAIL_PROMPT if channel.brand == "planexium" else ORIGINAL_THUMBNAIL_PROMPT
         prompt = template.format(
             video_title=package["recommended_title"], destination=package["destination"],
-            left_usp=chosen["left_usp"], thumbnail_text=chosen["text"],
+            left_usp=story_visual, thumbnail_text=chosen["text"],
         )
         if chosen.get("visual_direction"):
             prompt += "\nCreative direction: " + chosen["visual_direction"]
         if chosen.get("composition"):
             prompt += "\nComposition: " + chosen["composition"]
         if channel.brand == "planexium":
+            prompt += planexium_thumbnail_bible.IMAGE_DIRECTION
             prompt += ("\nCONCEPT ARCHETYPE: " + str(chosen.get("archetype") or chosen.get("name") or "phenomenon")
                        + ". This candidate must differ in subject and composition, not merely crop, colour, or style.")
             prompt += ("\nFINAL BACKGROUND-ONLY REQUIREMENT: Any text or headline mentioned in the creative "
@@ -278,6 +286,9 @@ class ProductionServices:
                        generator="chatgpt_image_generation", portrait_used=False,
                        typography=typography, text_side=text_side,
                        vertical_anchor=vertical_anchor)
+        if channel.brand == "planexium":
+            receipt.update(creative_bible=planexium_thumbnail_bible.VERSION,
+                           story_visual=story_visual)
         (folder / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
         return receipt
 

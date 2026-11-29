@@ -15,8 +15,9 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
-from openjarvis.one_agents import local_llm, sonia_thumbnail_bible, youtube_shopping
-from openjarvis.one_agents.youtube_channels import ChannelProfile, SONIA
+from openjarvis.one_agents import (local_llm, planexium_thumbnail_bible,
+                                   sonia_thumbnail_bible, youtube_shopping)
+from openjarvis.one_agents.youtube_channels import ChannelProfile, PLANEXIUM, SONIA
 
 
 _KV = re.compile(r"^([a-z0-9_]+):\s*(.+)$", re.M)
@@ -607,6 +608,8 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
         "text (a 2 to 4 word hook in capitals using only words found in the title or brief)).")
     if channel == SONIA:
         variant_direction += " " + sonia_thumbnail_bible.BRIEF_DIRECTION
+    elif channel == PLANEXIUM:
+        variant_direction += " " + planexium_thumbnail_bible.BRIEF_DIRECTION
     try:
         out = llm(
             identity + "Use ONLY facts "
@@ -660,6 +663,9 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
         concept = _clean((v or {}).get("left_usp") or "", 160)
         if channel == SONIA and (not sonia_thumbnail_bible.usable_story_visual(concept)
                                 or text.strip("?!.") in {"PLAN", "GUIDE"}):
+            continue
+        if channel == PLANEXIUM and (not planexium_thumbnail_bible.usable_story_visual(concept)
+                                    or not planexium_thumbnail_bible.usable_hook(text)):
             continue
         if (concept and 1 <= len(words) <= 3 and _words(text) <= allowed
                 and text not in _GENERIC_THUMBNAIL_HOOKS):
@@ -886,6 +892,8 @@ def build_package(record: dict[str, Any], *, master: Path, plan_path: Path, port
     fallback_visual = packaging.get("thumbnail_concept_a") or ""
     if not fallback_visual or (channel == SONIA and not sonia_thumbnail_bible.usable_story_visual(fallback_visual)):
         fallback_visual = f"Recognisable view of {meta['destination'] or 'the destination'}"
+    if channel == PLANEXIUM and not planexium_thumbnail_bible.usable_story_visual(fallback_visual):
+        fallback_visual = f"One recognisable large-scale scientific moment involving {meta['destination'] or 'the episode subject'}"
     variants = meta["thumbnail_variants"] or [
         {"name": "Primary", "left_usp": fallback_visual,
          "sonia_expression": "curious", "text": ""}]
@@ -924,7 +932,9 @@ def build_package(record: dict[str, Any], *, master: Path, plan_path: Path, port
             "quality_gates": ["1280x720", "16:9", "under 2 MB export", "recognizable at 10% size",
                               "text readable at mobile size", *(["face intact"] if channel.thumbnail_mode == "portrait" else ["no portrait reference", "truthful illustration"])],
             "chatgpt_prompt_template": (THUMBNAIL_PROMPT.replace("Sonia Travel Vlogs", channel.display_name).replace("Sonia", channel.display_name)
-                                       if channel != SONIA else THUMBNAIL_PROMPT) if channel.thumbnail_mode == "portrait" else ORIGINAL_THUMBNAIL_PROMPT,
+                                       if channel != SONIA else THUMBNAIL_PROMPT) if channel.thumbnail_mode == "portrait" else (
+                                           PLANEXIUM_THUMBNAIL_PROMPT if channel == PLANEXIUM else ORIGINAL_THUMBNAIL_PROMPT),
+            **({"creative_bible": planexium_thumbnail_bible.VERSION} if channel == PLANEXIUM else {}),
         },
         "upload": {"privacyStatus": "private", "categoryId": channel.category_id, "defaultLanguage": channel.metadata_language, "defaultAudioLanguage": spoken,
                    "embeddable": True, "license": "youtube", "publicStatsViewable": True,

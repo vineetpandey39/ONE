@@ -6,6 +6,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from openjarvis.one_agents.youtube_channels import PLANEXIUM
+from openjarvis.one_agents.planexium_thumbnail_bible import VERSION as THUMBNAIL_BIBLE_VERSION
 from openjarvis.one_agents.youtube_seo import (
     description_audit, ollama_json, _query_seed, _valid_tags, _viewer_facing,
 )
@@ -145,6 +146,12 @@ def require_seo(package):
     audit["checks"]["strategy_receipt_current"] = package.get("seo_strategy_audit") == strategy
     audit["checks"]["metadata_unchanged_since_audit"] = (
         package.get("seo_metadata_sha256") == metadata_hash(package))
+    thumbnail_strategy = package.get("thumbnail_strategy") or {}
+    if thumbnail_strategy.get("mode") == "episode_specific_concepts":
+        audit["checks"]["thumbnail_story_bible_current"] = (
+            thumbnail_strategy.get("creative_bible") == THUMBNAIL_BIBLE_VERSION
+            and (package.get("thumbnail") or {}).get("creative_bible") == THUMBNAIL_BIBLE_VERSION
+        )
     audit["ok"] = all(audit["checks"].values())
     if not audit["ok"]:
         failed = [k for k, v in audit["checks"].items() if not v]

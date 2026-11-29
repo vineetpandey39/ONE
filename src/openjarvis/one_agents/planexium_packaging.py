@@ -1,6 +1,8 @@
 """Episode-specific packaging, separate from unvalidated audience predictions."""
 import re
 
+from openjarvis.one_agents import planexium_thumbnail_bible
+
 
 _THUMBNAIL_FILLER = {
     'A', 'AN', 'THE', 'AND', 'OR', 'BUT', 'HOW', 'WHY', 'WHAT', 'WHERE',
@@ -165,6 +167,8 @@ def validate_packaging(value, science):
     generic = {'the','and','why','how','where','what','times','every','one','does','this'}
     for index, concept in enumerate(concepts):
         concept['text'] = readable_thumbnail_hook(concept.get('text', ''))
+        if not planexium_thumbnail_bible.usable_hook(concept['text']):
+            raise ValueError('Thumbnail hook must add a specific question, scale or consequence')
         hook_words = {aliases.get(word, word) for word in re.findall(r'[a-z0-9]+', concept['text'].casefold())
                       if not word.isdigit()} - generic
         if not hook_words or not hook_words & (episode_words - generic):
@@ -173,7 +177,9 @@ def validate_packaging(value, science):
             if not isinstance(concept.get(field), str) or not concept[field].strip():
                 raise ValueError('Thumbnail concepts need a subject, composition and visual direction')
         visual_contract = ' '.join(str(concept.get(field) or '') for field in
-                                   ('composition', 'visual_direction')).casefold()
+                                   ('left_usp', 'composition', 'visual_direction')).casefold()
+        if not planexium_thumbnail_bible.usable_story_visual(visual_contract):
+            raise ValueError('Thumbnail concept must depict one episode-specific story moment')
         if re.search(r'\b(collage|contact sheet|grid of|mosaic|many tiny|small tiles)\b', visual_contract):
             raise ValueError('Thumbnail needs one phone-readable visual sentence, not an evidence grid or collage')
         hook_promise = _promise_words(concept['text'])
@@ -201,15 +207,17 @@ def apply_packaging(package, strategy, science):
     package['thumbnail']['variants'] = [{**base, **c} for c in strategy['concepts']]
     package['thumbnail_strategy'] = {
         **strategy, 'mode': 'episode_specific_concepts',
-        'creative_system': 'planexium_one_visual_sentence_v2',
+        'creative_system': 'planexium_story_first_v3',
+        'creative_bible': planexium_thumbnail_bible.VERSION,
         'channel_family': {
-            'system': 'planexium_dark_cyan_family_v1',
+            'system': 'planexium_story_palette_family_v2',
             'constant_elements': ['dark navy/black low-detail headline lane',
-                                  'large white uppercase sans-serif hook',
-                                  'Planexium cyan accent', 'one dominant factual science visual'],
-            'variable_elements': ['hero subject', 'left or right hero placement', 'episode-specific semantic highlight'],
+                                  'large readable sans-serif hook',
+                                  'one dominant factual science visual', 'one story action or relationship'],
+            'variable_elements': ['hero subject', 'left or right hero placement', 'episode-specific semantic highlight',
+                                  'phenomenon-led gold, magenta, red, green, neutral or cyan palette'],
             'forbidden': ['random typography system', 'boxed label treatment', 'unrelated accent palette',
-                          'catalog-number-only hook', 'generic cosmic wallpaper'],
+                          'catalog-number-only hook', 'generic cosmic wallpaper', 'automatic blue/cyan palette'],
         },
         'visual_archetypes': ['phenomenon_closeup', 'human_consequence', 'scale_relationship'],
         'mobile_rules': {'hero_frame_share':[0.45,0.65], 'left_hook_lane':[0.0,0.40],
