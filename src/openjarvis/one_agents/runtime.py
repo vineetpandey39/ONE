@@ -7181,7 +7181,7 @@ ECHO_LANGUAGE_UPLOADS_PER_SWEEP = 1  # at most ~15 min of ECHO per hour, so a VI
 ECHO_LANGUAGE_BUDGET_SECONDS = float(os.environ.get("ONE_ECHO_LANGUAGE_BUDGET_SECONDS", "900"))
 
 
-def _echo_missing_languages(uploader: Any) -> list[dict[str, Any]]:
+def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None) -> list[dict[str, Any]]:
     """Translate and add the languages recent uploads still lack, newest first, one upload per hourly sweep.
 
     A Short's upload translates inside a time budget, so some of its 14 languages can be missing at upload; until
@@ -7189,7 +7189,10 @@ def _echo_missing_languages(uploader: Any) -> list[dict[str, Any]]:
     out of time leaves its work for the next one. Only the translations are sent: the live title stays as it is."""
     from openjarvis.one_agents import youtube_publish
     results: list[dict[str, Any]] = []
-    for sha, entry, missing in uploader.pending_localization_entries()[:ECHO_LANGUAGE_UPLOADS_PER_SWEEP]:
+    pending = uploader.pending_localization_entries()
+    if video_ids is not None:
+        pending = [row for row in pending if row[1].get("video_id") in video_ids]
+    for sha, entry, missing in pending[:ECHO_LANGUAGE_UPLOADS_PER_SWEEP]:
         try:
             added, failed = youtube_publish.ensure_localizations(Path(entry["package"]), tuple(missing),
                                                                  budget_seconds=ECHO_LANGUAGE_BUDGET_SECONDS)
@@ -7451,8 +7454,21 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             from openjarvis.one_agents import youtube_publish
             stages.set_stage("echo", stages.EXECUTING, "Posting channel comments on videos that are now public")
             uploader = youtube_publish._load("youtube_api_upload")
-            posted = uploader.post_pending_comments() if payload.get("videos", True) else []
-            languages = _echo_missing_languages(uploader) if payload.get("languages") else []
+            comment_targets = payload.get("videos", True)
+            if isinstance(comment_targets, list):
+                posted = [
+                    row
+                    for video_id in dict.fromkeys(comment_targets)
+                    if video_id
+                    for row in uploader.post_pending_comments(only_video=video_id)
+                ]
+            else:
+                posted = uploader.post_pending_comments() if comment_targets else []
+            language_targets = payload.get("languages")
+            languages = (
+                _echo_missing_languages(uploader, language_targets if isinstance(language_targets, list) else None)
+                if language_targets else []
+            )
             planexium_posted: list[dict[str, Any]] = []
             if payload.get("planexium"):
                 # Planexium's own channel, credential and ledgers; a failure there is reported, not raised.
