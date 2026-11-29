@@ -120,8 +120,9 @@ def main() -> None:
     health_path.write_text(json.dumps(health, indent=2), encoding="utf-8")
     gate_path = mission / "review-gate.json"
     gate = json.loads(gate_path.read_text(encoding="utf-8"))
-    gate.update(public_publish_authorized=True, public_release_complete=True,
-                public_video_id=args.video_id)
+    gate.update(status="published_public", public_publish_authorized=True,
+                public_release_complete=True, public_video_id=args.video_id,
+                public_thumbnail_sha256=receipt["thumbnail_sha256"])
     gate_path.write_text(json.dumps(gate, indent=2), encoding="utf-8")
     ledger_path = mission / "upload-ledger.json"
     ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
@@ -130,6 +131,13 @@ def main() -> None:
             entry.update(privacy="public", public_release_verified_at=receipt["verified_at"],
                          public_thumbnail_sha256=receipt["thumbnail_sha256"])
     ledger_path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+    production_ledger_path = mission.parent / "production-ledger.json"
+    if production_ledger_path.is_file():
+        production_ledger = json.loads(production_ledger_path.read_text(encoding="utf-8"))
+        production_ledger.setdefault(mission.name, {}).update(
+            status="published_public", public_video_id=args.video_id,
+            public_release_verified_at=receipt["verified_at"])
+        production_ledger_path.write_text(json.dumps(production_ledger, indent=2), encoding="utf-8")
     print(json.dumps(receipt, indent=2))
 
 
