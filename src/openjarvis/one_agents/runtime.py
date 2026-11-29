@@ -7954,9 +7954,14 @@ def _poseidon_sonia_job_hunt(job: dict[str, Any]) -> dict[str, Any]:
             con = sqlite3.connect(str(company_db))
             try:
                 open_cycle = con.execute(
-                    "SELECT job_id, status FROM jobs WHERE assigned_to='poseidon' "
-                    "AND floor_id='1' AND status NOT IN ('completed','cancelled') "
-                    "AND objective LIKE '%Sonia%job hunt%' LIMIT 1"
+                    "SELECT child.job_id, child.status FROM jobs AS root "
+                    "JOIN jobs AS child ON (child.job_id=root.job_id "
+                    "OR child.correlation_id=root.job_id) "
+                    "WHERE root.assigned_to='poseidon' AND root.floor_id='1' "
+                    "AND root.objective LIKE '%Sonia%job hunt%' "
+                    "AND child.floor_id='1' "
+                    "AND child.status NOT IN ('completed','cancelled') "
+                    "ORDER BY root.created_at DESC, child.created_at DESC LIMIT 1"
                 ).fetchone()
             finally:
                 con.close()
