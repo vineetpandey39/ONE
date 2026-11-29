@@ -10380,6 +10380,12 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     unavailable this degrades to the local planner rather than failing the job.
     """
     kairos = floors_bridge.load("floor_04_media", "kairos_agent")
+    checkpoint_rows = None
+    payload = _json_task(job)
+    if payload.get("evidence_checkpoint"):
+        from .kairos_recovery import load_reserved_evidence
+
+        job, checkpoint_rows = load_reserved_evidence(job)
     if kairos is None:
         return _local_plan(job)
     media = floors_bridge.load("floor_04_media", "aibyvineet_publish")
@@ -10448,6 +10454,8 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     )
     if _ports_accepts(kairos.Ports, "verified_feed"):
         ports["verified_feed"] = _kairos_verified_feed
+    if checkpoint_rows is not None:
+        ports["collect"] = lambda _query: {"eligible": checkpoint_rows}
     return kairos.run(job, kairos.Ports(**ports))
 
 
