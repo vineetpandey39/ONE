@@ -8,19 +8,23 @@ from html import escape
 from pathlib import Path
 from .core import digest, write
 from .render import cards_module
+from . import thumbnail_bible
 
 STYLE = {
-    'id': 'SHLOKA_GOLDEN_BLUE_V1',
-    'composition': 'large devotional portrait left; short gold Hindi title right',
+    'id': 'SHLOKA_STORY_FIRST_V2',
+    'creative_bible': thumbnail_bible.VERSION,
+    'composition': 'one canonical deity hero; one lyric-grounded story moment; short Hindi hook in clean opposite lane',
     'palette': {'blue': '#043c79', 'cyan': '#23c9f5', 'gold': '#ffd65c'},
     'rules': ['Original deity artwork for each topic', 'Two to four Hindi title words',
               'Correct Nirmala UI shaping; no AI lettering',
               'No invented view counts, scripture claims or duration badges',
               'Inspect at 320x180 before upload; retain title safe space',
-              'Shorts use portrait crop and a truthful curiosity hook, never PART labels'],
+              'Shorts use portrait crop and a truthful curiosity hook, never PART labels',
+              'Deity never performs self-worship; preserve iconography and anatomy',
+              'Mobile preview is review-only; ECHO uploads only the canonical 1280x720 file'],
 }
 
-def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks):
+def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creative=None):
     if not 1 <= len(title_lines) <= 2 or any(len(s) > 16 for s in title_lines):
         raise ValueError('Keep title to one or two short lines for mobile readability')
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
@@ -70,7 +74,8 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks):
         # Browser-scaled preview verifies real Hindi glyphs at feed size.
         p.evaluate("document.body.style.transform='scale(.25)';document.body.style.transformOrigin='top left'")
         p.set_viewport_size({'width':320,'height':180})
-        p.screenshot(path=str(out/'thumbnail-golden-blue-mobile.jpg'),type='jpeg',quality=94)
+        preview=out/'thumbnail-mobile-preview-only.jpg'
+        p.screenshot(path=str(preview),type='jpeg',quality=94)
         for n,hook in enumerate(hooks,1):
             long_title=len(' '.join(title_lines))>12
             portrait_title=title if long_title else escape(' '.join(title_lines))
@@ -88,7 +93,10 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks):
             <div class="copy"><div class="title">{portrait_title}</div>
             <div class="brand">SHLOKA BY SHLOKA</div></div></html>'''
             capture(f'short-{n}-thumbnail-golden-blue-v2',portrait,1080,1920)
-    manifest={'style':STYLE,'art_path':str(art_path),'art_sha256':digest(art_path),'outputs':files,
+    canonical=out/'thumbnail-golden-blue-v2.jpg'
+    manifest={'style':STYLE,'creative':creative or {},'art_path':str(art_path),'art_sha256':digest(art_path),'outputs':files,
+              'canonical_upload':{'path':str(canonical),'sha256':digest(canonical),'width':1280,'height':720},
+              'preview_only':{'path':str(out/'thumbnail-mobile-preview-only.jpg'),'upload_allowed':False},
               'visual_review':'PENDING','published':False,'additional_music_credits':0}
     write(out/'golden-blue-thumbnail-manifest.json',manifest)
     return manifest

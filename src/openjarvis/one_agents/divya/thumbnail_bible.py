@@ -1,0 +1,169 @@
+"""Story-first creative and SEO contract for Shloka By Shloka thumbnails.
+
+The image must communicate the devotional promise before typography is added.
+ARES owns the packaging brief, ALANKAAR renders the deterministic Hindi type,
+and ECHO may upload only the canonical full-resolution output.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .seo_tags import tag_characters
+
+VERSION = "divya-story-first-v1"
+
+_GENERIC_PROP = re.compile(
+    r"\b(?:calculators?|receipt|price\s+(?:stickers?|badges?|tags?)|currency\s+(?:collage|montage)|"
+    r"emoji\s+(?:overlay|collage)|generic\s+particles?|part\s*[12])\b",
+    re.IGNORECASE,
+)
+_SELF_WORSHIP = re.compile(r"(?:worships?\s+(?:himself|herself)|own\s+puja|खुद\s+की\s+पूजा)", re.IGNORECASE)
+
+BRIEF_DIRECTION = (
+    "DIVYA STORY-FIRST BIBLE: pitch truthful devotional moments, not generic deity posters. "
+    "Each direction must show one canonical deity as the single hero, one recognisable sacred setting, and one "
+    "large action, contrast or spiritual consequence promised by the actual lyrics. The face reads first, the "
+    "story moment second and the setting third at 160x90. Keep a clean opposite-side lane for a two-to-four-word "
+    "Hindi hook. Never use PART labels, calculators, badges, fake view counts, generic collages or decorative props "
+    "as the story. Preserve correct iconography and anatomy; a deity never performs their own puja."
+)
+
+IMAGE_DIRECTION = (
+    "DIVYA STORY-FIRST IMAGE DIRECTION: 16:9 cinematic devotional artwork, one immediately readable idea, close "
+    "perspective, bold silhouette, strong depth and saturated but controlled sapphire, saffron and antique-gold "
+    "accents. Show one canonical deity once as the foreground hero with accurate skin colour, attributes, hands, "
+    "feet and sacred objects. Stage one lyric-grounded transformation, choice or consequence in a recognisable "
+    "setting. Put exaggeration in scale, light and perspective, never in anatomy or theology. Leave the opposite "
+    "side low-detail for deterministic Hindi typography and keep the bottom-right duration area clear. No text, "
+    "logo, watermark, collage, duplicate deity, fake metric or self-worship."
+)
+
+_DEITY_MOMENTS = {
+    "ram": (
+        "Lord Rama in a close blue-skinned blessing portrait as an Ayodhya diya path turns darkness into golden light",
+        "Lord Rama beside a storm-dark forest path opening toward luminous Ayodhya, showing doubt becoming faith",
+        "A single steady diya leading through deep blue shadow toward Lord Rama and the golden Sarayu ghats",
+    ),
+    "shiva": (
+        "Lord Shiva in a close serene portrait as a Kailash storm breaks into a calm golden dawn",
+        "Shiva's trident dividing restless blue lightning from a still moonlit meditation space",
+        "One luminous Ganga stream and crescent framing Shiva as inner turmoil settles into silence",
+    ),
+    "hanuman": (
+        "Lord Hanuman in a close blessing portrait as a fearful storm path opens toward Rama's golden light",
+        "Hanuman carrying the Sanjeevani mountain above a dark valley turning hopeful at dawn",
+        "A saffron flag leading through shadow toward Hanuman and a luminous Rama shrine",
+    ),
+    "krishna": (
+        "Lord Krishna in a close flute portrait as a dark Vrindavan grove fills with dawn light and petals",
+        "Krishna beside the Yamuna, with restless storm water becoming a calm golden reflection",
+        "A single peacock feather and flute leading from deep blue shadow toward luminous Vrindavan",
+    ),
+    "lakshmi": (
+        "Maa Lakshmi in a close blessing portrait as one dark home doorway fills with warm diya light",
+        "Lakshmi beside a lotus lake where scattered shadow becomes an ordered golden path of lamps",
+        "One lotus opening from midnight blue water toward Maa Lakshmi's compassionate light",
+    ),
+    "ganesh": (
+        "Lord Ganesha in a close blessing portrait as a blocked temple path opens into festival light",
+        "Ganesha beside one broken obstacle transforming into a clear marigold-lit doorway",
+        "One diya-lit modak path leading from deep blue shadow toward Ganesha's golden mandap",
+    ),
+    "durga": (
+        "Maa Durga in a close protective portrait as a dark storm gives way to a crimson-gold sunrise",
+        "Durga's trident separating fear-filled shadow from a luminous temple path",
+        "One red chunri line leading through darkness toward Durga's protective golden light",
+    ),
+    "vishnu": (
+        "Lord Vishnu in a close blessing portrait as a turbulent cosmic ocean settles into golden calm",
+        "Vishnu's conch and chakra framing a clear path from deep blue shadow to Vaikuntha light",
+        "One lotus path crossing dark water toward Vishnu's serene golden radiance",
+    ),
+}
+
+
+def _deity_key(mission: dict[str, Any]) -> str:
+    value = str(mission.get("deity") or "devotional").casefold()
+    if "tulsi" in value:
+        return "vishnu"
+    return next((key for key in _DEITY_MOMENTS if key in value), value)
+
+
+def _clean_hook(value: Any) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    text = re.sub(r"\bPART\s*[12]\b", "", text, flags=re.IGNORECASE).strip(" -|:")
+    return " ".join(text.split()[:4])
+
+
+def usable_story_visual(concept: str) -> bool:
+    return bool(str(concept).strip()) and not _GENERIC_PROP.search(str(concept)) and not _SELF_WORSHIP.search(str(concept))
+
+
+def story_directions(mission: dict[str, Any], brief: dict[str, Any]) -> list[dict[str, str]]:
+    key = _deity_key(mission)
+    supplied = [str(item).strip() for item in (brief.get("story_moments") or brief.get("visual_moments") or [])]
+    moments = [item for item in supplied if usable_story_visual(item)]
+    moments.extend(item for item in _DEITY_MOMENTS.get(key, ()) if item not in moments)
+    if not moments:
+        deity = str(mission.get("deity") or "the deity")
+        moments = [f"A close canonical {deity} portrait with one lyric-grounded transformation in a sacred setting"] * 3
+    hooks = [_clean_hook(item) for item in (brief.get("hooks") or []) if _clean_hook(item)]
+    fallback = _clean_hook(mission.get("display_title") or mission.get("title")) or "दिव्य भक्ति"
+    while len(hooks) < 3:
+        hooks.append(fallback)
+    names = ("Single hero", "Visual contrast", "Clean curiosity")
+    return [{"name": names[i], "left_usp": moments[i % len(moments)], "text": hooks[i]} for i in range(3)]
+
+
+def generation_prompt(mission: dict[str, Any], brief: dict[str, Any]) -> str:
+    concepts = story_directions(mission, brief)
+    return IMAGE_DIRECTION + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + "."
+
+
+def apply_to_package(package: dict[str, Any], mission: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any]:
+    thumb = package.setdefault("thumbnail", {})
+    directions = story_directions(mission, brief)
+    thumb.update(
+        creative_bible=VERSION,
+        required_layout=("One canonical deity close-up on one side; one large lyric-grounded story consequence in "
+                         "depth; clean opposite-side Hindi hook lane; bottom-right duration area clear"),
+        text=directions[0]["text"],
+        max_words=4,
+        variants=directions,
+        experiment_directions=["Single hero", "Visual contrast", "Clean curiosity", "Structured glow"],
+        generation_prompt=generation_prompt(mission, brief),
+        canonical_upload="1280x720 only; mobile preview is review-only and must never be uploaded",
+    )
+    gates = list(thumb.get("quality_gates") or [])
+    for gate in ("canonical deity identity and anatomy", "one readable story moment", "no self-worship",
+                 "hook clear of deity face/body", "160x90 story test", "preview-only file excluded from upload"):
+        if gate not in gates:
+            gates.append(gate)
+    thumb["quality_gates"] = gates
+    package["divya_seo_bible"] = {
+        "version": VERSION,
+        "title": "primary devotional query plus specific emotional promise; truthful and mobile-readable",
+        "description": "natural primary query before the fold, actual chapters, rights/source note, subscribe link",
+        "hashtags": "exactly three visible topic-correct hashtags",
+        "tags": "topic-correct coverage within YouTube's 500-character field; no cross-deity leakage",
+        "thumbnail_pairing": "title states the searchable topic; image and hook deliver the specific story promise",
+    }
+    return package
+
+
+def audit_package(package: dict[str, Any]) -> dict[str, Any]:
+    thumb = package.get("thumbnail") or {}
+    variants = thumb.get("variants") or []
+    description = str(package.get("description") or "")
+    hashtags = [word for word in description.split() if word.startswith("#")]
+    checks = {
+        "ares_owner": package.get("owner") == "ARES",
+        "echo_handoff": "ECHO" in str(package.get("handoff") or ""),
+        "creative_bible": thumb.get("creative_bible") == VERSION,
+        "three_story_variants": len(variants) == 3 and all(usable_story_visual(v.get("left_usp", "")) for v in variants),
+        "short_hooks": all(1 <= len(str(v.get("text") or "").split()) <= 4 for v in variants),
+        "three_visible_hashtags": len(hashtags) == 3,
+        "tag_budget": tag_characters(list(package.get("tags") or [])) <= 500,
+    }
+    return {"ok": all(checks.values()), "checks": checks, "version": VERSION}

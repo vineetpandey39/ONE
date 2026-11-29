@@ -2,6 +2,7 @@
 import re
 from .core import read, write, digest, artifact, Blocked
 from .seo_tags import valid_tags, tag_characters
+from . import thumbnail_bible
 
 _CHANNEL_VIDEOS='https://www.youtube.com/@shlokabyshloka/videos'
 _SUBSCRIBE='https://www.youtube.com/@shlokabyshloka?sub_confirmation=1'
@@ -125,6 +126,7 @@ def _ares_long_form(root,m,brief):
               f'[{duration//6//60}:{duration//6%60:02d} – {worship_label}]\n{lyrics}',
               f'[{duration//3//60}:{duration//3%60:02d} – ध्यान और प्रार्थना]\n{lyrics}']
     core_promise=re.sub(r'(?<!\w)#\w+','',brief['description'].splitlines()[0]).strip()
+    story_directions=thumbnail_bible.story_directions(m,brief)
     packaging='\n'.join([
         f'recommended_title: {title}',
         f'title_a_searchable: {title}',
@@ -133,8 +135,9 @@ def _ares_long_form(root,m,brief):
          f'title_c_hybrid: {display} {deity_emoji} | {english_hybrid}'),
         f'core_promise: {core_promise}',
         'audience: Hindi devotional listeners seeking prayer, Aarti, peace and meditation',
-        f'thumbnail_concept_a: Text: "{display}"; cinematic deity portrait with clean text-safe area',
-        f'thumbnail_concept_b: Text: "{keyword}"; sacred setting with strong mobile contrast',
+        f'thumbnail_concept_a: Text: "{story_directions[0]["text"]}"; {story_directions[0]["left_usp"]}',
+        f'thumbnail_concept_b: Text: "{story_directions[1]["text"]}"; {story_directions[1]["left_usp"]}',
+        f'creative_direction: {thumbnail_bible.BRIEF_DIRECTION}',
     ])
     source_note=("Traditional text verified against the listed source editions. This video uses a fresh original "
                  "recording and arrangement; no third-party sound recording was copied." if traditional else
@@ -144,11 +147,12 @@ def _ares_long_form(root,m,brief):
             'packaging':packaging,
             'claim_ledger':m.get('text_origin','')+'\n'+'\n'.join(m.get('scripture_sources') or []),
             'source_note':source_note,
-            'original_footage_required':False,'thumbnail_style':'golden-blue devotional cinematic'}
+            'original_footage_required':False,'thumbnail_style':'story-first golden-blue devotional cinematic'}
     master=root/'edit/unbranded/master.mp4'
     llm=None if m.get('seo_model')=='deterministic_test' else youtube_seo.ollama_json
     package=youtube_seo.build_package(record,master=master,plan_path=root/'mission.json',
                                       channel=SHLOKA_BY_SHLOKA,llm=llm)
+    package=thumbnail_bible.apply_to_package(package,m,brief)
     package['tags']=_topic_safe_tags(m,brief,list(package.get('tags') or []))
     description=str(package.get('description') or '')
     deity_repairs={
@@ -161,6 +165,7 @@ def _ares_long_form(root,m,brief):
     package['description']=_replace_visible_hashtag_line(description,_long_visible_hashtags(m))[:5000]
     package['description_audit']=youtube_seo.description_audit(
         package['description'],package.get('primary_query',''),list(package.get('tags') or []),SHLOKA_BY_SHLOKA)
+    package['divya_seo_audit']=thumbnail_bible.audit_package(package)
     package.update(channel_id=m['channel_id'],content_format='long_form',contains_synthetic_media=True)
     if package.get('owner')!='ARES' or 'ECHO' not in package.get('handoff',''):
         raise Blocked('Shared ARES/ECHO SEO ownership was not preserved')
@@ -169,6 +174,9 @@ def _ares_long_form(root,m,brief):
         for audit_name in ('description_audit','seo_strategy_audit'):
             failed.extend(f'{audit_name}.{name}' for name,ok in package.get(audit_name,{}).get('checks',{}).items() if not ok)
         raise Blocked('Shared ARES SEO audit did not pass: '+', '.join(failed))
+    if not package['divya_seo_audit']['ok']:
+        failed=[name for name,ok in package['divya_seo_audit']['checks'].items() if not ok]
+        raise Blocked('DIVYA story-first SEO audit did not pass: '+', '.join(failed))
     write(root/'publishing/youtube-seo-package.json',package)
     return package
 
@@ -240,7 +248,14 @@ def thumbnails(root):
     if digest(art)!=read(art.with_suffix('.json'))['sha256']:
         raise Blocked('Thumbnail artwork provenance mismatch')
     hooks=[_short_hook(root,read(root/'mission.json'),n) for n in (1,2)]
-    result=render_thumbnails(read(root/'config.json'),art,root/'publishing/thumbnails',b['title_lines'],b['subtitle'],hooks)
+    mission=read(root/'mission.json')
+    b=dict(b)
+    b['creative_bible']=thumbnail_bible.VERSION
+    b['story_directions']=thumbnail_bible.story_directions(mission,b)
+    b['generation_prompt']=thumbnail_bible.generation_prompt(mission,b)
+    write(root/'review-package/thumbnail-generation-brief.json',b)
+    result=render_thumbnails(read(root/'config.json'),art,root/'publishing/thumbnails',b['title_lines'],b['subtitle'],hooks,
+                             creative=b)
     return {'status':'REVIEW_READY','manifest':result,'visual_review':'PENDING'}
 
 def assemble(root):
