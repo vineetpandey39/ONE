@@ -1230,14 +1230,22 @@ def pending_comment_videos(config: dict | None = None) -> list[str]:
     return owed
 
 
-def post_pending_comments(config: dict | None = None) -> list[dict]:
+def post_pending_comments(config: dict | None = None, *, video_ids: list[str] | None = None) -> list[dict]:
     """Post each public Planexium video's comment from its own package, mission by mission."""
     config = config or load_config()
     results = []
     for ledger in mission_ledgers(config):
         module = _channel_uploader(config, ledger)
-        if module.pending_comment_entries(module.ledger_load()):
-            results += [{"channel": "planexium", **row} for row in module.post_pending_comments()]
+        pending = module.pending_comment_entries(module.ledger_load())
+        if video_ids is None:
+            if pending:
+                results += [{"channel": "planexium", **row} for row in module.post_pending_comments()]
+            continue
+        owed = {entry.get("video_id") for _, entry in pending}
+        for video_id in dict.fromkeys(video_ids):
+            if video_id and video_id in owed:
+                results += [{"channel": "planexium", **row}
+                            for row in module.post_pending_comments(only_video=video_id)]
     return results
 
 

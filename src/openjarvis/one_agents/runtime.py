@@ -7202,7 +7202,8 @@ def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None) -
             ready = set(missing) - set(failed)
             applied = uploader.apply_localizations(sha, fresh) if added or ready else {"localized": []}
             results.append({"video_id": entry.get("video_id"), "translated": sorted(added),
-                            "localized": applied.get("localized"), "still_missing": sorted(failed)})
+                            "localized": applied.get("localized"), "still_missing": sorted(failed),
+                            "translation_errors": failed})
         except Exception as exc:  # noqa: BLE001 - one upload's trouble never stops the next one
             results.append({"video_id": entry.get("video_id"), "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
     return results
@@ -7470,11 +7471,13 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 if language_targets else []
             )
             planexium_posted: list[dict[str, Any]] = []
-            if payload.get("planexium"):
+            planexium_targets = payload.get("planexium")
+            if planexium_targets:
                 # Planexium's own channel, credential and ledgers; a failure there is reported, not raised.
                 try:
                     from openjarvis.one_agents import planexium
-                    planexium_posted = planexium.post_pending_comments()
+                    planexium_posted = planexium.post_pending_comments(
+                        video_ids=planexium_targets if isinstance(planexium_targets, list) else None)
                 except Exception as exc:  # noqa: BLE001
                     planexium_posted = [{"channel": "planexium", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}]
             everything = posted + planexium_posted
