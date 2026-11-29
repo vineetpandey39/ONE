@@ -15,7 +15,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
-from openjarvis.one_agents import local_llm, youtube_shopping
+from openjarvis.one_agents import local_llm, sonia_thumbnail_bible, youtube_shopping
 from openjarvis.one_agents.youtube_channels import ChannelProfile, SONIA
 
 
@@ -605,6 +605,8 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
         if channel.thumbnail_mode == "portrait" else
         "(exactly 3 objects with keys name, left_usp (one truthful focal visual, no portrait), "
         "text (a 2 to 4 word hook in capitals using only words found in the title or brief)).")
+    if channel == SONIA:
+        variant_direction += " " + sonia_thumbnail_bible.BRIEF_DIRECTION
     try:
         out = llm(
             identity + "Use ONLY facts "
@@ -655,9 +657,13 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
     for v in out.get("thumbnail_variants", []):
         text = _clean((v or {}).get("text", ""), 28).upper()
         words = text.split()
-        if ((v or {}).get("left_usp") and 1 <= len(words) <= 3 and _words(text) <= allowed
+        concept = _clean((v or {}).get("left_usp") or "", 160)
+        if channel == SONIA and (not sonia_thumbnail_bible.usable_story_visual(concept)
+                                or text.strip("?!.") in {"PLAN", "GUIDE"}):
+            continue
+        if (concept and 1 <= len(words) <= 3 and _words(text) <= allowed
                 and text not in _GENERIC_THUMBNAIL_HOOKS):
-            variants.append({"name": _clean(v.get("name", "Variant"), 30), "left_usp": _clean(v["left_usp"], 160),
+            variants.append({"name": _clean(v.get("name", "Variant"), 30), "left_usp": concept,
                              "sonia_expression": _clean(v.get("sonia_expression", "curious"), 40), "text": text})
     if len(variants) >= 1:
         result["thumbnail_variants"] = variants[:3]
@@ -718,11 +724,10 @@ THUMBNAIL_PROMPT = (
     "one destination landmark and one large status/cancellation cue. Show each iconic landmark exactly once. "
     "Use one dominant background and at most one supporting cue. No collage, no secondary people, no tiny objects, "
     "no repeated landmarks, no decorative clutter. The image must tell one visual sentence before any text is added.\n\n"
-    "LIGHTING HIERARCHY: give the cleanest key light and strongest local contrast to exactly three things: Sonia's "
-    "face, the primary story object ({left_usp}), and the recognizable {destination} landmark. Keep sky, streets, "
-    "water, terminal and other scenery about one stop dimmer and slightly less saturated so they remain contextual, "
-    "not competitive. Use balanced early-evening exposure, one controlled red or yellow cue, a restrained soft rim "
-    "light around Sonia, crisp eyes and natural skin. Never place a sun disc, blown highlight, orange flare or bright "
+    "LIGHTING HIERARCHY: light Sonia's face first and give the story moment the second-strongest contrast. "
+    "Use the surroundings as a recognisable setting, with softer detail and local contrast. Choose the exposure "
+    "and bold accent palette that fit the scene. Use a clean rim light, crisp eyes and natural skin. "
+    "Never place a sun disc, blown highlight, orange flare or bright "
     "halo directly behind Sonia's face or hair; never fake spotlight beams or glowing outlines.\n\nTEXT: "
     "Do not render any text inside the image. Keep the LOWER-LEFT portion of the LEFT 0-38 percent clean and "
     "low-detail for this later overlay: {thumbnail_text}. Never place the destination landmark, aircraft, document, "
@@ -878,8 +883,11 @@ def build_package(record: dict[str, Any], *, master: Path, plan_path: Path, port
     ]))[:5000]
 
     secondary = meta["secondary_queries"]
+    fallback_visual = packaging.get("thumbnail_concept_a") or ""
+    if not fallback_visual or (channel == SONIA and not sonia_thumbnail_bible.usable_story_visual(fallback_visual)):
+        fallback_visual = f"Recognisable view of {meta['destination'] or 'the destination'}"
     variants = meta["thumbnail_variants"] or [
-        {"name": "Primary", "left_usp": packaging.get("thumbnail_concept_a") or f"Recognisable view of {meta['destination'] or 'the destination'}",
+        {"name": "Primary", "left_usp": fallback_visual,
          "sonia_expression": "curious", "text": ""}]
     # A variant with no hook text is not a thumbnail; fall back to the first words of the title.
     for v in variants:

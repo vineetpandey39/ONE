@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from openjarvis.one_agents import thumbnail_compose, thumbnail_retouch
+from openjarvis.one_agents import sonia_thumbnail_bible, thumbnail_compose, thumbnail_retouch
 
 PROCESS = "Sonia YATRA - Thumbnail"
 TERMINAL = {"Successful", "Failed", "Stopped", "Cancelled", "Faulted"}
@@ -53,7 +53,7 @@ EXPERIMENT_FORMATS = (
      "primary_colour": [255, 255, 255], "accent_colour": [178, 126, 255],
      "typography": "minimal", "vertical_anchor": "middle"},
     {"name": "Structured glow", "sonia_expression": "preserve the source portrait expression exactly",
-     "posture": "preserve the source portrait posture exactly", "gesture": "open-palm present the central proof",
+     "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
      "composition": "one central structured proof with a clear progression; use a route only when the story itself is a route or itinerary",
      "primary_colour": [255, 255, 255], "accent_colour": [255, 214, 0],
      "typography": "outline", "vertical_anchor": "adaptive", "format_key": "structured_glow"},
@@ -76,7 +76,7 @@ def structured_glow_prompt(variant: dict[str, Any]) -> str:
         "background dark and uncluttered; no heavy glow stacks or decorative collage. Turn the approved story "
         "into one instantly readable structured visual. If and only if the title/brief is an itinerary or route, "
         "show a grounded destination/route progression with a few large nodes and recognizable verified stops. "
-        "Otherwise use the story's truthful comparison, timeline, checklist or before/after progression instead. "
+        "Otherwise depict one truthful visual contrast or consequence from the story, staged as part of the scene. "
         "Never invent geography, prices, documents, steps or guarantees. Do not use an airplane or connecting-flight "
         "arc unless the approved story is specifically about a flight. Preserve the clean deterministic text lane."
     )
@@ -651,9 +651,16 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
         portrait = portrait or pick_portrait(Path(thumb["portrait_library"]), pkg.get("recommended_title", ""),
                                              [h["portrait"] for h in history])
         text_side = "left" if layout == "right" else "right"
+        destination = pkg.get("destination") or "the destination"
+        visual = str(variant.get("left_usp") or "")
+        if not sonia_thumbnail_bible.usable_story_visual(visual):
+            visual = next((str(row["left_usp"]) for row in variants
+                           if sonia_thumbnail_bible.usable_story_visual(str(row.get("left_usp") or ""))),
+                          f"One recognisable, large-scale view of {destination} grounded in the title")
         prompt = layout_prompt(thumb["chatgpt_prompt_template"], layout).format(
-            video_title=pkg["recommended_title"], destination=pkg.get("destination") or "the destination",
-            left_usp=variant["left_usp"], sonia_expression=variant["sonia_expression"], thumbnail_text=variant["text"])
+            video_title=pkg["recommended_title"], destination=destination, left_usp=visual,
+            sonia_expression=variant["sonia_expression"], thumbnail_text=variant["text"])
+        prompt += sonia_thumbnail_bible.IMAGE_DIRECTION
         prompt += style_prompt(style, history, variant_index)
         prompt += structured_glow_prompt(variant)
         # Identity is not a creative variable. ChatGPT receives both the
@@ -663,7 +670,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
         prompt += ("\n\nVARIANT DIRECTION (mandatory): Composition: "
                    + str(variant.get("composition") or "one unobstructed hero object")
                    + ". Sonia posture: " + str(variant.get("posture") or "close-up")
-                   + ". Gesture: " + str(variant.get("gesture") or "point toward the hook")
+                   + ". Gesture: " + str(variant.get("gesture") or "preserve only the visible source gesture")
                    + ". Creative variation belongs in the story object, depth, lighting, layout and typography."
                    + "\n\nCHATGPT IDENTITY CONTRACT (mandatory): Show Sonia naturally integrated into the destination "
                      "scene with no portrait card, frame, border, arch or split-screen container. Copy her facial "
@@ -770,6 +777,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     receipt = {"ok": composed["qc"]["ok"], "path": composed["path"], "qc": composed["qc"], "base": str(base),
                "lao_job": lao_job, "portrait": str(portrait), "variant": variant["name"], "text": variant["text"],
                "layout": layout, "style": style, "typography": composed["qc"]["typography"],
+               "creative_bible": sonia_thumbnail_bible.VERSION, "story_visual": visual,
                "retouch": finish,
                "identity_lock": {"mode": "chatgpt_reference_sheet",
                                  "reference_sheet": sheet["path"], "panels": sheet["panels"],
