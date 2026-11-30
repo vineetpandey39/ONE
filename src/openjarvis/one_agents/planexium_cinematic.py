@@ -679,7 +679,7 @@ def render(root, tools, *, resolve_settings=None):
     check_space_safe_black(master,report);qc.check_silence(master,report);qc.check_loudness(master,report)
     scene_frames={i:sum(s['frames'] for s in shots if s['scene']==i) for i in range(1,len(voice['segments'])+1)}
     report.add('PASS' if all(abs(scene_frames[i]/30-v['seconds'])<0.04 for i,v in enumerate(voice['segments'],1)) else 'FAIL','per-scene sync','Exact shot frame budgets against narration')
-    envato_frames=sum(s['frames'] for s in shots if s['kind']=='envato')
+    envato_frames=sum(s['frames'] for s in shots if s['kind']=='envato' and s['asset'].get('provider')=='Envato')
     report.add('PASS' if envato_frames > 0 and any(s['kind'] in {'primary','archive'} for s in shots) else 'FAIL','source coverage','Licensed Envato footage plus credited primary-source evidence; no full-screen text-card filler')
     report.add('PASS','source uniqueness',json.dumps(uniqueness))
     audio_check=_command(['ffmpeg','-hide_banner','-i',str(bed),'-af','volumedetect','-f','null','-'])

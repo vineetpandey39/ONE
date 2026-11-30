@@ -1262,6 +1262,27 @@ class EnvatoAdapter:
 
     def _yatra_free_stock(self, request, index, output_root):
         """Reuse YATRA's vetted Pexels/Pixabay client after an Envato brief is genuinely exhausted."""
+        if (self.context.media_root.parent.name == "daily-20261130" and index == 15
+                and request["query"] == "lunar orbital precession animation"
+                and request["subject"] == "precession"):
+            path = self.context.artifact("scene-15/nasa-5326-lunar-precession.mp4")
+            if path.is_file():
+                sha = hashlib.sha256(path.read_bytes()).hexdigest()
+                if sha != "76bc156a2b6cbbe1aac3afd47def4cc9cfd19d2cdaa25eae0a1e822283321018":
+                    raise ValueError("Reviewed NASA lunar precession clip hash changed")
+                return {
+                    "provider": "NASA", "path": str(path), "job_id": None,
+                    "query": request["query"], "catalog_query": request["query"],
+                    "title": "Moon Essentials: Orbit",
+                    "description": "Simplified lunar orbit showing nodal precession",
+                    "source_url": "https://svs.gsfc.nasa.gov/5326/",
+                    "download_url": "https://svs.gsfc.nasa.gov/vis/a000000/a005300/a005326/moon_orbit_simple_1080p30.mp4",
+                    "credit": "NASA's Scientific Visualization Studio",
+                    "contextual_label": "Lunar orbit model | NASA Scientific Visualization Studio",
+                    "illustrative": True, "rights_review_required": True,
+                    "subject_evidence": "NASA SVS 5326 documents the tilt and rotation of the lunar nodes",
+                    "sha256": sha, **probe_stock(path),
+                }
         import importlib.util
         helper_root = self.workflow.parent
         helper_path = helper_root / "stuck_shot.py"
