@@ -150,7 +150,15 @@ def bind_archive_context(root, bundle, archives):
 
 def bind_context(root, bundle, original_plan, assets):
     """Validate explicit reviewed rebriefs, without accepting lexical matching as review."""
-    if any(a.get("contextual_label") for a in assets["stock"]):
+    prebound = [a for a in assets["stock"] if a.get("contextual_label")]
+    if any(a.get("contextual_label") not in PIPELINE_LABELS
+           or a.get("context_label_proof", {}).get("policy") != "authored-illustration-v1"
+           or a.get("context_label_proof", {}).get("label") != a.get("contextual_label")
+           or a.get("context_label_proof", {}).get("asset_sha256") != a.get("sha256")
+           or not a.get("context_label_proof", {}).get("science_sha256")
+           or not a.get("context_label_proof", {}).get("brief_sha256")
+           or not a.get("context_label_proof", {}).get("scenes")
+           for a in prebound):
         raise ValueError("Context labels must originate in bound review records")
     records = bundle.get("contextual_labels", {})
     if records and Path(root).name != MISSION:

@@ -96,7 +96,11 @@ def _run_local(job):
                 subprocess.run(cmd,stdout=stream,stderr=stream,check=True)
             result={'status':'COMPLETE','output':str(root/'edit/unbranded'),'log':str(log)}
         else:
-            qa=read(root/'edit/unbranded/qa.json')
+            qa_path=root/'edit/unbranded/qa.json'
+            try:
+                qa=read(qa_path)
+            except FileNotFoundError as exc:
+                raise Blocked('Render audit requires edit/unbranded/qa.json from the same mission') from exc
             for item in qa['outputs']:
                 p=Path(item['path']).resolve()
                 if not p.is_relative_to(root) or digest(p)!=item['sha256'] or item['full_decode']!='PASS':

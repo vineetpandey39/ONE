@@ -166,7 +166,9 @@ def validate_bundle(root, bundle):
         raise ValueError("Repair changed unrelated plan or music")
     if len(assets["stock"]) != len(original_assets["stock"]):
         raise ValueError("Repair must retain stock slots")
-    from openjarvis.one_agents.planexium_context import bind_context, bind_archive_context, validate_context_coverage
+    from openjarvis.one_agents.planexium_context import (bind_context, bind_archive_context,
+                                                         bind_pipeline_context, validate_context_coverage)
+    bind_pipeline_context(root, plan, assets["stock"])
     context_records = bind_context(root, bundle, original_plan, assets)
     motions = validate_accounting(root, bundle, science)
     identities = set()
