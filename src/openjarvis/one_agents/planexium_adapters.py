@@ -1062,7 +1062,7 @@ def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inp
 
 
 def pinned_envato_steps(steps, item):
-    """Replace catalog discovery with one item, keeping authenticated detail gates."""
+    """Open one exact catalog result through Envato's item-details panel."""
     if not re.fullmatch(r'[a-z0-9-]+-[A-Z0-9]{7}', item):
         raise ValueError('Invalid pinned Envato item identity')
     markers = [step.get('args', {}).get('as') for step in steps]
@@ -1071,9 +1071,21 @@ def pinned_envato_steps(steps, item):
     ready = markers.index('selected_asset_ready', selected + 1)
     if ready != selected + 1:
         raise ValueError('Unexpected Envato selection workflow')
-    return [*steps[:start], {'action': 'navigate', 'args': {
-        'url': f'https://app.envato.com/search/stock-video/{item}', 'timeout_ms': 45000,
-    }}, *steps[ready:]]
+    item_id = item.rsplit('-', 1)[1]
+    return [
+        *steps[:start],
+        {'action': 'navigate', 'args': {
+            'url': 'https://app.envato.com/search?itemType=stock-video&term={{input.envatoQueryUrl}}',
+            'timeout_ms': 45000,
+        }},
+        {'action': 'press', 'args': {'key': 'Escape'}},
+        {'action': 'click_first', 'args': {
+            'selectors': [f"a[href^='/search/stock-video/'][href$='-{item_id}']"],
+            'timeout_ms': 60000,
+            'as': 'selected_asset',
+        }},
+        *steps[ready:],
+    ]
 
 
 def verified_stock_subject(title, subject, outputs):
@@ -1407,7 +1419,7 @@ class EnvatoAdapter:
                     receipt = verified_browser_reset_receipt(student_inflection_recovery(receipt))
                     if pinned_item:
                         receipt = self.context.artifact(
-                            f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}.json')
+                            f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}-catalog.json')
                     else:
                         receipt = semantic_recovery_receipt(
                             self.draft, receipt, request, catalog_query, candidate_steps, inputs)
