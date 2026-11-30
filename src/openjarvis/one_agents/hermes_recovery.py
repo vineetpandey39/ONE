@@ -9,6 +9,45 @@ import sqlite3
 
 from openjarvis.one_agents import floor_watch, helios_repair_coordination, runtime
 
+_IST = timezone(timedelta(hours=5, minutes=30))
+_SERIES_REJECTION = "candidate did not select exactly one approved catalogue series"
+
+
+def _catalogue_snapshot(radar: dict, business_day) -> bool:
+    captured = datetime.fromisoformat(radar["captured_at"])
+    return (
+        captured.tzinfo is not None
+        and captured.astimezone(_IST).date() == business_day
+        and radar.get("contract") == "one.floor05.book-demand/v1"
+        and radar.get("commissioning_eligible") is True
+        and bool(radar.get("catalog_evidence"))
+        and runtime._fresh_research_quorum(radar)["passed"]
+    )
+
+
+def load_catalogue_snapshot(job: dict) -> dict | None:
+    """Read the original research only for a claimed, bound repair revision."""
+    if not job.get("resume_count") or not is_discovery_resume(job):
+        return None
+    with closing(runtime._connect()) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='hermes_catalogue_snapshots' AND type='table'"
+        ).fetchone():
+            return None
+        row = db.execute(
+            "SELECT path, sha256 FROM hermes_catalogue_snapshots WHERE job_id=? AND revision=?",
+            (job["id"], job["resume_count"]),
+        ).fetchone()
+    if row is None:
+        return None
+    raw = Path(row["path"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != row["sha256"]:
+        raise ValueError("Saved HERMES research hash changed")
+    radar = json.loads(raw)
+    if not _catalogue_snapshot(radar, datetime.now(_IST).date()):
+        raise ValueError("Saved HERMES research is outside its valid business day or quorum")
+    return radar
+
 
 def is_discovery_resume(job: dict) -> bool:
     """Recognize only a queue-authorized checkpoint at the execution gate."""
@@ -29,7 +68,6 @@ def is_discovery_resume(job: dict) -> bool:
 def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
     """Preserve the old attempt, then reserve the same mission for discovery."""
     home = runtime._home()
-    ist = timezone(timedelta(hours=5, minutes=30))
     triggers = (home / "company_triggers.db").resolve().as_uri()
     with closing(sqlite3.connect(triggers + "?mode=ro", uri=True)) as db:
         slot = db.execute(
@@ -37,7 +75,8 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
             "WHERE f.job_id=? AND t.id='weekly-kdp-book-factory' AND t.agent_id='hermes' "
             "AND t.enabled=1 AND f.outcome='enqueued'", (job_id,),
         ).fetchone()
-    if not slot or datetime.fromtimestamp(slot[0], ist).date() != datetime.now(ist).date():
+    business_day = datetime.now(_IST).date()
+    if not slot or datetime.fromtimestamp(slot[0], _IST).date() != business_day:
         raise ValueError("Expected an enabled, current-day weekly HERMES slot")
 
     with closing(runtime._connect()) as db:
@@ -65,10 +104,14 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
         raise ValueError("Expected the original blocked discovery checkpoint")
     raw = snapshot.read_bytes()
     radar = json.loads(raw)
-    if (radar.get("contract") != "one.floor05.book-demand/v1"
-            or radar.get("commissioning_eligible") is not False
-            or radar.get("candidates") != [] or radar.get("items") != []):
-        raise ValueError("Only empty discovery can be retried through this contract")
+    reuse_catalogue = result.get("blocked_reason") == _SERIES_REJECTION
+    if reuse_catalogue:
+        if not _catalogue_snapshot(radar, business_day):
+            raise ValueError("Expected an eligible, current-day Floor 05 catalogue snapshot")
+    elif (radar.get("contract") != "one.floor05.book-demand/v1"
+          or radar.get("commissioning_eligible") is not False
+          or radar.get("candidates") != [] or radar.get("items") != []):
+        raise ValueError("Expected empty discovery or a retryable catalogue-series rejection")
 
     mission_db = (home / "publishing_missions.db").resolve().as_uri()
     agents = floor_watch.floor_agents("hermes")
@@ -86,14 +129,18 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                 raise ValueError("Publishing floor has active work")
             with closing(sqlite3.connect(mission_db + "?mode=ro", uri=True)) as missions:
                 events = missions.execute(
-                    "SELECT id,job_id,event_type FROM events WHERE mission_id=? ORDER BY id",
+                    "SELECT id,job_id,event_type,stage FROM events WHERE mission_id=? ORDER BY id",
                     (job_id,),
                 ).fetchall()
-            if (not any(event[2] == "research_blocked" for event in events)
-                    or any(event[1] != job_id or event[2] not in {
-                        "research_started", "freshness_gate_completed", "research_blocked",
-                        "state_reconciled",
-                    } for event in events)):
+            pre_handoff = {"research_started", "freshness_gate_completed", "research_blocked",
+                           "state_reconciled"}
+            if reuse_catalogue:
+                pre_handoff.update({"shortlist_lane_filtered", "winner_repointed",
+                                    "book_demand_shortlist_completed", "duplicate_retry"})
+            blocked_events = [event for event in events if event[2] == "research_blocked"]
+            if (not blocked_events
+                    or (reuse_catalogue and blocked_events[-1][3] != "authority_fit_gate")
+                    or any(event[1] != job_id or event[2] not in pre_handoff for event in events)):
                 raise ValueError("Mission history does not prove discovery stopped before handoff")
 
             revision = int(previous.get("resume_count") or 0) + 1
@@ -116,6 +163,16 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                 "INSERT OR REPLACE INTO hermes_discovery_resumes VALUES (?, ?, ?)",
                 (job_id, revision, previous["task"]),
             )
+            if reuse_catalogue:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS hermes_catalogue_snapshots "
+                    "(job_id TEXT, revision INTEGER, path TEXT NOT NULL, sha256 TEXT NOT NULL, "
+                    "PRIMARY KEY (job_id, revision))"
+                )
+                db.execute(
+                    "INSERT INTO hermes_catalogue_snapshots VALUES (?, ?, ?, ?)",
+                    (job_id, revision, str(archived_snapshot.resolve()), hashlib.sha256(raw).hexdigest()),
+                )
             db.execute(
                 "UPDATE jobs SET status='reserved', progress=0, error='', result='', "
                 "heartbeat_at='', updated_at=?, resume_count=? WHERE id=?",

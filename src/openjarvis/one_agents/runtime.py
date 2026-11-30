@@ -3774,79 +3774,85 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
     # only a persuasive paragraph with no reproducible input.
     radar_snapshot: dict[str, Any] = {"items": [], "errors": [{"error": "radar unavailable"}]}
     radar = None
-    try:
-        # Global-first by explicit instruction 2026-09-13 ("apne search ko
-        # global rakhna as hume maximum profit bahar se hi ho payega") --
-        # KDP's real volume is the US/UK market, not India; the first entry
-        # picks the Google News edition discussion_persistence() etc. search.
-        requested_region = str(portfolio_payload.get("region") or "").upper()
-        markets = [requested_region] if requested_region in {"IN", "US", "GB", "CA", "AU"} else ["US", "GB", "CA", "AU", "IN"]
-        reusable = _sanjeevani_research()
-        if reusable is not None:
-            engine = floors_bridge.load("floor_05_publishing", "book_demand_engine")
-            radar = floors_bridge.load("floor_05_publishing", "publishing_demand_radar")
-            if engine is None:
-                raise RuntimeError("Floor 05 book-demand engine is unavailable")
-            supply_collector = radar.book_supply if radar is not None else None
-            # A trigger-fired job's task carries a "[ONE trigger: ...]"
-            # schedule label the Chairman needs to see (kept in `task` for
-            # the stage detail above), but engine.collect() uses this same
-            # string as a literal search query. Stripped here so a query
-            # never gets built from "ONE trigger KDP Book Factory Weekly
-            # Monday IST" -- confirmed live 2026-09-13 via query_plan() that
-            # the unstripped prefix dominates the extracted query terms and
-            # returns nothing a real headline would ever match.
-            research_query = re.sub(r"^\[ONE trigger: [^\]]+\]\s*", "", task).strip() or task
-            # The old generic category sweep repeatedly crowned wellness and
-            # personal-finance topics. Keep the collectors and scoring intact,
-            # but seed them with the catalogue's actual commercial territory.
-            # This is a research query, not a manuscript instruction.
-            if re.search(r"next governed KDP|book factory|authority-catalogue", research_query, re.I):
-                research_query = (
-                    "Windows PowerShell networking enterprise automation "
-                    "agentic AI operations governance practical guide"
-                )
-            def _survivable(call: Any, empty: dict[str, Any]) -> Any:
-                # All five evidence calls for one topic sit in a single try block
-                # inside the floor's collect(), so one slow site deletes the whole
-                # candidate. Confirmed live 2026-09-19: openlibrary.org timed out
-                # at 12s on all six topics, every candidate vanished, the catalog
-                # evidence went empty, and the freshness gate blocked the book -
-                # while Google and Apple had already answered the same question.
-                # Missing evidence is handed over as missing instead; the floor's
-                # own scorer still refuses to call a candidate eligible when its
-                # competition is genuinely unknown, so the gate is untouched.
-                def guarded(*args: Any, **kwargs: Any) -> dict[str, Any]:
-                    try:
-                        return call(*args, **kwargs)
-                    except Exception as exc:  # noqa: BLE001
-                        return {**empty, "source_type": "unavailable",
-                                "unavailable_reason": f"{type(exc).__name__}: {exc}"[:200]}
-                return guarded
+    from openjarvis.one_agents.hermes_recovery import load_catalogue_snapshot
 
-            radar_snapshot = engine.collect(
-                research_query, reusable, markets=markets,
-                supply_collector=_survivable(supply_collector,
-                                             {"raw_signal": {"total_items": None}, "role": "competition"}),
-                open_supply_collector=_survivable(engine.open_library_supply,
-                                                 {"total_items": None, "role": "competition"}),
-                intent_collector=_survivable(engine.google_book_intent,
-                                             {"book_intent_suggestions": [], "suggestions": [],
-                                              "role": "reader_intent"}),
-                persistence_collector=_survivable(engine.discussion_persistence,
-                                                  {"result_count": 0, "items": [],
-                                                   "role": "discussion_persistence"}),
-            )
-            radar_text = json.dumps(radar_snapshot, ensure_ascii=False, separators=(",", ":"))
-        else:
-            radar = floors_bridge.load("floor_05_publishing", "publishing_demand_radar")
-        if reusable is None and radar is not None:
-            radar_snapshot = radar.collect(markets)
-            radar_text = radar.compact(radar_snapshot)
-        elif reusable is None and radar is None:
-            radar_text = "{}"
-    except Exception as exc:
-        radar_text = json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+    saved_radar = load_catalogue_snapshot(job)
+    if saved_radar is not None:
+        radar_snapshot = saved_radar
+    else:
+        try:
+            # Global-first by explicit instruction 2026-09-13 ("apne search ko
+            # global rakhna as hume maximum profit bahar se hi ho payega") --
+            # KDP's real volume is the US/UK market, not India; the first entry
+            # picks the Google News edition discussion_persistence() etc. search.
+            requested_region = str(portfolio_payload.get("region") or "").upper()
+            markets = [requested_region] if requested_region in {"IN", "US", "GB", "CA", "AU"} else ["US", "GB", "CA", "AU", "IN"]
+            reusable = _sanjeevani_research()
+            if reusable is not None:
+                engine = floors_bridge.load("floor_05_publishing", "book_demand_engine")
+                radar = floors_bridge.load("floor_05_publishing", "publishing_demand_radar")
+                if engine is None:
+                    raise RuntimeError("Floor 05 book-demand engine is unavailable")
+                supply_collector = radar.book_supply if radar is not None else None
+                # A trigger-fired job's task carries a "[ONE trigger: ...]"
+                # schedule label the Chairman needs to see (kept in `task` for
+                # the stage detail above), but engine.collect() uses this same
+                # string as a literal search query. Stripped here so a query
+                # never gets built from "ONE trigger KDP Book Factory Weekly
+                # Monday IST" -- confirmed live 2026-09-13 via query_plan() that
+                # the unstripped prefix dominates the extracted query terms and
+                # returns nothing a real headline would ever match.
+                research_query = re.sub(r"^\[ONE trigger: [^\]]+\]\s*", "", task).strip() or task
+                # The old generic category sweep repeatedly crowned wellness and
+                # personal-finance topics. Keep the collectors and scoring intact,
+                # but seed them with the catalogue's actual commercial territory.
+                # This is a research query, not a manuscript instruction.
+                if re.search(r"next governed KDP|book factory|authority-catalogue", research_query, re.I):
+                    research_query = (
+                        "Windows PowerShell networking enterprise automation "
+                        "agentic AI operations governance practical guide"
+                    )
+                def _survivable(call: Any, empty: dict[str, Any]) -> Any:
+                    # All five evidence calls for one topic sit in a single try block
+                    # inside the floor's collect(), so one slow site deletes the whole
+                    # candidate. Confirmed live 2026-09-19: openlibrary.org timed out
+                    # at 12s on all six topics, every candidate vanished, the catalog
+                    # evidence went empty, and the freshness gate blocked the book -
+                    # while Google and Apple had already answered the same question.
+                    # Missing evidence is handed over as missing instead; the floor's
+                    # own scorer still refuses to call a candidate eligible when its
+                    # competition is genuinely unknown, so the gate is untouched.
+                    def guarded(*args: Any, **kwargs: Any) -> dict[str, Any]:
+                        try:
+                            return call(*args, **kwargs)
+                        except Exception as exc:  # noqa: BLE001
+                            return {**empty, "source_type": "unavailable",
+                                    "unavailable_reason": f"{type(exc).__name__}: {exc}"[:200]}
+                    return guarded
+
+                radar_snapshot = engine.collect(
+                    research_query, reusable, markets=markets,
+                    supply_collector=_survivable(supply_collector,
+                                                 {"raw_signal": {"total_items": None}, "role": "competition"}),
+                    open_supply_collector=_survivable(engine.open_library_supply,
+                                                     {"total_items": None, "role": "competition"}),
+                    intent_collector=_survivable(engine.google_book_intent,
+                                                 {"book_intent_suggestions": [], "suggestions": [],
+                                                  "role": "reader_intent"}),
+                    persistence_collector=_survivable(engine.discussion_persistence,
+                                                      {"result_count": 0, "items": [],
+                                                       "role": "discussion_persistence"}),
+                )
+                radar_text = json.dumps(radar_snapshot, ensure_ascii=False, separators=(",", ":"))
+            else:
+                radar = floors_bridge.load("floor_05_publishing", "publishing_demand_radar")
+            if reusable is None and radar is not None:
+                radar_snapshot = radar.collect(markets)
+                radar_text = radar.compact(radar_snapshot)
+            elif reusable is None and radar is None:
+                radar_text = "{}"
+        except Exception as exc:
+            radar_text = json.dumps({"error": f"{type(exc).__name__}: {exc}"})
     radar_dir = _home() / "agent_outputs" / "research"
     radar_dir.mkdir(parents=True, exist_ok=True)
     radar_path = radar_dir / f"{mission_id}-trending-now.json"
@@ -4001,6 +4007,19 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
                  "winner": winner.get("topic"), "winner_score": winner.get("score")},
     )
 
+    approved_series = (
+        "Windows Power User Field Guides",
+        "Enterprise Automation Playbooks",
+        "Agentic AI Operations",
+    )
+    series_instruction = (
+        "Choose the single approved catalogue series that best fits the candidate's "
+        "reader and tools. The choices are:\n"
+        + "".join(f"- {series}\n" for series in approved_series)
+        + "Write exactly one of those labels after SERIES:. Copy the label verbatim "
+          "without brackets, separators, citations, or explanation.\n\n"
+    )
+
     def _synthesis_prompt(active_winner: dict[str, Any], rejected: str = "") -> str:
         return (
         "You are HERMES, head of Book Publishing at a digital holding company, "
@@ -4070,7 +4089,8 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         "photography with a long abstract title and tiny subtitle. Prefer a literal "
         "title under 60 characters and a $2.99-$4.99 launch-price hypothesis. "
         "Define the lead magnet and distribution before manuscript production.\n\n"
-        "Reply in exactly this shape:\n"
+        + series_instruction
+        + "Reply in exactly this shape:\n"
         "MODE: nonfiction\n"
         "REGION: <primary market, e.g. global or india>\n"
         "ANGLE: <one line - what the reader will be ABLE TO DO after finishing, "
@@ -4089,7 +4109,7 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         "characters>\n"
         "BUYER: <one specific role and problem>\n"
         "PURCHASE_QUERY: <exact problem-led query a buyer would type>\n"
-        "SERIES: <Windows Power User Field Guides | Enterprise Automation Playbooks | Agentic AI Operations>\n"
+        "SERIES: <one exact label from the choices above>\n"
         "LAUNCH_PRICE_USD: <2.99-4.99 unless evidence justifies another price>\n"
         "THUMBNAIL_PROMISE: <3-6 dominant words plus one concrete proof/benefit badge>\n"
         "LEAD_MAGNET: <one useful checklist, command sheet, template, or workbook>\n"
@@ -4189,7 +4209,8 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
             # for source_url, which the evidence it is handed does not carry.
             "Cite only the evidence_id values supplied below; do not invent "
             "citations or name sources that are not in them. "
-            "Return ONLY these markers. Scores must be 0-100 or UNKNOWN; "
+            + series_instruction
+            + "Return ONLY these markers. Scores must be 0-100 or UNKNOWN; "
             "EVIDENCE must quote evidence_ids in square brackets:\n"
             "TITLE:\nBUYER:\nPURCHASE_QUERY:\nSERIES:\nLAUNCH_PRICE_USD:\n"
             "THUMBNAIL_PROMISE:\nLEAD_MAGNET:\nLINKEDIN_ANGLES:\nA_PLUS_PLAN:\n"
@@ -4314,11 +4335,7 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
     # book pdf") are nowhere near the lane, and on these four fields it fails.
     authority = publishing_strategy.authority_fit(_book_identity(brief, angle))
     selected_series = _marker(brief, "SERIES")
-    allowed_series = {
-        "Windows Power User Field Guides", "Enterprise Automation Playbooks",
-        "Agentic AI Operations",
-    }
-    if not authority["passed"] or selected_series not in allowed_series:
+    if not authority["passed"] or selected_series not in approved_series:
         stages.clear_stage("hermes")
         reason = ("candidate is outside Vineet Pandey's demonstrated authority lane"
                   if not authority["passed"] else
