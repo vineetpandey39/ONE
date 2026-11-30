@@ -11,6 +11,7 @@ from openjarvis.one_agents.youtube_production import resource_lease
 
 SCHEMA = "planexium-local-assets-v1"
 POINTER = "asset-repair.json"
+AUTHORED_STILL = "authored_scientific_illustration"
 
 
 def digest(path):
@@ -103,6 +104,25 @@ def _validate_article_regions(root, articles, media):
     return set(regions)
 
 
+def _validate_authored_still(root, asset):
+    """Accept only owner-commissioned, disclosed local illustrations."""
+    if asset.get("asset_type") != AUTHORED_STILL:
+        return False
+    required = (asset.get("provider") == "OpenAI ImageGen"
+                and asset.get("illustrative") is True
+                and asset.get("rights_review_required") is False
+                and asset.get("rights_basis") == "owner-commissioned-generation"
+                and asset.get("disclosure") == "Illustrative reconstruction"
+                and bool(str(asset.get("source_identity") or "").strip())
+                and bool(str(asset.get("generation_prompt") or "").strip()))
+    if not required:
+        raise ValueError("Authored illustration provenance or disclosure is incomplete")
+    path = Path(asset["path"]).resolve()
+    if not path.is_relative_to(Path(root).resolve()):
+        raise ValueError("Authored illustration must stay inside its mission")
+    return True
+
+
 def validate_bundle(root, bundle):
     """All-scene preflight with existing gates, without network or output writes."""
     from openjarvis.one_agents.planexium_adapters import probe_stock, stock_context_matches
@@ -187,13 +207,15 @@ def validate_bundle(root, bundle):
     derived_parents = _validate_article_regions(root, articles, media_manifest)
     for asset in articles:
         _asset(root, asset)
-        if asset.get("provider") != "NASA" or not asset.get("credit"):
+        authored = _validate_authored_still(root, asset)
+        if not authored and (asset.get("provider") != "NASA" or not asset.get("credit")):
             raise ValueError("Article replacement lacks provenance")
         if asset.get("editorial_scene") not in scenes:
             raise ValueError("Article replacement needs an explicit repaired-scene binding")
         if asset.get("timeline_position") not in (None, "open"):
             raise ValueError("Article replacement has an unsupported timeline position")
-        validate_url(asset["download_url"], MEDIA_HOSTS)
+        if not authored:
+            validate_url(asset["download_url"], MEDIA_HOSTS)
     # The placeholder is never selected: existing scene media owns no such hash.
     # It prevents the renderer from fetching an unrelated primary image.
     original = {"path": str(root / "unused-primary.jpg"), "sha256": "unused", "seconds": 0}

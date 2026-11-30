@@ -6,6 +6,22 @@ import re
 from pathlib import Path
 
 
+def article_asset_is_cleared(root, asset):
+    """Do not schedule third-party article imagery before an explicit review."""
+    if not asset.get('rights_review_required'):
+        return True
+    receipt = Path(root) / 'receipts/apod-rights.json'
+    if not receipt.is_file():
+        return False
+    try:
+        review = json.loads(receipt.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return (review.get('approved') is True
+            and review.get('asset_sha256') == asset.get('sha256')
+            and bool(str(review.get('grant') or '').strip()))
+
+
 def archive_hold_seconds(scene):
     """Bound an animated still beat without relaxing ordinary archive density."""
     # Some explainers are directed as stock-led scenes even though the script
@@ -214,6 +230,7 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
             if len(pictures)>=needed:break
             if (asset.get('sha256') in derived_article_parents
                     or asset.get('caption') is None or seen(asset)
+                    or not article_asset_is_cleared(root, asset)
                     or not (asset.get('title','').strip() or asset.get('caption','').strip())):continue
             if not nasa_image_is_visible(asset['path']):continue
             if hashlib.sha256(Path(asset['path']).read_bytes()).hexdigest()!=asset['sha256']:
