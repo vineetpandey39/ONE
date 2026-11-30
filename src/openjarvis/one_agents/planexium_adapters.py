@@ -747,8 +747,9 @@ def concrete_stock_brief(request):
     elif subject == 'pleiades' and query.strip() == 'pleiades star cluster animation':
         # Seven Sisters names the same cluster. Keep both the cluster identity
         # and stellar context in the catalogue and preview checks.
-        request.update(semantic_fallback_query='star cluster seven sisters',
-                       semantic_fallback_subject='seven sisters')
+        if not request.get('semantic_fallback_query'):
+            request.update(semantic_fallback_query='star cluster seven sisters',
+                           semantic_fallback_subject='seven sisters')
     elif subject == 'auditorium' and query.strip() == 'houston science auditorium audience':
         # This commissioned opening explicitly imagines an audience cutaway;
         # it does not require a recording of the announced NASA homecoming.

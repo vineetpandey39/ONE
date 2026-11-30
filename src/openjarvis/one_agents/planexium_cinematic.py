@@ -290,6 +290,11 @@ def bind_illustrative_stock_requests(plan, science):
             ('technicians inspecting complex machinery', 'not verified scenes from expedition 74'),
             {'query': 'technician machinery inspection', 'subject': 'machinery',
              'contextual_label': 'Illustrative inspection - not Expedition 74 footage'}),
+        ('pleiades', 'pleiades star cluster animation'): (
+            ('with the moon occupying the foreground', 'distant cluster forming the background'),
+            {'semantic_fallback_query': 'star cluster deep space animation',
+             'semantic_fallback_subject': 'cluster',
+             'contextual_label': 'Viewing geometry illustration'}),
     }
     requests = [dict(row) for row in plan['stock_requests']]
     for index, request in enumerate(requests):
