@@ -217,6 +217,28 @@ class LaoDraft:
                         and "envato_results_proof" in steps[-1])
         return "locator.screenshot: timeout" in lowered or "taking element screenshot" in lowered
 
+    def pinned_preview_timeout(self, receipt: Path) -> bool:
+        """Prove the required preview capture failed before a download was attempted."""
+        if not receipt.is_file():
+            return False
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        if (saved.get("terminal_status") != "Failed"
+                or "Locator.screenshot: Timeout" not in saved.get("provider_error", "")):
+            return False
+        response = self.tool.execute(action="logs", job_id=saved["job_id"], process_name="")
+        if not response.success:
+            return False
+        payload = response.metadata or json.loads(response.content)
+        steps = [str(row.get("message") or "") for row in payload.get("logs", [])]
+        if any(re.match(r"Step \d+: download_file \{", step) for step in steps):
+            return False
+        last = [step for step in steps if re.match(r"Step \d+(?:: | failed: )", step)]
+        if len(last) < 2:
+            return False
+        started = re.match(r"Step (\d+): assert_destination_subject \{", last[-2])
+        return bool(started and last[-1].startswith(
+            f"Step {started[1]} failed: Locator.screenshot: Timeout"))
+
     def stalled_native_download(self, receipt: Path) -> bool:
         """Only a terminal Chrome transfer timeout permits one same-candidate retry."""
         if not receipt.is_file():
@@ -1450,7 +1472,15 @@ class EnvatoAdapter:
                         break
                     except RuntimeError:
                         if pinned_item:
-                            raise  # one exact item, with its durable receipt retained
+                            retry = receipt.with_name(receipt.stem + "-preview-retry.json")
+                            if not getattr(self.draft, "pinned_preview_timeout", lambda _receipt: False)(receipt):
+                                raise
+                            if not retry.exists():
+                                time.sleep(5)
+                            out, job = self.draft.run("planexium-envato", candidate_steps, inputs,
+                                                      retry, timeout=10800)
+                            query_positions[query] = candidate
+                            break
                         if getattr(self.draft, 'stalled_native_download', lambda _receipt: False)(receipt):
                             # Keep the original partial transfer and immutable
                             # receipt. A stable retry receipt prevents repeated
