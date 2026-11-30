@@ -1075,11 +1075,19 @@ def pinned_envato_steps(steps, item, *, catalog_uuid=None):
     ready = markers.index('selected_asset_ready', selected + 1)
     if ready != selected + 1:
         raise ValueError('Unexpected Envato selection workflow')
+    if catalog_uuid:
+        # A verified catalog route does not depend on the item appearing in
+        # search results. Keep the same authenticated item-details checks.
+        return [
+            *steps[:start],
+            {'action': 'navigate', 'args': {
+                'url': f'https://app.envato.com/search/stock-video/{catalog_uuid}',
+                'timeout_ms': 45000,
+            }},
+            *steps[ready:],
+        ]
     item_id = item.rsplit('-', 1)[1]
-    selector = (
-        f"a[href='/search/stock-video/{catalog_uuid}']" if catalog_uuid
-        else f"a[href^='/search/stock-video/'][href$='-{item_id}']"
-    )
+    selector = f"a[href^='/search/stock-video/'][href$='-{item_id}']"
     return [
         *steps[:start],
         {'action': 'navigate', 'args': {
@@ -1430,7 +1438,7 @@ class EnvatoAdapter:
                         else f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}.json")
                     receipt = verified_browser_reset_receipt(student_inflection_recovery(receipt))
                     if pinned_item:
-                        catalog_revision = f'catalog-{catalog_uuid}' if catalog_uuid else 'catalog'
+                        catalog_revision = f'catalog-route-{catalog_uuid}' if catalog_uuid else 'catalog'
                         receipt = self.context.artifact(
                             f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}-{catalog_revision}.json')
                     else:
