@@ -301,7 +301,7 @@ def bind_illustrative_stock_requests(plan, science):
             {'semantic_fallback_query': 'Moon and Star Passing in Space Motion Graphic',
              'semantic_fallback_subject': 'transits behind',
              'semantic_fallback_item': 'moon-planet-animation-background-2834-X4HS5MS',
-             'semantic_fallback_catalog_uuid': '04e22b39-5301-4405-9b7c-5098abf0fe37',
+             'semantic_fallback_catalog_uuid': '19fa59eb-3bec-4ad4-b48f-96a93ae8a9f0',
              'contextual_label': 'Lunar occultation illustration'}),
     }
     requests = [dict(row) for row in plan['stock_requests']]
