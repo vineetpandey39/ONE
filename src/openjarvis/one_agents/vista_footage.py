@@ -138,6 +138,9 @@ def acquire(spec, run_dir, *, review=True, replace_rejected=False, replacement_s
             receipt = json.loads(Path(row["geography"]["receipt"]).read_text(encoding="utf-8"))
             used.add(receipt["acquisition_receipt"]["video_id"])
             saved_rows[row["slot"]] = row
+        for receipt_path in receipts.glob("*.json"):
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            used.add(receipt["acquisition_receipt"]["video_id"])
     rows = []
     explicit = spec.get("pexels_video_ids") or []
     if replace_rejected and explicit:
