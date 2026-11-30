@@ -295,6 +295,12 @@ def bind_illustrative_stock_requests(plan, science):
             {'semantic_fallback_query': 'star cluster deep space animation',
              'semantic_fallback_subject': 'cluster',
              'contextual_label': 'Viewing geometry illustration'}),
+        ('occultation', 'moon star occultation animation'): (
+            ('in an illustrative sequence', 'the disk eventually overlaps that position',
+             'interrupting the observer'),
+            {'semantic_fallback_query': 'moon star disappears behind lunar limb animation',
+             'semantic_fallback_subject': 'star disappears',
+             'contextual_label': 'Lunar occultation illustration'}),
     }
     requests = [dict(row) for row in plan['stock_requests']]
     for index, request in enumerate(requests):
