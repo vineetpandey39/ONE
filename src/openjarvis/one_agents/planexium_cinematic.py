@@ -298,8 +298,8 @@ def bind_illustrative_stock_requests(plan, science):
         ('occultation', 'moon star occultation animation'): (
             ('in an illustrative sequence', 'the disk eventually overlaps that position',
              'interrupting the observer'),
-            {'semantic_fallback_query': 'moon star disappears behind lunar limb animation',
-             'semantic_fallback_subject': 'star disappears',
+            {'semantic_fallback_query': 'Moon and Star Passing in Space Motion Graphic',
+             'semantic_fallback_subject': 'transits behind',
              'contextual_label': 'Lunar occultation illustration'}),
     }
     requests = [dict(row) for row in plan['stock_requests']]
