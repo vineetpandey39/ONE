@@ -23,7 +23,15 @@ ARCHIVE_LABELS = {
     "9:1": ("PIA22949", "Cloud tops - core not visible", "archival_context"),
 }
 
+LUNAR_MODEL_LABEL = "Lunar orbit model | NASA Scientific Visualization Studio"
+LUNAR_MODEL_SHA256 = "76bc156a2b6cbbe1aac3afd47def4cc9cfd19d2cdaa25eae0a1e822283321018"
+LUNAR_MODEL_SOURCE = "https://svs.gsfc.nasa.gov/5326/"
+LUNAR_MODEL_CREDIT = "NASA's Scientific Visualization Studio"
+
 PIPELINE_LABELS = {
+    'Viewing geometry illustration',
+    'Lunar occultation illustration',
+    LUNAR_MODEL_LABEL,
     'Illustrative glowing heating element; not Webb sunshield hardware or an infrared observation',
     'Illustrative laboratory thermal camera; not Webb flight hardware',
     'Illustrative galaxy-formation animation; primordial age not visually verified',
@@ -71,7 +79,7 @@ def bind_pipeline_context(root, plan, stock):
     approved = {}
     for index, request in enumerate(original['stock_requests']):
         brief = concrete_stock_brief(request)
-        if brief.get('contextual_label') in PIPELINE_LABELS:
+        if brief.get('contextual_label') in PIPELINE_LABELS - {LUNAR_MODEL_LABEL}:
             scenes = {int(n) for n, indices in original['scene_assets'].items() if index in indices}
             approved.setdefault(fingerprint(brief), set()).update(scenes)
     for index, asset in enumerate(stock):
@@ -84,8 +92,26 @@ def bind_pipeline_context(root, plan, stock):
         expected_label = brief.get('contextual_label')
         label_matches = (label == expected_label
                          or label in PIPELINE_LABEL_ALIASES.get(expected_label, set()))
+        approved_scenes = approved.get(identity, set())
+        if label == LUNAR_MODEL_LABEL:
+            # The credited fallback is reviewed only for this mission and
+            # authored precession scene. A provider label alone grants nothing.
+            lunar_slot = 14
+            authorized = (
+                root.name == 'daily-20261130' and index == lunar_slot
+                and scenes == {6} and lunar_slot in original['scene_assets'].get('6', [])
+                and brief == concrete_stock_brief(original['stock_requests'][lunar_slot])
+                and brief.get('query') == 'lunar orbital precession animation'
+                and brief.get('subject') == 'precession'
+                and asset.get('provider') == 'NASA'
+                and asset.get('source_url') == LUNAR_MODEL_SOURCE
+                and asset.get('credit') == LUNAR_MODEL_CREDIT
+                and asset.get('sha256') == LUNAR_MODEL_SHA256
+            )
+            label_matches = authorized
+            approved_scenes = {6} if authorized else set()
         if (label not in PIPELINE_LABELS or not label_matches
-                or not scenes or not scenes.issubset(approved.get(identity, set()))
+                or not scenes or not scenes.issubset(approved_scenes)
                 or not all(science['scenes'][n-1].get('illustrative') is True for n in scenes)
                 or hashlib.sha256(Path(asset['path']).read_bytes()).hexdigest() != asset['sha256']):
             raise ValueError('Pipeline context disclosure is not bound to verified authored illustration')
