@@ -11,6 +11,10 @@ from openjarvis.one_agents import floor_watch, helios_repair_coordination, runti
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _SERIES_REJECTION = "candidate did not select exactly one approved catalogue series"
+_LOCAL_SYNTHESIS_UNAVAILABLE = (
+    "Local research failed: RuntimeError: No approved local synthesis model is installed; "
+    "cloud-model fallback is forbidden for floor heads"
+)
 
 
 def _catalogue_snapshot(radar: dict, business_day) -> bool:
@@ -104,14 +108,19 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
         raise ValueError("Expected the original blocked discovery checkpoint")
     raw = snapshot.read_bytes()
     radar = json.loads(raw)
-    reuse_catalogue = result.get("blocked_reason") == _SERIES_REJECTION
+    snapshot_gates = {
+        _SERIES_REJECTION: "authority_fit_gate",
+        _LOCAL_SYNTHESIS_UNAVAILABLE: "provider_gate",
+    }
+    snapshot_gate = snapshot_gates.get(result.get("blocked_reason"))
+    reuse_catalogue = snapshot_gate is not None
     if reuse_catalogue:
         if not _catalogue_snapshot(radar, business_day):
             raise ValueError("Expected an eligible, current-day Floor 05 catalogue snapshot")
     elif (radar.get("contract") != "one.floor05.book-demand/v1"
           or radar.get("commissioning_eligible") is not False
           or radar.get("candidates") != [] or radar.get("items") != []):
-        raise ValueError("Expected empty discovery or a retryable catalogue-series rejection")
+        raise ValueError("Expected empty discovery or a recoverable pre-handoff synthesis rejection")
 
     mission_db = (home / "publishing_missions.db").resolve().as_uri()
     agents = floor_watch.floor_agents("hermes")
@@ -139,7 +148,7 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                                     "book_demand_shortlist_completed", "duplicate_retry"})
             blocked_events = [event for event in events if event[2] == "research_blocked"]
             if (not blocked_events
-                    or (reuse_catalogue and blocked_events[-1][3] != "authority_fit_gate")
+                    or (reuse_catalogue and blocked_events[-1][3] != snapshot_gate)
                     or any(event[1] != job_id or event[2] not in pre_handoff for event in events)):
                 raise ValueError("Mission history does not prove discovery stopped before handoff")
 
