@@ -126,7 +126,7 @@ def _validate_authored_still(root, asset):
 def validate_bundle(root, bundle):
     """All-scene preflight with existing gates, without network or output writes."""
     from openjarvis.one_agents.planexium_adapters import probe_stock, stock_context_matches
-    from openjarvis.one_agents.planexium_cinematic import usable_start
+    from openjarvis.one_agents.planexium_cinematic import bind_illustrative_stock_requests, usable_start
     from openjarvis.one_agents.planexium_editorial import build_scene_shots
     from openjarvis.one_agents.space_research import source_identity, nasa_subject_matches, validate_url, MEDIA_HOSTS
 
@@ -168,10 +168,12 @@ def validate_bundle(root, bundle):
         raise ValueError("Repair must retain stock slots")
     from openjarvis.one_agents.planexium_context import (bind_context, bind_archive_context,
                                                          bind_pipeline_context, validate_context_coverage)
-    bind_pipeline_context(root, plan, assets["stock"])
+    bound_plan = bind_illustrative_stock_requests(copy.deepcopy(plan), science)
+    bind_pipeline_context(root, bound_plan, assets["stock"])
     context_records = bind_context(root, bundle, original_plan, assets)
     motions = validate_accounting(root, bundle, science)
     identities = set()
+    referenced_indexes = {i for values in plan["scene_assets"].values() for i in values}
     for i, asset in enumerate(assets["stock"]):
         if i not in indexes and asset != original_assets["stock"][i]:
             raise ValueError("Repair changed an unrelated asset")
@@ -184,7 +186,10 @@ def validate_bundle(root, bundle):
         if identity in identities:
             raise ValueError("Repeated stock source identity")
         identities.add(identity)
-        if str(i + 1) not in motions and not stock_context_matches(plan["stock_requests"][i], asset):
+        if i >= len(plan["stock_requests"]):
+            if i in referenced_indexes:
+                raise ValueError("Referenced stock slot has no authored request")
+        elif str(i + 1) not in motions and not stock_context_matches(plan["stock_requests"][i], asset):
             raise ValueError("Stock context is not relevant")
         asset.update(probe_stock(Path(asset["path"])))
         asset["usable_in"] = usable_start(asset)

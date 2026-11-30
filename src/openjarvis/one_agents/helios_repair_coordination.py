@@ -217,6 +217,9 @@ def newer_attempt(connect, previous):
             new_task = json.loads(row.get("task") or "{}")
             if old_task.get("stage") != new_task.get("stage"):
                 continue
+            if (old_task.get("brand") == new_task.get("brand") == "shloka_by_shloka"
+                    and old_task.get("action") != new_task.get("action")):
+                continue
         except (ValueError, TypeError, AttributeError):
             if row.get("task") != previous.get("task"):
                 continue
