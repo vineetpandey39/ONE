@@ -1061,6 +1061,21 @@ def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inp
     return receipt
 
 
+def pinned_envato_steps(steps, item):
+    """Replace catalog discovery with one item, keeping authenticated detail gates."""
+    if not re.fullmatch(r'[a-z0-9-]+-[A-Z0-9]{7}', item):
+        raise ValueError('Invalid pinned Envato item identity')
+    markers = [step.get('args', {}).get('as') for step in steps]
+    start = markers.index('authenticated_envato_search') + 1
+    selected = markers.index('selected_asset', start)
+    ready = markers.index('selected_asset_ready', selected + 1)
+    if ready != selected + 1:
+        raise ValueError('Unexpected Envato selection workflow')
+    return [*steps[:start], {'action': 'navigate', 'args': {
+        'url': f'https://app.envato.com/search/stock-video/{item}', 'timeout_ms': 45000,
+    }}, *steps[ready:]]
+
+
 def verified_stock_subject(title, subject, outputs):
     if subject.casefold() in title.casefold():
         return True
@@ -1376,6 +1391,9 @@ class EnvatoAdapter:
                                                        if requires_context
                                                        else catalog_request["subject"])
                     inputs["alternateTitleKeyword"] = catalog_request["subject"]
+                    pinned_item = (request.get('semantic_fallback_item')
+                                   if catalog_query == request.get('semantic_fallback_query') else None)
+                    candidate_steps = pinned_envato_steps(asset_steps, pinned_item) if pinned_item else asset_steps
                     # v7 binds the receipt namespace to the concrete-subject
                     # policy and PLANEXIUM's isolated persistent Envato
                     # session.  Older failed jobs were launched with a
@@ -1387,13 +1405,19 @@ class EnvatoAdapter:
                         f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}.json" if candidate == first_candidate
                         else f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}.json")
                     receipt = verified_browser_reset_receipt(student_inflection_recovery(receipt))
-                    receipt = semantic_recovery_receipt(
-                        self.draft, receipt, request, catalog_query, asset_steps, inputs)
+                    if pinned_item:
+                        receipt = self.context.artifact(
+                            f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}.json')
+                    else:
+                        receipt = semantic_recovery_receipt(
+                            self.draft, receipt, request, catalog_query, candidate_steps, inputs)
                     try:
-                        out, job = self.draft.run("planexium-envato", asset_steps, inputs, receipt, timeout=10800)
+                        out, job = self.draft.run("planexium-envato", candidate_steps, inputs, receipt, timeout=10800)
                         query_positions[query] = candidate
                         break
                     except RuntimeError:
+                        if pinned_item:
+                            raise  # one exact item, with its durable receipt retained
                         if getattr(self.draft, 'stalled_native_download', lambda _receipt: False)(receipt):
                             # Keep the original partial transfer and immutable
                             # receipt. A stable retry receipt prevents repeated
