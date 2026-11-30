@@ -7469,10 +7469,13 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
         # The channel comment waits for the video to go public (comments are off while it is private).
         stages.worker_confirms_receipt("echo", "Received the owed channel comments from HELIOS")
         try:
-            from openjarvis.one_agents import youtube_publish
-            stages.set_stage("echo", stages.EXECUTING, "Posting channel comments on videos that are now public")
+            from openjarvis.one_agents import echo_recovery, youtube_publish
+            localization_only = echo_recovery.localization_only_recovery(str(job.get("id") or ""))
+            detail = ("Applying saved YouTube localizations" if localization_only
+                      else "Posting channel comments on videos that are now public")
+            stages.set_stage("echo", stages.EXECUTING, detail)
             uploader = youtube_publish._load("youtube_api_upload")
-            comment_targets = payload.get("videos", True)
+            comment_targets = [] if localization_only else payload.get("videos", True)
             if isinstance(comment_targets, list):
                 posted = [
                     row
@@ -7488,7 +7491,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 if language_targets else []
             )
             planexium_posted: list[dict[str, Any]] = []
-            planexium_targets = payload.get("planexium")
+            planexium_targets = None if localization_only else payload.get("planexium")
             if planexium_targets:
                 # Planexium's own channel, credential and ledgers; a failure there is reported, not raised.
                 try:

@@ -7,7 +7,20 @@ from datetime import datetime, timedelta, timezone
 from . import runtime, stages, helios_repair_coordination as coordination
 
 
-def resume_pending_sweep(job_id: str, *, checkpoint_revision: str = "") -> dict:
+LOCALIZATION_RECOVERY_PREFIX = "echo-localization-recovery:"
+
+
+def localization_only_recovery(job_id: str) -> bool:
+    if not job_id:
+        return False
+    with runtime._connect() as db:
+        return db.execute(
+            "SELECT 1 FROM handoff_keys WHERE job_id=? AND key GLOB ?",
+            (job_id, LOCALIZATION_RECOVERY_PREFIX + "*"),
+        ).fetchone() is not None
+
+
+def resume_pending_sweep(job_id: str, *, checkpoint_revision: str = "", localization_only: bool = False) -> dict:
     if checkpoint_revision and not re.fullmatch(r"[0-9a-f]{64}", checkpoint_revision):
         raise ValueError("A revised checkpoint must have a SHA-256 identity")
     previous = runtime.get_job(job_id)
@@ -22,6 +35,18 @@ def resume_pending_sweep(job_id: str, *, checkpoint_revision: str = "") -> dict:
         raise ValueError('Past-day sweeps cannot resume')
     identity = hashlib.sha256(previous['task'].encode()).hexdigest()
     dedupe_key = f'echo-sweep-recovery:{day}:{identity}'
+    if localization_only:
+        result = json.loads(previous.get("result") or "{}")
+        reviewed = {row["video_id"] for row in result.get("results", [])
+                    if row.get("waiting") == "private" and row.get("video_id")}
+        inherited_scope = (not result.get("results") and result.get("languages")
+                           and localization_only_recovery(job_id))
+        if (not checkpoint_revision or previous["status"] != "completed"
+                or not task.get("languages") or task.get("planexium")
+                or not isinstance(task.get("videos"), list)
+                or (set(task["videos"]) != reviewed and not inherited_scope)):
+            raise ValueError("Localization-only recovery requires a revised checkpoint and a verified private sweep")
+        dedupe_key = f"{LOCALIZATION_RECOVERY_PREFIX}{day}:{identity}"
     if checkpoint_revision:
         dedupe_key += f':{checkpoint_revision}'
     with coordination.external_repair_guard(runtime._connect, previous):
