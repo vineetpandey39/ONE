@@ -10329,6 +10329,14 @@ def _iris_report_revenue(job: dict[str, Any], payload: dict[str, Any]) -> dict[s
             + ("\nCould not read:\n" + "\n".join(f"- {failure}" for failure in payload.get("failures") or []) + "\n" if payload.get("failures") else "")
             + f"\nFull pulse: {payload.get('output') or '(not reported)'}"
         )
+    elif payload.get("reach_28d") is None:
+        message = (
+            f"Sir, KAIROS drafted {display}'s revenue materials. The funnel assessment is incomplete.\n\n"
+            "Reach in the last 28 days: unavailable. Verify the account insights before relying on the "
+            "funnel findings or quoting rates.\n\n"
+            f"{int(payload.get('pitches_drafted') or 0)} pitch drafts are awaiting approval.\n\n"
+            f"Provisional review: {payload.get('output') or '(not reported)'}"
+        )
     else:
         leaks = "\n".join(f"- {leak}" for leak in payload.get("leaks") or []) or "- none found"
         actions = "\n".join(f"- {ask}" for ask in payload.get("chairman_actions") or [])
