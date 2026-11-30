@@ -12501,7 +12501,13 @@ def _govern(job: dict[str, Any]) -> dict[str, Any] | None:
     # recovery remains the one checkpoint flow whose durable state is stored
     # outside external_job.
     resume_count = int(job.get("resume_count") or 0)
+    discovery_resume = False
+    if resume_count > 0 and agent_id == "hermes":
+        from openjarvis.one_agents.hermes_recovery import is_discovery_resume
+
+        discovery_resume = is_discovery_resume(job)
     if resume_count > 0 and (agent_id == "imprimatur"
+                             or discovery_resume
                              or bool(job_recovery.resume_target(job))):
         attempt_key += f":resume:{resume_count}"
     repeat = floors_bridge.claim_once(attempt_key, event_type="job.execute")
