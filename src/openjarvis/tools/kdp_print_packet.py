@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from tempfile import TemporaryDirectory
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -102,21 +103,23 @@ def render_docx_to_pdf(source: str | Path, target: str | Path,
     # document, and asking a read-only document to do it is a contradiction
     # Word is entitled to refuse. Nothing is saved back over the .docx:
     # SaveAs writes the PDF and Close is told not to save.
+    quoted_source = str(src).replace("'", "''")
     script = f"""
 $ErrorActionPreference = 'Stop'
+$source = '{quoted_source}'
 $word = $null
 $doc = $null
 try {{
     $word = New-Object -ComObject Word.Application
     $word.Visible = $false
     $word.DisplayAlerts = 0
-    $doc = $word.Documents.Open('{src}', $false, $false, $false)
+    $doc = $word.Documents.Open($source, $false, $false, $false)
     # Open can hand back nothing at all without raising - a busy or
     # dialog-blocked Word does exactly that. Said plainly here, because the
     # alternative is a null dereference one line down whose message names
     # neither Word nor the document.
     if ($null -eq $doc) {{
-        throw "Word.Documents.Open returned nothing for '{src}' - Word is busy, blocked by a dialog, or refused the file"
+        throw "Word.Documents.Open returned nothing for '$source' - Word is busy, blocked by a dialog, or refused the file"
     }}
     # Fields (a table of contents is one) hold whatever they held when the
     # document was written; a stale TOC changes the page count the spine is
@@ -128,7 +131,7 @@ try {{
     }} catch {{
         Write-Output "WARN: field refresh failed, rendering with the stored values: $($_.Exception.Message)"
     }}
-    $doc.SaveAs([ref]'{dst}', [ref]17)
+    $doc.SaveAs([ref]$outputPath, [ref]17)
 }} finally {{
     # Each guarded on its own. A bare $word.Quit() in a finally block throws
     # when $word was never created, and that exception replaces the real one.
@@ -138,12 +141,17 @@ try {{
 """
     failures: list[str] = []
     for attempt in range(1, max(1, attempts) + 1):
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, timeout=timeout,
-        )
-        if dst.is_file():
-            return dst
+        with TemporaryDirectory(prefix="word-render-", dir=dst.parent) as work:
+            fresh = Path(work) / dst.name
+            quoted_output = str(fresh).replace("'", "''")
+            command = f"$outputPath = '{quoted_output}'\n{script}"
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True, text=True, timeout=timeout,
+            )
+            if result.returncode == 0 and fresh.is_file() and fresh.stat().st_size:
+                fresh.replace(dst)
+                return dst
         detail = (result.stderr or result.stdout or "").strip().replace("\n", " ")
         failures.append(f"attempt {attempt} (exit {result.returncode}): {detail[:220]}")
         if attempt < max(1, attempts):
