@@ -1061,10 +1061,14 @@ def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inp
     return receipt
 
 
-def pinned_envato_steps(steps, item):
+def pinned_envato_steps(steps, item, *, catalog_uuid=None):
     """Open one exact catalog result through Envato's item-details panel."""
     if not re.fullmatch(r'[a-z0-9-]+-[A-Z0-9]{7}', item):
         raise ValueError('Invalid pinned Envato item identity')
+    if catalog_uuid is not None and not re.fullmatch(
+        r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', catalog_uuid
+    ):
+        raise ValueError('Invalid pinned Envato catalog UUID')
     markers = [step.get('args', {}).get('as') for step in steps]
     start = markers.index('authenticated_envato_search') + 1
     selected = markers.index('selected_asset', start)
@@ -1072,6 +1076,10 @@ def pinned_envato_steps(steps, item):
     if ready != selected + 1:
         raise ValueError('Unexpected Envato selection workflow')
     item_id = item.rsplit('-', 1)[1]
+    selector = (
+        f"a[href='/search/stock-video/{catalog_uuid}']" if catalog_uuid
+        else f"a[href^='/search/stock-video/'][href$='-{item_id}']"
+    )
     return [
         *steps[:start],
         {'action': 'navigate', 'args': {
@@ -1080,7 +1088,7 @@ def pinned_envato_steps(steps, item):
         }},
         {'action': 'press', 'args': {'key': 'Escape'}},
         {'action': 'click_first', 'args': {
-            'selectors': [f"a[href^='/search/stock-video/'][href$='-{item_id}']"],
+            'selectors': [selector],
             'timeout_ms': 60000,
             'as': 'selected_asset',
         }},
@@ -1405,7 +1413,11 @@ class EnvatoAdapter:
                     inputs["alternateTitleKeyword"] = catalog_request["subject"]
                     pinned_item = (request.get('semantic_fallback_item')
                                    if catalog_query == request.get('semantic_fallback_query') else None)
-                    candidate_steps = pinned_envato_steps(asset_steps, pinned_item) if pinned_item else asset_steps
+                    catalog_uuid = request.get('semantic_fallback_catalog_uuid') if pinned_item else None
+                    candidate_steps = (
+                        pinned_envato_steps(asset_steps, pinned_item, catalog_uuid=catalog_uuid)
+                        if pinned_item else asset_steps
+                    )
                     # v7 binds the receipt namespace to the concrete-subject
                     # policy and PLANEXIUM's isolated persistent Envato
                     # session.  Older failed jobs were launched with a
@@ -1418,8 +1430,9 @@ class EnvatoAdapter:
                         else f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}.json")
                     receipt = verified_browser_reset_receipt(student_inflection_recovery(receipt))
                     if pinned_item:
+                        catalog_revision = f'catalog-{catalog_uuid}' if catalog_uuid else 'catalog'
                         receipt = self.context.artifact(
-                            f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}-catalog.json')
+                            f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}-{catalog_revision}.json')
                     else:
                         receipt = semantic_recovery_receipt(
                             self.draft, receipt, request, catalog_query, candidate_steps, inputs)
