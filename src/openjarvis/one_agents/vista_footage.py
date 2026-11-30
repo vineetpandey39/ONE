@@ -112,7 +112,7 @@ def contextual_review_is_usable(verdict):
     return bool(observations) and not any(marker in observations for marker in _CONTEXT_FATAL_VISUALS)
 
 
-def acquire(spec, run_dir, *, review=True):
+def acquire(spec, run_dir, *, review=True, replace_rejected=False, replacement_subjects=None):
     root = Path(run_dir)
     requirements = geo.requirements(spec)
     sys.path.insert(0, r"C:\Users\pc\Documents\LAO\yatra-acquisition")
@@ -124,14 +124,39 @@ def acquire(spec, run_dir, *, review=True):
     assets = root / "pexels"
     receipts = assets / "receipts"
     receipts.mkdir(parents=True, exist_ok=True)
+    replacement_subjects = replacement_subjects or {}
+    if replacement_subjects and not replace_rejected:
+        raise ValueError("Replacement subjects require an existing Pexels checkpoint")
+    saved_rows = {}
     used = set()
+    if replace_rejected:
+        saved = json.loads((root / "footage-manifest.json").read_text(encoding="utf-8"))
+        if saved.get("provider") != "pexels":
+            raise ValueError("VISTA replacement requires a Pexels manifest")
+        geo.validate(spec, saved, visual=False)
+        for row in saved["clips"]:
+            receipt = json.loads(Path(row["geography"]["receipt"]).read_text(encoding="utf-8"))
+            used.add(receipt["acquisition_receipt"]["video_id"])
+            saved_rows[row["slot"]] = row
     rows = []
     explicit = spec.get("pexels_video_ids") or []
+    if replace_rejected and explicit:
+        raise ValueError("Explicit Pexels IDs require a revised commissioning checkpoint")
     for index, (query, requirement) in enumerate(zip(spec["stock_queries"], requirements), 1):
+        previous = saved_rows.get(index)
+        replacement_subject = replacement_subjects.get(index)
+        if previous:
+            verdict = previous.get("visual_geography_review", {}).get("verdict")
+            if ((verdict not in {"rejected", "uncertain"} and not replacement_subject)
+                    or geo.claim_scope(requirement) != geo.CONTEXTUAL):
+                rows.append(previous)
+                continue
         selected = None
         searches = [query]
         if geo.claim_scope(requirement) == geo.CONTEXTUAL:
             searches.append(requirement["subject"])
+        if replacement_subject:
+            searches.append(replacement_subject)
         for search in dict.fromkeys(searches):
             endpoint = (f"videos/videos/{int(explicit[index-1])}" if explicit else
                         "videos/search?" + urllib.parse.urlencode({"query": search, "per_page": 80}))
@@ -142,6 +167,8 @@ def acquire(spec, run_dir, *, review=True):
             candidates = [result] if explicit else result.get("videos", [])
             for video in candidates:
                 if video.get("id") in used or not matches(video, requirement):
+                    continue
+                if replacement_subject and not geo.contains(title(video), replacement_subject):
                     continue
                 try:
                     file = rendition(video)
@@ -189,6 +216,7 @@ def acquire(spec, run_dir, *, review=True):
             "completed": index, "total": len(requirements)}), encoding="utf-8")
     manifest = {"fresh_for_this_run": True, "provider": "pexels", "run": str(root),
                 "unique_vertical_clips": len(rows), "clips": rows}
+    geo.validate(spec, manifest, visual=False)
     (root / "footage-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     if review:
         review_manifest(spec, root, manifest)
