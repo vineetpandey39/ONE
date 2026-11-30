@@ -262,6 +262,88 @@ def generate_image(root, config, scene, reference=None):
             'chat_url':result.get('episode_chat_url')}
 
 
+def is_chat_limit_failure(reason):
+    """ChatGPT refused to load or serve the conversation; no prompt was accepted."""
+    text=str(reason or '');lower=text.lower()
+    composer_never_loaded=text.startswith('Timed out waiting for selectors') and '#prompt-textarea' in text
+    return composer_never_loaded or any(m in lower for m in ('temporary limit','too many requests','rate limit'))
+
+
+def batch_fallback_steps(plan_path, reference, output_root, reuse_session=False):
+    """One tab, one fresh chat, reference attached once, tab closed afterwards."""
+    login = [] if reuse_session else [
+            {'action':'get_credential','args':{'assetName':'chatgptLogin','as':'credential'}},
+            {'action':'chatgpt_login_with_credential','args':{'credential':'{{credential}}'}}]
+    return [{'action':'open_browser'}, *login,
+            {'action':'open_tab','args':{'name':'divya_batch','url':'https://chatgpt.com/'}},
+            {'action':'wait_for_any_selector','args':{'selectors':['#prompt-textarea',"[contenteditable='true']",'textarea'],'timeout_ms':120000}},
+            {'action':'generate_chatgpt_image_batch','args':{'plan_path':str(plan_path),'reference_image_path':str(reference),
+                'output_root':str(output_root),'reference_already_attached':False,'retry_backoff_seconds':90,'as':'batch'}},
+            {'action':'switch_tab','args':{'name':'divya_batch','as':'episode_chat_url'}},
+            {'action':'close_tab'}]
+
+
+def generate_images_batch_fallback(root, config, scenes, reference):
+    """Used only after a ChatGPT limit/composer failure. Normal per-scene path is unchanged.
+
+    Each saved image keeps the exact request identity the normal path computes, so
+    later runs reuse it; the alternate route and chat are recorded separately.
+    """
+    from openjarvis.one_agents.planexium_adapters import LaoDraft
+    from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
+    from .core import artifact
+    from PIL import Image
+    root=Path(root)
+    pending=[s for s in scenes if not artifact(root,s['image']).is_file()]
+    if not pending:
+        return {'files':[],'completed':[],'failed':[]}
+    if reference is None:
+        raise Blocked('Limit fallback needs the canonical reference image')
+    context_url=config.get('image_context_url')
+    requests={}
+    for scene in pending:
+        request={'prompt':scene['prompt'],'reference_sha256':digest(reference)}
+        if context_url:
+            request['context_url']=context_url
+        requests[scene['id']]=request
+    batch_id='DIVYA-batch-'+fingerprint([requests[s['id']] for s in pending])[:16]
+    staging=Path(config['artifact_roots'][0])/'divya-batch'/root.name/batch_id
+    staging.mkdir(parents=True,exist_ok=True)
+    plan={'calls':[{'kind':'scene','filename':artifact(root,s['image']).name,'prompt':s['prompt'],'max_attempts':4}
+                   for s in pending]}
+    plan_path=root/'runtime/providers'/f'{batch_id}-plan.json'
+    write(plan_path,plan)
+    receipt=root/'runtime/providers'/f'{batch_id}.json'
+    provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
+    steps=batch_fallback_steps(plan_path,reference,staging,reuse_session=config.get('reuse_logged_in_image_session',False))
+    result,job=provider.run('DIVYA - limit fallback batch',steps,{},receipt,timeout=900*len(pending)+600)
+    batch=result.get('batch') if isinstance(result.get('batch'),dict) else {}
+    files,completed,failed=[],[],list(batch.get('failed') or [])
+    existing={digest(p) for d in {artifact(root,s['image']).parent for s in scenes} for p in d.glob('*.png')}
+    for scene in pending:
+        target=artifact(root,scene['image']);source=staging/target.name
+        if not source.is_file():
+            failed.append({'scene':scene['id'],'reason':'not produced by fallback batch'})
+            continue
+        with Image.open(source) as image:
+            image.verify()
+        source_hash=digest(source)
+        if source_hash in existing:
+            raise Blocked('ChatGPT returned a stale duplicate image in fallback batch')
+        existing.add(source_hash)
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(source,target)
+        request=requests[scene['id']]
+        sidecar=target.with_suffix('.json')
+        write(sidecar,{'provider':'ChatGPT via existing LAO','provider_job':job,'sha256':source_hash,
+                       'request_sha256':fingerprint(request),'request':request,
+                       'generation_route':'limit_fallback_batch','fallback_chat_url':result.get('episode_chat_url'),
+                       'fallback_receipt':str(receipt),'reference_uploads_in_batch':1,
+                       'visual_review':'PENDING','incremental_api_cost_usd':0,'cost_basis':'existing ChatGPT subscription workflow; quota usage not measured'})
+        files+= [str(target),str(sidecar)];completed.append(scene['id'])
+    return {'files':files+[str(receipt)],'completed':completed,'failed':failed,'chat_url':result.get('episode_chat_url')}
+
+
 def unsent_image_recovery_receipt(receipt):
     """One fresh job only when the shared transport proved no prompt was sent.
 

@@ -73,8 +73,21 @@ def images(root, config, mission, limit=None):
     files=[]
     scenes=mission['scenes'][:limit] if limit else mission['scenes']
     reference=None
-    for scene in scenes:
-        result=generate_image(root,config,scene,None if scene.get('reference_mode')=='none' else reference)
+    for position,scene in enumerate(scenes):
+        try:
+            result=generate_image(root,config,scene,None if scene.get('reference_mode')=='none' else reference)
+        except Exception as exc:
+            from .providers import is_chat_limit_failure, generate_images_batch_fallback
+            if not is_chat_limit_failure(getattr(exc,'reason',None) or str(exc)):
+                raise
+            # ChatGPT limit/composer failure only: finish the remaining scenes in
+            # one tab and one fresh chat, uploading the reference once.
+            fallback=generate_images_batch_fallback(root,config,scenes[position:],reference or artifact(root,mission['scenes'][0]['image']))
+            files.extend(fallback['files'])
+            write(root/'runtime/image-limit-fallback.json',{k:v for k,v in fallback.items() if k!='files'})
+            if fallback['failed']:
+                raise Blocked('Limit fallback left scenes missing: '+', '.join(str(f.get('scene') or f.get('filename')) for f in fallback['failed']))
+            break
         files.extend(result['files'])
         if not config.get('image_context_url') and result.get('chat_url'):
             # Bind the first successful generation conversation so every
