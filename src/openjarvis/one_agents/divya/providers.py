@@ -361,6 +361,10 @@ def unsent_image_recovery_receipt(receipt):
             # Preserve the failed receipt and allow exactly one fresh attempt.
             return receipt.with_name(receipt.stem+'-composer-recovery1.json')
         if (previous.get('terminal_status')=='Failed'
+            and error.startswith('BrowserType.connect_over_cdp: Timeout')):
+            # The automation browser never attached, so nothing reached ChatGPT.
+            return receipt.with_name(receipt.stem+'-cdp-recovery1.json')
+        if (previous.get('terminal_status')=='Failed'
             and 'ChatGPT prompt remained in the composer after 3 verified submission attempts.' in error
             and 'unsent prompt' in error):
             return receipt.with_name(receipt.stem+'-unsent-recovery1.json')
