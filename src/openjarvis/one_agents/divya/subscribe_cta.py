@@ -1,0 +1,118 @@
+"""Shloka long-form subscribe CTA: the shared YATRA bell-click card, three times.
+
+Reuses LAO ``yatra-edit/subscribe_overlay.py`` unchanged for the original
+artwork (SUBSCRIBE button, cursor click, ringing bell), the original bell
+chime, corner geometry, the clear-corner pixel scan and the FFmpeg overlay
+graph.  Only the schedule is DIVYA's own: exactly three cards in a long
+video, in the upper corners so the lyric captions below are never covered.
+Shorts are not touched.
+"""
+from __future__ import annotations
+
+import importlib.util
+import math
+import shutil
+import subprocess
+from pathlib import Path
+
+from .core import Blocked, digest, read, write
+
+POLICY = 'shloka-three-bell-click-v1'
+COUNT = 3
+HOLD = 5.0
+FRACTIONS = (.22, .50, .78)
+MIN_SECONDS = 180.0
+BELL_VOLUME = 0.28
+
+
+def shared_overlay(root):
+    """Load the shared YATRA/VISTA CTA module from the configured edit tools."""
+    config = read(Path(root) / 'config.json')
+    path = Path(config.get('edit_tools') or 'C:/Users/pc/Documents/LAO/yatra-edit') / 'subscribe_overlay.py'
+    if not path.is_file():
+        raise Blocked('Shared YATRA subscribe_overlay.py is missing; subscribe CTA cannot be rendered')
+    spec = importlib.util.spec_from_file_location('yatra_subscribe_overlay', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def cue_seconds(seconds: float) -> list[float]:
+    """Three cues spread through the song, clear of the opening hook and the ending."""
+    if not math.isfinite(seconds) or seconds < MIN_SECONDS:
+        raise Blocked('Subscribe CTA schedule needs a long-form video of at least three minutes')
+    cues = [round(seconds * fraction, 3) for fraction in FRACTIONS]
+    if cues[-1] + HOLD > seconds - 10:
+        raise Blocked('Subscribe CTA would overlap the ending')
+    return cues
+
+
+def choose_corner(shared, movie: Path, at: float, width: int, height: int):
+    """Prefer the quieter upper corner; captions live in the lower part of the frame."""
+    upper = shared.corners(width, height)[:2]  # top-right, top-left
+    clear = shared.clear_corners(movie, at, HOLD, upper)
+    if clear:
+        return clear[0], 'all-frame clear-patch scan (upper corners)'
+    # Ornate devotional art can exceed the travel-footage density limit in both
+    # corners. The opaque card stays readable, so fall back to top-right rather
+    # than shipping without the required CTA.
+    return upper[0], 'upper-right fallback; both upper corners dense'
+
+
+def _mix_bells(shared, audio: Path, placements: list[dict], work: Path) -> Path:
+    bell = shared.render_bell_sound(work / 'subscribe-bell.wav')
+    output = work / 'soundtrack-with-subscribe-bell.wav'
+    args = ['ffmpeg', '-v', 'error', '-y', '-i', str(audio)]
+    filters = ['[0:a]aformat=sample_rates=48000:channel_layouts=stereo[base]']
+    labels = ['[base]']
+    for index, placement in enumerate(placements, 1):
+        args += ['-i', str(bell)]
+        delay = round((float(placement['start']) + shared.CLICK_AT) * 1000)
+        filters.append(f'[{index}:a]atrim=0:1.15,volume={BELL_VOLUME},adelay={delay}|{delay}[bell{index}]')
+        labels.append(f'[bell{index}]')
+    # The limiter keeps the master's true-peak headroom after the chime is added.
+    filters.append(''.join(labels) + f'amix=inputs={len(labels)}:normalize=0:duration=first,'
+                   'alimiter=limit=0.84:level=disabled[a]')
+    subprocess.run(args + ['-filter_complex', ';'.join(filters), '-map', '[a]',
+                           '-c:a', 'pcm_s24le', str(output)], check=True)
+    return output
+
+
+def apply(root, movie, width: int, height: int, audio=None) -> dict:
+    """Burn three bell-click subscribe cards into the long-form master in place."""
+    root = Path(root)
+    movie = Path(movie)
+    shared = shared_overlay(root)
+    from openjarvis.one_agents.chandan_render import _probe
+    seconds = float(_probe(movie)['format']['duration'])
+    work = movie.parent / 'subscribe'
+    work.mkdir(parents=True, exist_ok=True)
+    animation = shared.render_animation(work / 'subscribe-bell-click.mov')
+    asset = {'id': 'original-bell-click-animation', 'path': str(animation), 'duration': HOLD,
+             'license_policy': 'original artwork', 'source': 'yatra-edit/subscribe_overlay.py'}
+    placements = []
+    for at in cue_seconds(seconds):
+        (x, y, w, h), evidence = choose_corner(shared, movie, at, width, height)
+        placements.append({'start': at, 'hold': HOLD, 'x': x, 'y': y, 'width': w, 'height': h,
+                           'asset': asset, 'evidence': evidence})
+    if len(placements) != COUNT:
+        raise Blocked(f'Subscribe CTA gate failed: expected {COUNT}, planned {len(placements)}')
+    schedule = {'policy': POLICY, 'duration_seconds': seconds,
+                'cue_seconds': [p['start'] for p in placements], 'hold_seconds': HOLD,
+                'sound': 'bell-click-wobble-v1', 'bell_click_offset_seconds': shared.CLICK_AT,
+                'placements': placements, 'picture_unchanged': True}
+    mixed = _mix_bells(shared, Path(audio) if audio else movie, placements, work)
+    output = movie.with_name(movie.stem + '.with-subscribe.mp4')
+    audio_index = 1 + len(placements)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(movie), *shared.input_args(schedule),
+                    '-i', str(mixed), '-filter_complex', shared.graph(width, height, schedule, card='1:v'),
+                    '-map', '[v]', '-map', f'{audio_index}:a', '-c:v', 'libx264', '-preset', 'veryfast',
+                    '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '320k',
+                    '-t', str(seconds), '-movflags', '+faststart', str(output)], check=True)
+    before = movie.with_name(movie.stem + '-before-subscribe.mp4')
+    shutil.copy2(movie, before)
+    output.replace(movie)
+    write(movie.parent / 'subscribe-overlay-report.json',
+          {**schedule, 'width': width, 'height': height, 'master_sha256': digest(movie),
+           'before_subscribe_sha256': digest(before)})
+    return schedule

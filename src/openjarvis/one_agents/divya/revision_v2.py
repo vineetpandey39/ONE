@@ -259,6 +259,9 @@ def main():
     if not args.shorts_only:
         listing=chunks/'concat.txt';listing.write_text('\n'.join("file '"+p.name+"'" for p in paths),encoding='utf-8')
         _run(['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(listing),'-i',str(root/'audio/master.wav'),'-t',str(motion.duration),'-map','0:v','-map','1:a','-c:v','copy','-c:a','aac','-b:a','320k','-movflags','+faststart',str(target)])
+        # Three YATRA-style bell-click subscribe cards on the long-form only.
+        from .subscribe_cta import apply as apply_subscribe_cta
+        apply_subscribe_cta(root,target,W,H,audio=root/'audio/master.wav')
     elif not target.exists():raise Blocked('Existing long-form required for Shorts-only correction')
     outputs=[target]
     for short_number,short in enumerate(beatmap['shorts'],1):
