@@ -223,7 +223,7 @@ class ProductionServices:
         if channel.brand == "planexium":
             # Concepts may rotate hero composition, but the channel must still
             # look like one publication in the Home grid. Keep typography and
-            # cyan identity stable; subject, crop and hero side supply variety.
+            # hierarchy stable; subject, crop, hero side and phenomenon palette supply variety.
             text_side = str(chosen.get("text_side") or (("left", "right", "left")[variant % 3]))
             typography = "minimal"
             vertical_anchor = "adaptive"
@@ -252,10 +252,11 @@ class ProductionServices:
             prompt += (f"\nLAYOUT CONTRACT: reserve the {text_side.upper()} side as the empty low-detail headline "
                        f"lane. Use a {typography} editorial hierarchy with the story phenomenon occupying the "
                        "opposite side or centre. Do not default to a host-style travel thumbnail.")
-            prompt += ("\nPLANEXIUM FAMILY CONTRACT: dark navy/black low-detail headline lane, one dominant "
+            prompt += ("\nPLANEXIUM FAMILY CONTRACT: a dark low-detail headline lane, one dominant "
                        "factual science visual, clean cinematic contrast, and no boxed label, collage, random "
-                       "typography, logo imitation or generic cosmic wallpaper. Exact white/cyan lettering is "
-                       "added later by the compositor.")
+                       "typography, logo imitation or generic cosmic wallpaper. Let the phenomenon set the "
+                       "palette (warm gold, amber, magenta, red, green or neutral); do not default to a "
+                       "blue/cyan grade. Exact lettering is added later by the compositor.")
         folder = self.context.artifact(f"thumbnail/variant-{variant + 1}")
         folder.mkdir(parents=True, exist_ok=True)
         generated = generate(prompt=prompt, output=folder / "base.png", brand=channel.brand)
@@ -271,7 +272,13 @@ class ProductionServices:
         # completed.
         accent = tuple(chosen.get("accent_colour", [255, 214, 0]))
         if channel.brand == "planexium":
-            accent = (30, 221, 255)
+            # The bible lets the phenomenon, not a fixed brand cyan, set the
+            # palette. Measure the generated image and penalise accents used
+            # on recent PLANEXIUM thumbnails (including this mission's earlier
+            # variants); legibility stays the primary criterion.
+            from openjarvis.one_agents.thumbnail_compose import adaptive_science_accent
+            accent = adaptive_science_accent(base, _recent_planexium_accents(folder),
+                                             side=text_side if text_side in ("left", "right") else "left")
         receipt = compose(base, chosen["text"], folder / "final.png",
                           primary=tuple(chosen.get("primary_colour", [255, 255, 255])),
                           accent=accent,
@@ -453,3 +460,19 @@ class ProductionServices:
         require_seo(package)
         return adapter(package=package, expected_channel_id=expected_channel_id, privacy="private",
                        ledger=self.context.artifact("upload-ledger.json"))
+
+
+def _recent_planexium_accents(folder: Path, limit: int = 6) -> list[tuple[int, int, int]]:
+    """Accent colours of the most recent PLANEXIUM thumbnail receipts."""
+    media_root = Path(folder).resolve().parent.parent.parent
+    receipts = sorted(media_root.glob("daily-*/thumbnail/variant-*/receipt.json"),
+                      key=lambda p: p.stat().st_mtime)
+    accents = []
+    for receipt in receipts[-limit:]:
+        try:
+            colour = json.loads(receipt.read_text(encoding="utf-8")).get("qc", {}).get("accent_colour")
+        except (OSError, ValueError):
+            continue
+        if isinstance(colour, list) and len(colour) == 3:
+            accents.append(tuple(int(c) for c in colour))
+    return accents

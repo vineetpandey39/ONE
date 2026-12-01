@@ -36,6 +36,11 @@ def _compact_thumbnail_hook(text):
     return ' '.join(compact) if compact else ' '.join(words[:3])
 
 
+def _hook_key(text):
+    """Duplicate-hook identity, ignoring case and trailing punctuation."""
+    return str(text).casefold().strip('?!. ')
+
+
 def repair_thumbnail_hooks(value, science):
     """Repair generic or title-repeating hooks with literal episode words.
 
@@ -71,8 +76,8 @@ def repair_thumbnail_hooks(value, science):
         title_promise = _promise_words(title)
         names_episode = bool(hook & eligible)
         repeats_title = bool(hook) and hook <= title_promise
-        if names_episode and not repeats_title and current.casefold() not in used_hooks:
-            used_hooks.add(current.casefold())
+        if names_episode and not repeats_title and _hook_key(current) not in used_hooks:
+            used_hooks.add(_hook_key(current))
             continue
         chosen = []
         # Prefer this concept's own authored visual contract, then the sealed
@@ -89,7 +94,7 @@ def repair_thumbnail_hooks(value, science):
         if not chosen:
             continue
         repaired = ' '.join(chosen)
-        if repaired.casefold() in used_hooks:
+        if _hook_key(repaired) in used_hooks:
             alternate = next((word.upper() for word in re.findall(r'[A-Za-z0-9]+', ' '.join(sources))
                               if word.casefold() in eligible
                               and word.casefold() not in title_promise
@@ -100,7 +105,16 @@ def repair_thumbnail_hooks(value, science):
         concept['text_repair'] = {'from': original, 'to': repaired,
                                   'policy': ('literal complementary episode term from concept/focus evidence'
                                              if repeats_title else 'literal episode term from this concept brief')}
-        used_hooks.add(repaired.casefold())
+        used_hooks.add(_hook_key(repaired))
+    for concept in value.get('concepts') or []:
+        current = str(concept.get('text') or '')
+        punched = planexium_thumbnail_bible.add_story_punch(current)
+        if current and punched != current:
+            concept['text'] = punched
+            prior = concept.get('text_repair') or {}
+            policy = 'caption-like hook converted to a curiosity question'
+            concept['text_repair'] = {'from': prior.get('from', current), 'to': punched,
+                                      'policy': (prior['policy'] + '; ' + policy) if prior.get('policy') else policy}
     return value
 
 

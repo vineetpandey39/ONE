@@ -23,8 +23,48 @@ def usable_story_visual(concept: str) -> bool:
     return bool(str(concept).strip()) and not _GENERIC_VISUAL.search(str(concept))
 
 
+# A hook must carry a story beat, not just name the subject ("A PHOTOGRAPH",
+# "DISTANT SISTERS" read as captions). A question, a number/scale, a
+# head-to-head, or an action/consequence word gives the viewer a reason to click.
+_STORY_WORDS = {
+    "HIDES", "HIDE", "HIDDEN", "HIDING", "VANISH", "VANISHES", "VANISHED", "GONE", "LOST",
+    "DISAPPEAR", "DISAPPEARS", "DISAPPEARED", "BEFORE", "UNTIL", "AFTER", "NEVER", "AGAIN",
+    "CHANGED", "CHANGES", "CHANGE", "BREAKS", "BROKE", "BROKEN", "CRASH", "IMPACT", "HIT",
+    "COLLIDE", "COLLISION", "DIES", "DYING", "DEAD", "BORN", "ESCAPE", "ESCAPES", "EATS",
+    "SWALLOWS", "ERASED", "BLOCKS", "BLOCKED", "COVERS", "ECLIPSE", "ECLIPSES", "FAKE",
+    "REAL", "WRONG", "FIRST", "LAST", "BIGGEST", "LARGEST", "SMALLEST", "FASTEST",
+    "CLOSEST", "FARTHEST", "OLDEST", "TOO", "NOT", "NO", "ONLY", "MISSING", "SHRINKS",
+    "GROWS", "SPLIT", "SPLITS", "ALIVE", "LIFE", "DANGER", "WARNING", "SECRET", "TRAPPED",
+    "FALLING", "FALLS", "FLIPS", "STOPS", "STOPPED", "RETURNS", "RETURN", "PAUSES",
+}
+
+
+def has_story_punch(text: str) -> bool:
+    """True when a hook adds a question, scale, contrast or consequence."""
+    value = str(text).strip().upper()
+    words = set(re.findall(r"[A-Z0-9']+", value))
+    return ("?" in value or any(ch.isdigit() for ch in value) or "VS" in words
+            or bool(words & _STORY_WORDS))
+
+
 def usable_hook(text: str) -> bool:
-    return str(text).strip().upper().strip("?!.") not in _WEAK_HOOK
+    return (str(text).strip().upper().strip("?!.") not in _WEAK_HOOK
+            and has_story_punch(text))
+
+
+def add_story_punch(text: str) -> str:
+    """Deterministically turn a caption-like hook into a curiosity question.
+
+    Production must not stall on a probabilistic hook, so a subject-only
+    caption becomes a question rather than failing the run. Leading articles
+    are dropped so the question stays phone-readable.
+    """
+    if has_story_punch(text):
+        return str(text)
+    words = str(text).strip().upper().strip("?!.").split()
+    if len(words) > 1 and words[0] in {"A", "AN", "THE"}:
+        words = words[1:]
+    return " ".join(words) + "?"
 
 
 BRIEF_DIRECTION = (
