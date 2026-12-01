@@ -123,6 +123,24 @@ def _validate_authored_still(root, asset):
     return True
 
 
+def _render_base_plan(root):
+    """The plan the renderer would use: the sealed measured coverage plan when present.
+
+    Coverage may append supplemental clips to scenes. A repair compared only
+    against cinematic-plan.json silently dropped those clips, re-opening the
+    density gaps that coverage had already closed.
+    """
+    plan = read(root / "cinematic-plan.json")
+    coverage = root / "edit/cinematic-coverage-plan.json"
+    if not coverage.is_file():
+        return plan
+    sealed = read(coverage)
+    if (sealed.get("canonical_plan_sha256") != digest(root / "cinematic-plan.json")
+            or sealed.get("narration_sha256") != digest(root / "narration/narration.segments.json")):
+        raise ValueError("Measured coverage plan no longer matches sealed inputs")
+    return sealed["plan"]
+
+
 def validate_bundle(root, bundle):
     """All-scene preflight with existing gates, without network or output writes."""
     from openjarvis.one_agents.planexium_adapters import probe_stock, stock_context_matches
@@ -137,7 +155,7 @@ def validate_bundle(root, bundle):
         raise ValueError("Repair schema or mission mismatch")
     if not bundle.get("reason", "").strip() or bundle.get("base_hashes") != snapshot(root):
         raise ValueError("Repair base changed or reason missing")
-    original_plan = read(root / "cinematic-plan.json")
+    original_plan = _render_base_plan(root)
     original_assets = read(root / "edit/cinematic-assets.json")
     science = read(root / "science-plan.json")
     voice = read(root / "narration/narration.segments.json")
