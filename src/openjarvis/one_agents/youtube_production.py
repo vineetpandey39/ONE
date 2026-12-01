@@ -257,6 +257,30 @@ class ProductionServices:
                        "typography, logo imitation or generic cosmic wallpaper. Let the phenomenon set the "
                        "palette (warm gold, amber, magenta, red, green or neutral); do not default to a "
                        "blue/cyan grade. Exact lettering is added later by the compositor.")
+        rendered_fallback = None
+        if channel.brand == "planexium" and spec.get("render_text_in_image", True):
+            # ChatGPT renders punchier, MrBeast-style typography than the local
+            # compositor. Accept it only after OCR proves the exact hook, phone
+            # size and safe lane; otherwise fall back to background + compositor
+            # so a misspelt render never blocks production.
+            try:
+                rendered = self._rendered_thumbnail(chosen["text"], prompt, text_side, variant,
+                                                    generate=generate)
+            except Exception as exc:  # provider or OCR failure: use the proven path
+                rendered, rendered_fallback = None, f"{type(exc).__name__}: {exc}"[:300]
+            if rendered is not None and rendered["qc"]["ok"]:
+                rendered.update(brand=channel.brand, mission_id=self.context.mission_id,
+                                generator="chatgpt_image_generation", text_renderer="chatgpt",
+                                portrait_used=False, typography="model_rendered", text_side=text_side,
+                                vertical_anchor="model_rendered",
+                                creative_bible=planexium_thumbnail_bible.VERSION, story_visual=story_visual)
+                Path(rendered["path"]).with_name("receipt.json").write_text(
+                    json.dumps(rendered, indent=2), encoding="utf-8")
+                return rendered
+            if rendered is not None:
+                rendered_fallback = "OCR QC failed: " + json.dumps(
+                    {k: rendered["qc"][k] for k in ("spelling_exact", "readable", "inside_text_zone",
+                                                    "side", "ocr_tokens")})
         folder = self.context.artifact(f"thumbnail/variant-{variant + 1}")
         folder.mkdir(parents=True, exist_ok=True)
         generated = generate(prompt=prompt, output=folder / "base.png", brand=channel.brand)
@@ -295,9 +319,40 @@ class ProductionServices:
                        vertical_anchor=vertical_anchor)
         if channel.brand == "planexium":
             receipt.update(creative_bible=planexium_thumbnail_bible.VERSION,
-                           story_visual=story_visual)
+                           story_visual=story_visual, text_renderer="compositor",
+                           rendered_fallback=rendered_fallback)
         (folder / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
         return receipt
+
+    def _rendered_thumbnail(self, hook: str, background_prompt: str, side: str, variant: int,
+                            *, generate: Adapter) -> dict:
+        """One ChatGPT image with the hook rendered in it, normalised and OCR-verified."""
+        from openjarvis.one_agents.thumbnail_text_qc import normalize_canvas, verify_rendered
+
+        words = hook.split()
+        lines = [words[0], " ".join(words[1:])] if len(words) > 1 else [hook]
+        lettering = (f'line 1 "{lines[0]}" in white' + (f', line 2 "{lines[1]}" in a bright high-contrast '
+                     "accent colour chosen to pop against this scene (e.g. bold yellow); not cyan by default"
+                     if len(lines) > 1 else ""))
+        # The background prompt forbids lettering; replace only that contract.
+        prompt = background_prompt.split("\nFINAL BACKGROUND-ONLY REQUIREMENT:")[0]
+        prompt += (f"\nTEXT RENDER CONTRACT (mandatory): render the thumbnail hook yourself on the {side.upper()} "
+                   f"side, in the dark low-detail lane: {lettering}. Huge, heavy condensed sans-serif, all caps, "
+                   "thick black outline and soft drop shadow, MrBeast-style punch, readable at phone size, "
+                   f"occupying roughly the {side} 45 percent of the frame and never covering the hero subject. "
+                   f'Spell it EXACTLY as "{hook}" and render NO other letters, words, numbers, captions, logos, '
+                   "watermarks, YouTube UI or duration badge anywhere. Let the phenomenon set the palette; "
+                   "do not default to a blue/cyan grade. 16:9 landscape.")
+        folder = self.context.artifact(f"thumbnail/variant-{variant + 1}-rendered")
+        folder.mkdir(parents=True, exist_ok=True)
+        generated = generate(prompt=prompt, output=folder / "rendered.png", brand=self.context.channel.brand)
+        if not generated.get("ok"):
+            raise RuntimeError("Rendered-text thumbnail generation failed")
+        source = Path(generated["path"]).resolve()
+        if not source.is_relative_to(folder.resolve()) or not source.is_file():
+            raise ValueError("Image adapter must return the requested channel-local artifact")
+        final = normalize_canvas(source, folder / "final.jpg")
+        return verify_rendered(final, hook, side=side)
 
     def thumbnail_experiment(self, package: dict, *, generate: Adapter) -> dict:
         """Three original candidates; reuse ARES's measured pre-upload scoring."""
@@ -346,7 +401,9 @@ class ProductionServices:
             if prior:
                 receipt = prior["result"]
                 path = Path(receipt["path"])
-                if (prior["request_hash"] != request or not path.resolve().is_relative_to(folder.resolve())
+                owned = (path.resolve().is_relative_to(folder.resolve())
+                         or path.resolve().is_relative_to(folder.with_name(folder.name + "-rendered").resolve()))
+                if (prior["request_hash"] != request or not owned
                         or not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != prior["sha256"]):
                     raise ValueError("Thumbnail variant changed; targeted repair required")
             else:
@@ -355,6 +412,7 @@ class ProductionServices:
                     preupload_score=score_thumbnail(Path(receipt["path"]), receipt["qc"], variant, portrait=False))
                 if authored:
                     receipt['preupload_score'].update(scale='internal_design_readiness_0_100',score_purpose='design_readiness_only',not_actual_ctr=True)
+                folder.mkdir(parents=True, exist_ok=True)
                 checkpoint.write_text(json.dumps({"request_hash": request, "result": receipt,
                     "sha256": hashlib.sha256(Path(receipt["path"]).read_bytes()).hexdigest()}, indent=2), encoding="utf-8")
             results.append(receipt)
