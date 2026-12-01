@@ -265,7 +265,9 @@ def generate_image(root, config, scene, reference=None):
 def is_chat_limit_failure(reason):
     """ChatGPT refused to load or serve the conversation; no prompt was accepted."""
     text=str(reason or '');lower=text.lower()
-    composer_never_loaded=text.startswith('Timed out waiting for selectors') and '#prompt-textarea' in text
+    composer_never_loaded=((text.startswith('Timed out waiting for selectors') and '#prompt-textarea' in text)
+                           or (text.startswith('Page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE')
+                               and 'chatgpt.com/c/' in text))
     return composer_never_loaded or any(m in lower for m in ('temporary limit','too many requests','rate limit'))
 
 
@@ -313,7 +315,7 @@ def generate_images_batch_fallback(root, config, scenes, reference):
                    for s in pending]}
     plan_path=root/'runtime/providers'/f'{batch_id}-plan.json'
     write(plan_path,plan)
-    receipt=root/'runtime/providers'/f'{batch_id}.json'
+    receipt=unsent_image_recovery_receipt(root/'runtime/providers'/f'{batch_id}.json')
     provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     steps=batch_fallback_steps(plan_path,reference,staging,reuse_session=config.get('reuse_logged_in_image_session',False))
     result,job=provider.run('DIVYA - limit fallback batch',steps,{},receipt,timeout=900*len(pending)+600)
@@ -364,6 +366,10 @@ def unsent_image_recovery_receipt(receipt):
             and error.startswith('BrowserType.connect_over_cdp: Timeout')):
             # The automation browser never attached, so nothing reached ChatGPT.
             return receipt.with_name(receipt.stem+'-cdp-recovery1.json')
+        if (previous.get('terminal_status')=='Failed'
+            and error.startswith('Page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE at https://chatgpt.com/')):
+            # ChatGPT never served the page, so no prompt could have been typed.
+            return receipt.with_name(receipt.stem+'-navigation-recovery1.json')
         if (previous.get('terminal_status')=='Failed'
             and 'ChatGPT prompt remained in the composer after 3 verified submission attempts.' in error
             and 'unsent prompt' in error):
