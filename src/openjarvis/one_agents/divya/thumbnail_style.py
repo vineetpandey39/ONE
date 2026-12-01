@@ -43,12 +43,19 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     .shade{{position:absolute;left:760px;right:0;top:0;bottom:0;
       background:linear-gradient(90deg,transparent 0%,#021d3d4d 46%,#01152e99 100%)}}
     .copy{{position:absolute;left:785px;right:22px;top:125px;text-align:center}}
-    .title{{font-size:136px;line-height:1.28;margin:0}}
+    .title{{font-size:136px;line-height:1.28;margin:0;white-space:nowrap}}
     .sub{{font:700 29px 'Segoe UI';color:white;margin-top:20px;text-shadow:0 3px 9px #000}}
     .brand{{position:absolute;right:60px;top:43px}}
     </style><img class="art" src="{art}"><div class="shade"></div>
     <div class="brand">SHLOKA BY SHLOKA</div><div class="copy"><div class="title">{title}</div>
-    <div class="sub">{escape(subtitle)}</div></div></html>'''
+    <div class="sub">{escape(subtitle)}</div></div>
+    <script>
+    // Each authored line stays one line; shrink only when a line or the block would overflow.
+    const copy=document.querySelector('.copy'),title=document.querySelector('.title');
+    let size=136;
+    while(size>64&&(title.scrollWidth>copy.clientWidth||copy.getBoundingClientRect().bottom>700)){{
+      size-=4;title.style.fontSize=size+'px';}}
+    </script></html>'''
     files=[]
     cards=cards_module(config)
     # A lost CUDA/NVIDIA device can also break Chrome's screenshot compositor.
