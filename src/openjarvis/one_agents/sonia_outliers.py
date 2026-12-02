@@ -10,14 +10,22 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
 RUNS = 18
 DAY = 86400
-PEERS = ("@MountainTrekker", "@PassengerParamvir", "@DesiGirlTraveller", "@NomadicIndian",
-         "@TanyaKhanijow", "@visa2explore")
 VIDEO = "https://www.youtube.com/watch?v="
+SONIA_CHANNEL_ID = "UCyqSprXlCEpBXMQRdkstLqA"
+SEARCH_QUERIES = (
+    "India budget trip itinerary Hindi tourist places",
+    "international trip from India budget itinerary Hindi travel guide",
+    "India weekend trip train route travel guide Hindi budget",
+    "{month} India travel destinations budget itinerary Hindi",
+    "cheap international destinations for Indians visa flights travel Hindi",
+    "India tourist places budget itinerary 3 days Hindi weekend trip",
+)
 
 
 def reserve(output_dir: Path, root: str) -> int | None:
@@ -70,20 +78,59 @@ def _yt(binary: Path, args: list[str], *, timeout: int) -> list[dict]:
     return [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
 
 
-def _peer(binary: Path, handle: str) -> dict:
+def _search(binary: Path, query: str, after: str) -> dict:
     try:
-        listing = _yt(binary, ["--flat-playlist", "--playlist-end", "10", "--print", "%(.{id})j",
-                               f"https://www.youtube.com/{handle}/videos"], timeout=20)
-        ids = list(dict.fromkeys(row["id"] for row in listing
-                                 if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(row.get("id")))))
-        if not ids:
-            return {"channel": handle, "rows": [], "error": "No public uploads returned"}
-        rows = _yt(binary, ["--ignore-no-formats-error", "--ignore-errors", "--print",
-                            "%(.{id,title,timestamp,view_count,duration})j", *[VIDEO + vid for vid in ids]], timeout=75)
-        return {"channel": handle, "rows": [row for row in rows if row.get("id") in ids],
-                "requested": len(ids)}
+        rows = _yt(binary, ["--flat-playlist", "--playlist-end", "12", "--print",
+                            "%(.{id,title,channel,channel_id,duration,view_count})j",
+                            f"ytsearch12:{query} after:{after}"], timeout=30)
+        usable = [row for row in rows if row.get("channel_id") != SONIA_CHANNEL_ID
+                  and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", str(row.get("channel_id")))
+                  and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(row.get("id")))
+                  and isinstance(row.get("duration"), (int, float)) and row["duration"] >= 240]
+        return {"query": query, "rows": usable}
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        return {"channel": handle, "rows": [], "error": type(exc).__name__}
+        return {"query": query, "rows": [], "error": type(exc).__name__}
+
+
+def search_channels(searches: list[dict]) -> dict[str, list[str]]:
+    """Promote a mix of YouTube's best matches and high-view candidates per query."""
+    selected: dict[str, list[str]] = {}
+    for search in searches:
+        rows = search["rows"]
+        # Keep one relevance-first result and use views to prioritize the rest.
+        # Channel-level comparison below determines the winner, not this count.
+        ordered = rows[:1] + sorted(rows, key=lambda r: r.get("view_count") or 0, reverse=True)
+        used = set()
+        for row in ordered:
+            channel = row["channel_id"]
+            if channel in used:
+                continue
+            used.add(channel)
+            videos = selected.setdefault(channel, [])
+            if row["id"] not in videos:
+                videos.append(row["id"])
+            if len(used) == 3:
+                break
+    return selected
+
+
+def _peer(binary: Path, channel_id: str, candidates: list[str]) -> dict:
+    try:
+        page = f"https://www.youtube.com/channel/{channel_id}"
+        listing = _yt(binary, ["--flat-playlist", "--playlist-end", "10", "--print", "%(.{id})j",
+                               f"{page}/videos"], timeout=20)
+        ids = list(dict.fromkeys([*candidates, *(row["id"] for row in listing
+                                 if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(row.get("id"))))]))
+        if not ids:
+            return {"channel": channel_id, "rows": [], "error": "No public uploads returned"}
+        rows = _yt(binary, ["--ignore-no-formats-error", "--ignore-errors", "--print",
+                            "%(.{id,title,channel,channel_id,timestamp,view_count,duration})j", *[VIDEO + vid for vid in ids]], timeout=75)
+        rows = [row for row in rows if row.get("id") in ids and row.get("channel_id") == channel_id]
+        name = next((row["channel"] for row in rows if row.get("channel")), channel_id)
+        return {"channel": name, "rows": rows,
+                "channel_id": channel_id, "requested": len(ids), "discovered_video_ids": list(candidates)}
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        return {"channel": channel_id, "rows": [], "error": type(exc).__name__}
 
 
 def rank(peers: list[dict], captured: float, previous: list[dict]) -> list[dict]:
@@ -121,19 +168,26 @@ def rank(peers: list[dict], captured: float, previous: list[dict]) -> list[dict]
                 rates = [r["view_count"] / ((captured - r["timestamp"]) / DAY) for r in comparison]
                 method = "estimated_average_views_per_day_similar_age"
             median = statistics.median(rates)
-            if median and rate >= 2 * median:
+            if median and rate >= 1.2 * median:
                 ranked.append({**candidate, "channel": peer["channel"], "age_days": round(age, 2),
+                               "channel_key": peer.get("channel_id", peer["channel"]),
+                               "signal": "outlier" if rate >= 2 * median else "supporting",
                                "rate": round(rate, 1), "baseline_rate": round(median, 1),
                                "score": round(rate / median, 2), "method": method,
                                "baseline_video_ids": [r["id"] for r in comparison],
                                "url": VIDEO + candidate["id"]})
-    return sorted(ranked, key=lambda row: row["score"], reverse=True)
+    unique = {row["id"]: row for row in sorted(ranked, key=lambda row: row["score"])}
+    return sorted(unique.values(), key=lambda row: row["score"], reverse=True)
 
 
 def collect(reusable, output_dir: Path, job_id: str) -> dict:
     binary = Path(reusable.__file__).with_name("bin") / "yt-dlp.exe"
-    with ThreadPoolExecutor(max_workers=len(PEERS)) as pool:
-        peers = list(pool.map(lambda handle: _peer(binary, handle), PEERS))
+    now = datetime.now(timezone.utc)
+    after = (now - timedelta(days=14)).date().isoformat()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        searches = list(pool.map(lambda q: _search(binary, q.format(month=now.strftime("%B")), after), SEARCH_QUERIES))
+        discovered = search_channels(searches)
+        peers = list(pool.map(lambda item: _peer(binary, *item), discovered.items()))
     captured = time.time()
     directory = output_dir / "sonia-outlier-snapshots"
     directory.mkdir(exist_ok=True)
@@ -143,7 +197,11 @@ def collect(reusable, output_dir: Path, job_id: str) -> dict:
             previous.append(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
-    pack = {"captured": captured, "peers": peers, "outliers": rank(peers, captured, previous)}
+    ranked = rank(peers, captured, previous)
+    pack = {"captured": captured, "searches": searches, "peers": peers,
+            "discovered_channels": list(discovered),
+            "outliers": [row for row in ranked if row["signal"] == "outlier"],
+            "supporting": [row for row in ranked if row["signal"] == "supporting"]}
     path = directory / f"{job_id}.json"
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(pack, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -152,8 +210,9 @@ def collect(reusable, output_dir: Path, job_id: str) -> dict:
 
 
 def supports_brief(brief: str, evidence: list[dict]) -> bool:
-    channels = {row["channel"] for row in evidence if re.search(re.escape(row["url"]) + r"(?![\w-])", brief)}
-    return len(channels) >= 2
+    cited = [row for row in evidence if re.search(re.escape(row["url"]) + r"(?![\w-])", brief)]
+    channels = {row.get("channel_key", row["channel"]) for row in cited}
+    return len(channels) >= 2 and any(row.get("signal") == "outlier" for row in cited)
 
 
 def footage_preview(brief: str) -> dict:
