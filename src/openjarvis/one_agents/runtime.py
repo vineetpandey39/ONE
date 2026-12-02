@@ -9611,6 +9611,13 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
     request_payload = _json_task(job)
     mode = str(job.get("mode") or "plan").strip().lower()
     is_vista_short = bool(re.search(r"\[vista-short\s+slot=(0900|1300|1800)\s+lane=([a-z_]+)\]", task, re.I))
+    reviewed_origin = ""
+    if brand.get("slug") == "sonia_travel_vlogs" and request_payload.get("stage") == "reviewed_research_resume":
+        from openjarvis.one_agents.sonia_recovery import scheduled_origin
+        if is_vista_short or not request_payload.get("reviewed_outlier_receipt"):
+            raise ValueError("Sonia research resume requires a reviewed long-form receipt")
+        reviewed_origin = str(request_payload.get("fallback_of") or "")
+        scheduled_origin(sys.modules[__name__], reviewed_origin)
     vista_production_spec: dict[str, Any] | None = None
     vista_match = re.search(r"\[vista-short\s+slot=(0900|1300|1800)\s+lane=([a-z_]+)\]", task, re.I)
     worker_id = "vista" if is_vista_short else brand["worker_agent_id"]
@@ -9997,7 +10004,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
     # through the walking/briefing stages so the building knows which desk
     # to walk to -- see its docstring for why this can't just be a bare
     # set_stage/sleep/enqueue sequence per floor.
-    receipt_origin = _vista_schedule_origin(job, request_payload, is_vista_short)
+    receipt_origin = reviewed_origin or _vista_schedule_origin(job, request_payload, is_vista_short)
     if routine_publish_authorized:
         routine_publish_authorized = _job_fired_by_trigger(
             routine_trigger_id, receipt_origin)
@@ -10033,7 +10040,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
             mode="execute",
             tier="fast",
             dedupe_key=(f"vista:{job['id']}:production" if is_vista_short else
-                        f"travel:{job['id']}:reviewed-brief" if request_payload.get("reviewed_outlier_receipt") else ""),
+                        f"travel:{receipt_origin}:reviewed-brief" if request_payload.get("reviewed_outlier_receipt") else ""),
         ),
     )
 
