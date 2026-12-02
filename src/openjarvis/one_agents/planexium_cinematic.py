@@ -282,6 +282,13 @@ def download_music(draft, steps, query, context, *, failure_limit=10):
 def bind_illustrative_stock_requests(plan, science):
     """Bind visible subjects only when every consuming scene explicitly allows the illustration."""
     rules = {
+        ('astronomer', 'astronomer computer laboratory'): (
+            ('approaching the stellar field', 'stellar characterization'),
+            {'query': 'computer scientist laboratory',
+             'subject': 'scientist',
+             'semantic_fallback_query': 'monitor scientist laboratory',
+             'revise_primary_receipts': True,
+             'contextual_label': 'Illustrative scientist at a research workstation'}),
         ('soyuz', 'soyuz capsule parachute descent'): (
             ('illustrative reconstructions, not recordings of the actual returns',),
             {'query': 'parachute spacecraft capsule descent', 'subject': 'capsule',
