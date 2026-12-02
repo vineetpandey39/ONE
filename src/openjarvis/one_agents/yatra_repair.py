@@ -111,7 +111,8 @@ def apply_targeted_repair(source: Path, repair_file: Path) -> dict[str, Any]:
         manifest["scenes"][0].update({"purpose": opening["visual_purpose"], "beats": director_beats})
         record["director_manifest_draft"] = json.dumps(manifest, ensure_ascii=False, indent=2)
     map_overrides = repair.get("opening_map_overrides") or {}
-    if map_overrides:
+    orphan_map_ids = repair.get("remove_orphan_narrative_maps")
+    if map_overrides or orphan_map_ids:
         allowed = {"focus_place", "context_place", "context_label", "wide_headline", "close_headline",
                    "focus_region", "context_region", "require_exact_places", "narrative_maps"}
         if set(map_overrides) - allowed:
@@ -137,6 +138,19 @@ def apply_targeted_repair(source: Path, repair_file: Path) -> dict[str, Any]:
         if 'require_exact_places' in map_overrides and map_overrides['require_exact_places'] is not True:
             raise RuntimeError('Map repair cannot disable exact location resolution')
         map_spec.update(map_overrides)
+        if orphan_map_ids:
+            if (not isinstance(orphan_map_ids, list)
+                    or any(type(scene_id) is not int or scene_id <= 1 for scene_id in orphan_map_ids)
+                    or len(set(orphan_map_ids)) != len(orphan_map_ids)):
+                raise RuntimeError("Orphan map repair requires distinct narrative scene IDs")
+            authored_scenes = json.loads(record["director_manifest_draft"])["scenes"]
+            no_map_scenes = {int(scene["scene_id"]) for scene in authored_scenes
+                             if scene["beats"] and all(beat["family"] != "map" for beat in scene["beats"])}
+            bindings = map_spec.get("narrative_maps") or []
+            for scene_id in orphan_map_ids:
+                if scene_id not in no_map_scenes or sum(int(item["scene_id"]) == scene_id for item in bindings) != 1:
+                    raise RuntimeError("Orphan map repair requires a unique binding and a scene without map beats")
+            map_spec["narrative_maps"] = [item for item in bindings if int(item["scene_id"]) not in orphan_map_ids]
         record["opening_map_spec"] = json.dumps(map_spec, ensure_ascii=False, separators=(",", ":"))
     capture_plan = str(record.get("browser_capture_plan") or "")
     for override in repair.get("capture_url_overrides") or []:
@@ -190,6 +204,8 @@ def apply_targeted_repair(source: Path, repair_file: Path) -> dict[str, Any]:
         audit.append("reviewed scene-1 stock/map beat replacement")
     if map_overrides:
         audit.append("opening-map fields " + ",".join(sorted(map_overrides)))
+    if orphan_map_ids:
+        audit.append("removed orphan narrative map bindings " + ", ".join(map(str, orphan_map_ids)))
     if repair.get("capture_url_overrides"):
         audit.append("same-host capture URL replacements")
     record["quality_gate"] = str(record.get("quality_gate") or "") + (

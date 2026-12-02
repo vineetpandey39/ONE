@@ -7390,6 +7390,8 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             from openjarvis.one_agents import echo_recovery, youtube_studio_thumbnail
             revision = echo_recovery.vista_delivery_revision(job["id"])
             if revision:
+                if not echo_recovery.is_current_ist_job(job):
+                    raise RuntimeError("VISTA delivery recovery requires today's IST job")
                 reviewed_revision, upload_report, thumbnail_report = echo_recovery.read_vista_delivery_checkpoint(package)
                 if reviewed_revision != revision:
                     raise RuntimeError("VISTA delivery checkpoint changed after reservation")

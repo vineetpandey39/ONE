@@ -11,6 +11,11 @@ from . import youtube_studio_thumbnail
 
 LOCALIZATION_RECOVERY_PREFIX = "echo-localization-recovery:"
 VISTA_DELIVERY_PREFIX = "echo-vista-delivery:"
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def is_current_ist_job(job: dict) -> bool:
+    return datetime.fromisoformat(job["created_at"]).astimezone(IST).date() == datetime.now(IST).date()
 
 
 def read_vista_delivery_checkpoint(package: Path) -> tuple[str, dict, dict]:
@@ -69,9 +74,8 @@ def resume_vista_delivery(job_id: str, checkpoint_revision: str) -> dict:
             or previous["status"] != "failed"
             or "youtube_studio_thumbnail.py" not in previous["error"]):
         raise ValueError("Expected a failed ECHO Studio thumbnail attempt")
-    ist = timezone(timedelta(hours=5, minutes=30))
-    day = datetime.now(ist).date()
-    if datetime.fromisoformat(previous["created_at"]).astimezone(ist).date() != day:
+    day = datetime.now(IST).date()
+    if not is_current_ist_job(previous):
         raise ValueError("VISTA delivery recovery requires today's IST job")
     task = json.loads(previous["task"])
     slot = task.get("slot")
