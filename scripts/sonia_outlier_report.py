@@ -5,7 +5,6 @@ import argparse
 import json
 import sqlite3
 import statistics
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -32,13 +31,13 @@ def references(record, ids):
     return set()
 
 
-def monitor(directory: Path, fetch=None) -> dict:
+def monitor(directory: Path, fetch=None, *, changed_job_id: str | None = None) -> dict | None:
     path = directory / "sonia-outlier-pilot.sqlite3"
     report_path = directory / "sonia-outlier-pilot-status.json"
     old = object_json(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
     samples = old.get("public_view_checkpoints", {})
     if not path.is_file():
-        return {"status": "awaiting_first_run", "runs": []}
+        return None if changed_job_id else {"status": "awaiting_first_run", "runs": []}
     with sqlite3.connect(path) as db:
         roots = list(db.execute("SELECT slot, root FROM runs ORDER BY slot"))
     cutoff = (directory / "sonia-outlier-pilot-start.txt").read_text(encoding="utf-8").strip()
@@ -83,6 +82,9 @@ def monitor(directory: Path, fetch=None) -> dict:
                 deliveries[delivery["video_id"]] = delivery
         runs.append({"slot": slot, "root": root, "decisions": decisions, "jobs": chain, "deliveries": deliveries})
 
+    if changed_job_id and not any(job["id"] == changed_job_id for run in runs for job in run["jobs"]):
+        return None
+
     video_ids = sorted({video for run in runs for video in run["deliveries"]})
     lookup_error = None
     if video_ids and fetch:
@@ -118,10 +120,9 @@ def monitor(directory: Path, fetch=None) -> dict:
 
 
 def fetch_public_stats(video_ids):
-    from openjarvis.one_agents.youtube_publish import UPLOADER_DIR
-    sys.path.insert(0, str(UPLOADER_DIR))
-    import youtube_api_upload as youtube
+    from openjarvis.one_agents.youtube_publish import _load
 
+    youtube = _load("youtube_api_upload")
     access, _ = youtube.refresh_access(youtube.load_credentials())
     youtube.verify_channel(access)
     query = urlencode({"id": ",".join(video_ids), "part": "snippet,status,statistics"})
@@ -130,16 +131,35 @@ def fetch_public_stats(video_ids):
     return [row for row in response.get("items", []) if row["snippet"]["channelId"] == youtube.EXPECTED_CHANNEL_ID]
 
 
+def write_report(directory: Path, report: dict) -> Path:
+    path = directory / "sonia-outlier-pilot-status.json"
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(path)
+    return path
+
+
+def refresh_after_job(job: dict) -> None:
+    if job.get("mode") == "watch" or job.get("agent_id") not in {"helios", "fabula", "oculus", "yatra", "lyra", "ares", "echo"}:
+        return
+    try:
+        directory = runtime._home() / "agent_outputs"
+        task = object_json(job.get("task"))
+        reconciled = job.get("agent_id") == "helios" and task.get("stage") == "distribution_complete"
+        report = monitor(directory, fetch_public_stats if reconciled else None, changed_job_id=job["id"])
+        if report is not None:
+            write_report(directory, report)
+    except Exception as exc:
+        print(f"[sonia-outlier-report] {job['id']}: {type(exc).__name__}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-youtube", action="store_true", help="Read worker receipts only")
     args = parser.parse_args()
     directory = runtime._home() / "agent_outputs"
     report = monitor(directory, None if args.no_youtube else fetch_public_stats)
-    path = directory / "sonia-outlier-pilot-status.json"
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    path = write_report(directory, report)
     print(json.dumps({"report": str(path), "status": report["status"], "slots": len(report["runs"]),
                       "youtube_lookup_error": report.get("youtube_lookup_error")}))
 

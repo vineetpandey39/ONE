@@ -58,7 +58,8 @@ def committed_revision(repo=REPO_ROOT):
 
 
 def install_revision_gate(runtime, *, started_revision, revision_reader=committed_revision,
-                          restart=None, successor=None, retire=None, check_seconds=5.0):
+                          restart=None, successor=None, retire=None, check_seconds=5.0,
+                          on_settled=None):
     """Never let a long-lived worker claim a job with stale committed code.
 
     A commit made while jobs are running stops new claims, lets the jobs this
@@ -145,13 +146,19 @@ def install_revision_gate(runtime, *, started_revision, revision_reader=committe
 
     def finish(job, outcome):
         try:
-            return original_finish(job, outcome)
+            result = original_finish(job, outcome)
+            if on_settled is not None:
+                on_settled(job)
+            return result
         finally:
             owned.discard(job["id"])
 
     def abandon(job):
         try:
-            return original_abandon(job)
+            result = original_abandon(job)
+            if on_settled is not None:
+                on_settled(job)
+            return result
         finally:
             owned.discard(job["id"])
 
@@ -177,5 +184,7 @@ if __name__ == "__main__":
     # right after saving a fresh one via the Credential Wallet UI.
     inject_credentials()
     start_wake_listener()
-    install_revision_gate(runtime_module, started_revision=started_revision)
+    from sonia_outlier_report import refresh_after_job
+
+    install_revision_gate(runtime_module, started_revision=started_revision, on_settled=refresh_after_job)
     run_worker()

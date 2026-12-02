@@ -57,7 +57,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     .copy{{position:absolute;left:735px;right:38px;top:142px;text-align:left}}
     .hook-card{{position:relative;padding:24px 28px 28px 30px;border-left:12px solid #ff3b30;
       background:linear-gradient(105deg,#020914e8,#071a36c7 70%,#071a3633);
-      box-shadow:0 18px 32px #0008;transform:rotate(-1deg)}}
+      box-shadow:0 18px 32px #0008}}
     .title{{font-size:104px;line-height:1.06;margin:0;letter-spacing:-2px}}
     .hook-a{{color:#fff}}.hook-b{{color:#ffd84f}}
     .sub{{display:inline-block;font:900 27px 'Nirmala UI';color:#06111f;margin-top:24px;
@@ -92,14 +92,14 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
         def capture(name, markup, w, h):
             p.set_viewport_size({'width':w,'height':h});p.set_content(markup);p.evaluate('document.fonts.ready')
             (out/(name+'.html')).write_text(markup,encoding='utf-8')
-            target=out/(name+'.jpg');p.screenshot(path=str(target),type='jpeg',quality=94)
+            target=out/(name+'.jpg');p.screenshot(path=str(target),type='jpeg',quality=100)
             files.append({'path':str(target),'sha256':digest(target),'width':w,'height':h})
         capture('thumbnail-golden-blue-v2',html,1280,720)
         # Browser-scaled preview verifies real Hindi glyphs at feed size.
         p.evaluate("document.body.style.transform='scale(.25)';document.body.style.transformOrigin='top left'")
         p.set_viewport_size({'width':320,'height':180})
         preview=out/'thumbnail-mobile-preview-only.jpg'
-        p.screenshot(path=str(preview),type='jpeg',quality=94)
+        p.screenshot(path=str(preview),type='jpeg',quality=100)
         for n,hook in enumerate(hooks,1):
             long_title=len(' '.join(title_lines))>12
             portrait_title=title if long_title else escape(' '.join(title_lines))
