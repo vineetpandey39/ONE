@@ -52,6 +52,8 @@ def reference_prompt(manifest, brief):
                            'plain unbranded swimmer warm-up top, neutral aquatic-centre background'),
         'serena-williams': ('tennis protagonist',
                             'plain unbranded tennis training top, neutral tennis-centre background'),
+        'simone-biles': ('artistic gymnastics protagonist',
+                        'plain unbranded gymnastics warm-up top, neutral gymnastics-arena background'),
         'ms-dhoni': ('cricket protagonist',
                      'plain unbranded cricket training shirt, neutral cricket-ground background'),
         'virat-kohli': ('cricket protagonist',

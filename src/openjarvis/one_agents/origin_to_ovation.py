@@ -9,21 +9,24 @@ import subprocess
 from contextlib import contextmanager
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 ROOT = Path("E:/ONE-SUITE/data/youtube/origin_to_ovation")
 BRAND = "origin_to_ovation"
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def commission_next(job):
+def commission_next(job, *, reviewed_queue=None):
     """Create the next queued, evidence-backed mission for a scheduler fire.
 
     Topic research remains an explicit durable input.  This function never
     guesses an athlete from prose and never reuses somebody already present in
     the permanent content calendar.
     """
-    queue_paths = [ROOT / "commission-queue.json",
-                   Path(__file__).with_name("origin_to_ovation_commission_queue.json")]
+    queue_paths = ([reviewed_queue] if reviewed_queue is not None else [
+        ROOT / "commission-queue.json",
+        Path(__file__).with_name("origin_to_ovation_commission_queue.json"),
+    ])
     queue_paths = [p for p in queue_paths if p.is_file()]
     if not queue_paths:
         raise ValueError("Origin to Ovation commission queue is missing")
@@ -49,6 +52,12 @@ def commission_next(job):
     candidate, queue_path = selected if selected else (None, None)
     if candidate is None:
         raise ValueError("No evidence-backed, duplicate-safe canonical subject remains in the commission queue")
+    live_queue = ROOT / "commission-queue.json"
+    if reviewed_queue is not None and live_queue.is_file() and any(
+        row.get("subject_id") == candidate["subject_id"] and row.get("status", "ready") != "ready"
+        for row in read(live_queue).get("candidates", [])
+    ):
+        raise ValueError("Reviewed subject is on hold in the live commission queue")
     required = ("subject_id", "subject", "selection", "working_title",
                 "central_dramatic_question", "sources", "reference_stages")
     if any(not candidate.get(key) for key in required):
@@ -56,7 +65,7 @@ def commission_next(job):
     if (len(candidate["reference_stages"]) < 3
             or not all(str(url).startswith("https://") for url in candidate["sources"].values())):
         raise ValueError("Queued Origin to Ovation evidence is incomplete")
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = datetime.now(IST).date().isoformat()
     mission_id = f"{candidate['subject_id']}-{today}"
     path = ROOT / "missions" / mission_id
     if path.exists():
@@ -78,7 +87,7 @@ def commission_next(job):
         # exact-id deployment only for an explicit code migration/repair, not
         # for every ordinary biography, otherwise the normal worker correctly
         # leaves each episode parked in `reserved` forever.
-        "fresh_code_required": False, "reference_review_required": True,
+        "fresh_code_required": reviewed_queue is not None, "reference_review_required": True,
         "commissioned_date": today,
         "editorial_system": {
             "story": "truthful cold open -> formative years -> setbacks -> reinvention -> records-led resolution",
