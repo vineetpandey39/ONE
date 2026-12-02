@@ -192,6 +192,14 @@ def image_steps(prompt, filename, marker, reference=None, reuse_session=False, c
             {'action':'generate_and_download_chatgpt_image','args':args},
             {'action':'switch_tab','args':{'name':'divya_scene','as':'episode_chat_url'}}]
 
+def configured_image_steps(config, scene, filename, marker, reference):
+    context = config.get('image_context_url')
+    reuse = config.get('reuse_logged_in_image_session', False)
+    # The canonical image is already present in a bound production conversation.
+    return image_steps(scene['prompt'], filename, marker, None if context and reuse else reference,
+                       reuse_session=reuse, context_url=context)
+
+
 def generate_image(root, config, scene, reference=None):
     """Reuse LAO queue, browser ownership, action, receipt and artifact resolver."""
     from openjarvis.one_agents.planexium_adapters import LaoDraft
@@ -228,15 +236,7 @@ def generate_image(root, config, scene, reference=None):
         raise Blocked('Existing image differs from request; use a new scene revision')
     provider = LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     marker = 'DIVYA-'+fingerprint(request)[:16]
-    # The canonical reference is already part of the bound conversation after
-    # scene one. Re-attaching it on every turn creates duplicate upload work,
-    # can exhaust the composer attachment path, and is unnecessary for visual
-    # continuity. Keep its hash in the immutable request receipt, but upload it
-    # only when no production conversation has been established yet.
-    reference_upload = (None if context_url and config.get('reuse_logged_in_image_session',False)
-                        else reference)
-    steps = image_steps(scene['prompt'],target.name,marker,reference_upload,
-                        reuse_session=config.get('reuse_logged_in_image_session',False),context_url=context_url)
+    steps = configured_image_steps(config, scene, target.name, marker, reference)
     receipt = root/'runtime/providers'/f'{marker}.json'
     if receipt.exists():
         prior=read(receipt)
