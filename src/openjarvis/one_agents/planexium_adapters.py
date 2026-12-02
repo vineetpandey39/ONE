@@ -1273,9 +1273,9 @@ class EnvatoAdapter:
 
     def _yatra_free_stock(self, request, index, output_root):
         """Reuse YATRA's vetted Pexels/Pixabay client after an Envato brief is genuinely exhausted."""
-        if (self.context.media_root.parent.name == "daily-20261130" and index == 15
-                and request["query"] == "lunar orbital precession animation"
-                and request["subject"] == "precession"):
+        if (index == 15 and request["query"] == "lunar orbital precession animation"
+                and request["subject"] == "precession"
+                and self.context.media_root.parent.name == "daily-20261130"):
             path = self.context.artifact("scene-15/nasa-5326-lunar-precession.mp4")
             if path.is_file():
                 from openjarvis.one_agents.planexium_context import (
