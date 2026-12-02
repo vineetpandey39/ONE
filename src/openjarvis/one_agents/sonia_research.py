@@ -1,6 +1,7 @@
 """Receipted long-form Sonia research from Sanjeevani evidence."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -42,7 +43,8 @@ def _lacks_longform_travel_depth(brief: str) -> bool:
 
 def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
                         output_dir, progress=lambda detail: None, keyword="",
-                        unique=None, pilot_root=None, require_outlier=False):
+                        unique=None, pilot_root=None, require_outlier=False,
+                        reviewed=None, repeat_check=None):
     """Choose one sourced long-form topic through Sanjeevani only.
 
     Each bounded Sanjeevani attempt is persisted. Production remains blocked
@@ -61,6 +63,33 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
     def save():
         path.write_text(json.dumps({"job_id": job_id, "attempts": attempts, **({"pilot": pilot} if pilot else {})},
                                   ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if reviewed:
+        if not pilot:
+            raise ValueError("Reviewed outlier commissioning requires an enrolled original pilot run")
+        source = Path(reviewed["path"]).resolve(strict=True)
+        if not source.is_relative_to(path.parent.resolve()):
+            raise ValueError("Reviewed outlier receipt is outside agent_outputs")
+        raw = source.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != reviewed["sha256"]:
+            raise ValueError("Reviewed outlier receipt hash changed")
+        record = json.loads(raw)
+        brief = record["brief"]
+        rows = [record["outlier"], record["corroboration"]]
+        if record.get("status") != "reviewed_research_pick" or not sonia_outliers.supports_brief(brief, rows):
+            raise ValueError("Reviewed brief lacks the shared outlier evidence")
+        if repeat_check and (repeat := repeat_check(brief, prior)):
+            raise ValueError(f"Reviewed topic repeats recent Sonia coverage: {repeat}")
+        brief += "\nCOMMISSION: YES\nViewer payoff: " + str(record["viewers_question"])
+        attempts.append({"provider": "Sanjeevani yt-dlp reviewed niche pick", "status": "selected",
+                         "evidence": rows, "brief": brief, "reviewed_receipt": str(source),
+                         "reviewed_receipt_sha256": reviewed["sha256"]})
+        pilot.update(decision="outlier-led", snapshot=record.get("research_snapshot"),
+                     outliers=1, preliminary_footage=record.get("footage_preview"))
+        save()
+        return {"status": "sanjeevani", "evidence": rows, "prompt": "Use the reviewed Sanjeevani topic.",
+                "synthesis_evidence": {"eligible": rows}, "_brief": brief, "_dedupe_checked": True,
+                "ranking_path": pilot["snapshot"], "fallback_receipt": str(path)}
 
     def evaluate(story, provider):
         if pilot:

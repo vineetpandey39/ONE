@@ -9687,6 +9687,8 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                     progress=lambda detail: stages.set_stage(head_id, stages.RESEARCHING, detail),
                     keyword=str(request_payload.get("research_keyword") or ""),
                     pilot_root=commission_root(_connect, job, request_payload, _home() / "agent_outputs"),
+                    reviewed=request_payload.get("reviewed_outlier_receipt"),
+                    repeat_check=_sonia_brief_repeat,
                     unique=lambda brief, note, candidate: _sonia_unique_evergreen_brief(
                         brief, note, prompt=candidate["prompt"],
                         evidence=candidate["synthesis_evidence"], recent=prior),
@@ -9962,6 +9964,8 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                         "priority": "", "prior_angles": prior[:15],
                         **(_sonia_fallback_context(request_payload)
                            if brand["slug"] == "sonia_travel_vlogs" else {}),
+                        **({"reviewed_topic_locked": True} if request_payload.get("reviewed_outlier_receipt")
+                            and brand["slug"] == "sonia_travel_vlogs" and not is_vista_short else {}),
                         **({"language": video_language} if video_language else {}),
                         "origin_job": receipt_origin, "evidence_path": evidence_path,
                         "evidence_count": evidence_count,
@@ -9976,7 +9980,8 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                         )}),
             mode="execute",
             tier="fast",
-            dedupe_key=f"vista:{job['id']}:production" if is_vista_short else "",
+            dedupe_key=(f"vista:{job['id']}:production" if is_vista_short else
+                        f"travel:{job['id']}:reviewed-brief" if request_payload.get("reviewed_outlier_receipt") else ""),
         ),
     )
 
@@ -12139,7 +12144,7 @@ def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, 
         # to ChatGPT with the same brief; a second REWRITE holds as before and still spends no voice credits.
         if payload.get("rewrite_of"):
             topic_attempt = max(1, int(payload.get("topic_attempt") or 1))
-            if topic_attempt < 2:
+            if topic_attempt < 2 and not payload.get("reviewed_topic_locked"):
                 # A second REWRITE ends this topic, not the scheduled daily
                 # mission.  Return to HELIOS so it can select the next ranked,
                 # current story through the normal research path.  This is
