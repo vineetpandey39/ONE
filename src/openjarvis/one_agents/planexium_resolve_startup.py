@@ -14,6 +14,10 @@ class StartupBlocked(RuntimeError):
     pass
 
 
+class BootstrapNotReady(StartupBlocked):
+    pass
+
+
 def processes():
     """Process metadata only; no desktop input or credential inspection."""
     result = subprocess.run(
@@ -84,6 +88,8 @@ def prepare_project(resolve, *, launched):
         # Render ownership/resumption is checked by the existing finishing worker.
         return
     if current and current.GetName().startswith("PLANEXIUM_"):
+        if launched and current.GetName() == "PLANEXIUM_BOOTSTRAP" and not manager.SaveProject():
+            raise BootstrapNotReady("bootstrap_project_not_ready")
         return
     # A newly launched Resolve starts at Project Manager with an empty default
     # project. Never infer that an existing user's Untitled Project is disposable.
@@ -100,7 +106,7 @@ def prepare_project(resolve, *, launched):
     project = (manager.LoadProject("PLANEXIUM_BOOTSTRAP")
                or manager.CreateProject("PLANEXIUM_BOOTSTRAP"))
     if not project or not manager.SaveProject():
-        raise StartupBlocked("bootstrap_project_not_ready")
+        raise BootstrapNotReady("bootstrap_project_not_ready")
 
 
 def ensure_ready(settings, *, connector=connect, inventory=processes,
@@ -147,11 +153,11 @@ def ensure_ready(settings, *, connector=connect, inventory=processes,
                 prepare_project(resolve, launched=launched)
                 break
             except Exception as exc:
-                # A bridge can authenticate just before Resolve's scripting
-                # endpoint is ready, or briefly drop between connection and
-                # project inspection. Treat only that stable provider error as
-                # transient; ownership and project-safety failures still stop.
-                if type(exc).__name__ != "BridgeUnavailable" or now() >= deadline:
+                # Startup can expose the bridge before the project library
+                # accepts a save. Recheck ownership on each attempt.
+                retryable = type(exc).__name__ == "BridgeUnavailable" or (
+                    launched and isinstance(exc, BootstrapNotReady))
+                if not retryable or now() >= deadline:
                     raise
                 sleep(3)
                 resolve = connector(settings)
