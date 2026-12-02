@@ -7747,9 +7747,20 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
         ):
             stages.set_stage("vista", stages.EXECUTING,
                              "Producing with VISTA's isolated browser and Envato lane")
+            runner_payload = {**payload, "publish_authorized": True, "trigger_id": trigger_id,
+                              "_writer": _vista_chatgpt}
+            if job.get("external_kind") == "vista_checkpoint" and not payload.get("rebuild_run_dir"):
+                from .vista_recovery import saved_script_run
+
+                ist = timezone(timedelta(hours=5, minutes=30))
+                checkpoint = saved_script_run(
+                    runner.ROOT, payload.get("production_spec") or {},
+                    datetime.now(ist).strftime("%Y%m%d"),
+                )
+                if checkpoint:
+                    runner_payload["rebuild_run_dir"] = str(checkpoint)
             try:
-                result = runner.run({**payload, "publish_authorized": True, "trigger_id": trigger_id,
-                                     "_writer": _vista_chatgpt})
+                result = runner.run(runner_payload)
             except Exception as exc:
                 if type(exc).__name__ == "VistaFootageUnavailable":
                     return _vista_footage_topic_fallback(job, payload, str(exc))

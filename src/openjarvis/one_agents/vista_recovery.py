@@ -6,6 +6,31 @@ from pathlib import Path
 from . import footage_geography, helios_repair_coordination
 
 
+def saved_script_run(root: Path, spec: dict, day: str) -> Path | None:
+    """Find the current commission's script saved before acquisition."""
+    slug = str(spec.get("slug") or "")
+    if not slug or any(char in slug for char in "/\\*?[]"):
+        return None
+    matches = list((root / "runs").glob(f"{day}-*-{slug}"))
+    if len(matches) != 1:
+        return None
+    run = matches[0]
+    if ((run / "editorial-hold.json").exists() or (run / "seo").exists()
+            or (run / "footage-manifest.json").exists()
+            or any((run / "narration").glob("segment-*.mp3"))):
+        return None
+    try:
+        saved = json.loads((run / "spec.json").read_text(encoding="utf-8"))
+        if (isinstance(saved, dict) and saved.get("script_source") == "vista_writer"
+                and all(saved.get(key) == spec.get(key)
+                        for key in ("slug", "story", "slot", "slot_contract"))):
+            footage_geography.requirements(saved)
+            return run
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return None
+
+
 def resume_footage_job(job_id: str, run_dir: Path, manifest_sha256: str):
     """Reserve a same-task successor for the revised, already reviewed media."""
     from . import runtime
