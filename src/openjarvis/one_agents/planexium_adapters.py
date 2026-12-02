@@ -862,6 +862,15 @@ def concrete_stock_brief(request):
         # Bind the abstract system label to its visible solar-power hardware.
         request.update(query="spacecraft solar power system animation",
                        subject="solar")
+    elif subject == "spectrum" and query.strip() == "star spectrum animation":
+        # Search for the measurable optical pattern. The old star-first
+        # catalogue searches returned decorative stars and warp effects.
+        request.update(
+            query="absorption spectrum spectral lines animation",
+            semantic_fallback_query="optical spectrum spectroscopy animation",
+            revise_primary_receipts=True,
+        )
+        request["blocked_keywords"] += ["visualizer", "starburst", "hyperspace", "warp speed"]
     elif subject == "spectrum" and "stellar" in query:
         # Bare "spectrum" is dominated by music visualizers.  The authored
         # science shot is starlight separated for spectroscopy, so require the
@@ -1062,7 +1071,9 @@ def catalog_request_for_query(request, catalog_query):
 
 def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inputs):
     """Version a terminal pre-download receipt when its semantic brief changed."""
-    if (catalog_query != request.get("semantic_fallback_query") or not receipt.is_file()):
+    revised_primary = (request.get("revise_primary_receipts")
+                       and catalog_query == request["query"])
+    if not (revised_primary or catalog_query == request.get("semantic_fallback_query")) or not receipt.is_file():
         return receipt
     saved = json.loads(receipt.read_text(encoding="utf-8"))
     expected = fingerprint({"steps": steps, "inputs": inputs})
