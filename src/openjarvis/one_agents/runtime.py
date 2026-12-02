@@ -9677,6 +9677,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                     keyword=str(request_payload.get("research_keyword") or ""))
             else:
                 from openjarvis.one_agents.sonia_research import commission_longform
+                from openjarvis.one_agents.sonia_outliers import commission_root
                 story = commission_longform(
                     job["id"], prior, reusable=reusable,
                     synthesize=_research_synthesis,
@@ -9685,6 +9686,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                     output_dir=_home() / "agent_outputs",
                     progress=lambda detail: stages.set_stage(head_id, stages.RESEARCHING, detail),
                     keyword=str(request_payload.get("research_keyword") or ""),
+                    pilot_root=commission_root(_connect, job, request_payload, _home() / "agent_outputs"),
                     unique=lambda brief, note, candidate: _sonia_unique_evergreen_brief(
                         brief, note, prompt=candidate["prompt"],
                         evidence=candidate["synthesis_evidence"], recent=prior),
