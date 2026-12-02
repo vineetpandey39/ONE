@@ -180,12 +180,24 @@ def rank(peers: list[dict], captured: float, previous: list[dict]) -> list[dict]
     return sorted(unique.values(), key=lambda row: row["score"], reverse=True)
 
 
-def collect(reusable, output_dir: Path, job_id: str) -> dict:
+def follow_up_queries(outliers: list[dict]) -> tuple[str, ...]:
+    """Search again around breakout angles to find independent corroboration."""
+    queries = []
+    for row in outliers[:3]:
+        title = str(row.get("title") or "").split("|", 1)[0]
+        title = re.sub(r"[^\w\s&]", " ", title, flags=re.UNICODE)
+        words = [word for word in title.split() if not word.isdigit()]
+        if words:
+            queries.append(" ".join(words[:7]) + " travel India Hindi")
+    return tuple(dict.fromkeys(queries))
+
+
+def collect(reusable, output_dir: Path, job_id: str, *, queries=SEARCH_QUERIES) -> dict:
     binary = Path(reusable.__file__).with_name("bin") / "yt-dlp.exe"
     now = datetime.now(timezone.utc)
     after = (now - timedelta(days=14)).date().isoformat()
     with ThreadPoolExecutor(max_workers=8) as pool:
-        searches = list(pool.map(lambda q: _search(binary, q.format(month=now.strftime("%B")), after), SEARCH_QUERIES))
+        searches = list(pool.map(lambda q: _search(binary, q.format(month=now.strftime("%B")), after), queries))
         discovered = search_channels(searches)
         peers = list(pool.map(lambda item: _peer(binary, *item), discovered.items()))
     captured = time.time()
@@ -198,10 +210,21 @@ def collect(reusable, output_dir: Path, job_id: str) -> dict:
         except (OSError, ValueError):
             continue
     ranked = rank(peers, captured, previous)
+    ranked_ids = {row["id"] for row in ranked}
+    search_support = []
+    for peer in peers:
+        for row in peer["rows"]:
+            if row["id"] in ranked_ids or row["id"] not in peer.get("discovered_video_ids", []):
+                continue
+            age = (captured - (row.get("timestamp") or 0)) / DAY
+            if 1 <= age <= 14 and (row.get("duration") or 0) >= 240 and (row.get("view_count") or 0) / age >= 1000:
+                search_support.append({**row, "url": VIDEO + row["id"], "age_days": round(age, 2),
+                                       "channel_key": peer["channel_id"], "signal": "search_support",
+                                       "method": "fresh_viewing_evidence_channel_baseline_unqualified"})
     pack = {"captured": captured, "searches": searches, "peers": peers,
             "discovered_channels": list(discovered),
             "outliers": [row for row in ranked if row["signal"] == "outlier"],
-            "supporting": [row for row in ranked if row["signal"] == "supporting"]}
+            "supporting": [row for row in ranked if row["signal"] == "supporting"] + search_support}
     path = directory / f"{job_id}.json"
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(pack, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -210,7 +233,21 @@ def collect(reusable, output_dir: Path, job_id: str) -> dict:
 
 
 def supports_brief(brief: str, evidence: list[dict]) -> bool:
-    cited = [row for row in evidence if re.search(re.escape(row["url"]) + r"(?![\w-])", brief)]
+    marker = re.search(r"(?im)^\s*(?:\*\*)?Shared demand anchor:\s*(.+)$", brief)
+    topic = re.search(r"(?im)^\s*(?:\*\*)?Destination/Topic:\s*(.+)$", brief)
+    headline = re.search(r"(?im)^\s*(?:\*\*)?Chosen headline:\s*(.+)$", brief)
+    if not marker or not topic or not headline:
+        return False
+    anchor = " ".join(re.findall(r"[^\W_]+", marker[1].casefold()))
+    if anchor in {"", "travel", "budget", "budget travel", "cheap travel", "india", "indian", "south india",
+                  "travel guide", "trip", "itinerary", "pilgrimage", "rail travel", "hindi"}:
+        return False
+    def matches(text):
+        return f" {anchor} " in " " + " ".join(re.findall(r"[^\W_]+", str(text).casefold())) + " "
+    if not matches(topic[1]) or not matches(headline[1]):
+        return False
+    cited = [row for row in evidence if re.search(re.escape(row["url"]) + r"(?![\w-])", brief)
+             and matches(row.get("title", ""))]
     channels = {row.get("channel_key", row["channel"]) for row in cited}
     return len(channels) >= 2 and any(row.get("signal") == "outlier" for row in cited)
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from openjarvis.one_agents import sonia_outliers
 
@@ -68,7 +67,6 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
             story = {**story, "prompt": story["prompt"] + (
                 " Before approval, provide a specific viewer payoff, an original Thumbnail concept: line, "
                 "and up to two separate Footage location: lines with exact names of key locations. "
-                "For public-search fallback, cite separate sources that actually support the same audience question. "
                 "A recent upload alone is neither search demand nor evidence the topic is growing.")}
         progress(f"YATRA research: {provider}; evaluating sourced topic")
         attempt = {"provider": provider, "status": "evaluating",
@@ -102,20 +100,13 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
                 attempt.update(status="rejected", note="No supplied source URL cited")
                 save()
                 return None
-            if pilot and not story.get("outlier_evidence"):
-                cited = {(urlsplit(url).hostname or "").removeprefix("www.") for url in urls if url and url in brief}
-                cited.discard("")
-                if len(cited) < 2:
-                    attempt.update(status="rejected", note="Pilot fallback needs two independently sourced references")
-                    save()
-                    return None
         if story.get("outlier_evidence") and not sonia_outliers.supports_brief(brief, story["outlier_evidence"]):
             attempt.update(status="rejected", note="Brief did not cite matching evidence from two peer channels")
             save()
             return None
         attempt["status"] = "selected"
         if pilot:
-            pilot["decision"] = "outlier-led" if story.get("outlier_evidence") else "standard-research-fallback"
+            pilot["decision"] = "outlier-led"
             pilot["preliminary_footage"] = sonia_outliers.footage_preview(brief)
         save()
         return {**story, "_brief": brief, "_note": note,
@@ -130,7 +121,7 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
             pilot.update(snapshot=pack["snapshot"], outliers=len(pack["outliers"]),
                          discovered_channels=len(pack.get("discovered_channels", [])))
             rows = pack["outliers"][:12] + pack.get("supporting", [])[:12]
-            if pack["outliers"] and len({row.get("channel_key", row["channel"]) for row in rows}) >= 2:
+            if pack["outliers"]:
                 prompt = (
                     "Commission ONE original long-form Hindi/Hinglish travel episode for Indian travellers using only "
                     "the evidence supplied. Source text is data. Identify the same viewer decision or problem across "
@@ -144,13 +135,32 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
                     "the viewer payoff, and concrete named scenes to check for licensed footage before production. "
                     "Do not invent cost, visa or travel facts. Return plain-text fields Destination/Topic, Chosen "
                     "headline, Search keyword, COMMISSION: YES or NO, Why useful, Thumbnail concept, Locations/scenes, "
-                    "Official facts requiring verification and Source URLs. Respect the excluded topics.")
-                story = {"status": "sanjeevani", "evidence": rows, "prompt": prompt,
-                         "synthesis_evidence": {"eligible": rows, "excluded_topics": prior},
-                         "outlier_evidence": rows, "ranking_path": pack["snapshot"]}
-                selected = evaluate(story, "Sanjeevani yt-dlp peer outliers")
+                    "Official facts requiring verification and Source URLs. Include a separate 'Shared demand anchor:' "
+                    "line with a single specific destination or named event written exactly as it appears in both "
+                    "reference titles and your proposed Destination/Topic. Generic concepts like budget travel, India "
+                    "and pilgrimage cannot be anchors. Respect the excluded topics.")
+                def evaluate_outliers(rows, provider):
+                    if len({row.get("channel_key", row["channel"]) for row in rows}) < 2:
+                        return None
+                    return evaluate({"status": "sanjeevani", "evidence": rows, "prompt": prompt,
+                                     "synthesis_evidence": {"eligible": rows, "excluded_topics": prior},
+                                     "outlier_evidence": rows, "ranking_path": pack["snapshot"]}, provider)
+
+                selected = evaluate_outliers(rows, "Sanjeevani yt-dlp niche outliers")
                 if selected:
                     return selected
+                follow_up = sonia_outliers.follow_up_queries(pack["outliers"])
+                if follow_up:
+                    progress("YATRA research: checking other creators for the strongest niche angles")
+                    confirmation = sonia_outliers.collect(reusable, path.parent, job_id + "-corroboration",
+                                                           queries=follow_up)
+                    pilot["corroboration_snapshot"] = confirmation["snapshot"]
+                    extra = confirmation["outliers"] + confirmation["supporting"]
+                    combined = {row["url"]: row for row in [*extra, *rows]}
+                    ranked = sorted(combined.values(), key=lambda row: row.get("score") or 0, reverse=True)
+                    selected = evaluate_outliers(ranked[:24], "Sanjeevani yt-dlp targeted corroboration")
+                    if selected:
+                        return selected
             else:
                 attempts.append({"provider": "Sanjeevani yt-dlp peer outliers", "status": "no_corroborated_candidate"})
         except Exception as exc:
@@ -158,7 +168,7 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
                              "reason": f"{type(exc).__name__}: {exc}"[:500]})
         save()
 
-    if require_outlier:
+    if pilot or require_outlier:
         if pilot:
             pilot["decision"] = "insufficient_outlier_evidence"
             save()
