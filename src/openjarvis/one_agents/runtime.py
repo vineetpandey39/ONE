@@ -7417,13 +7417,28 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 )
             upload_report = {**upload_report, "thumbnail_set": "youtube_studio_persistent_session",
                              "studio_thumbnail": thumbnail_report}
-            upload_report, delivery_receipt = _require_private_delivery_receipt(
-                uploader, package, master, upload_report
+            current_delivery = (
+                echo_recovery.read_vista_current_delivery(uploader, upload_report["video_id"])
+                if revision else {}
             )
+            already_public = current_delivery.get("privacy_status") == "public"
+            if already_public:
+                upload_report["current_delivery"] = current_delivery
+                delivery_receipt = upload_receipt
+            else:
+                upload_report, delivery_receipt = _require_private_delivery_receipt(
+                    uploader, package, master, upload_report
+                )
             from openjarvis.one_agents import youtube_studio_shopping
-            shopping_report = youtube_studio_shopping.apply_package(
-                str(upload_report.get("video_id") or ""), package
-            )
+            shopping_plan = pkg.get("shopping") or {}
+            if already_public and shopping_plan.get("status") not in {
+                "skipped_no_relevant_product", "skipped_no_exact_catalog_contract",
+            }:
+                shopping_report = {"status": "pending_public_studio_review", "video_id": upload_report["video_id"]}
+            else:
+                shopping_report = youtube_studio_shopping.apply_package(
+                    str(upload_report.get("video_id") or ""), package
+                )
             from openjarvis.one_agents import sonia_monetization
             monetization_scorecard = sonia_monetization.record(
                 package, video_id=str(upload_report.get("video_id") or ""), shopping=shopping_report
@@ -7436,8 +7451,9 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             report = enqueue_job(
                 "helios",
                 json.dumps({**payload, "stage": "distribution_complete",
-                            "format": "youtube_private_draft", "worker": "echo",
-                            "distribution": upload_report, "published": False,
+                            "format": "youtube_short" if already_public else "youtube_private_draft",
+                            "worker": "echo", "distribution": upload_report, "published": already_public,
+                            "recovered_from_public_readback": already_public,
                             "output": str(package)}, ensure_ascii=False),
                 mode="report",
                 tier="fast",
@@ -7446,14 +7462,17 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     f"{payload.get('vista_job') or job.get('id')}:distribution-report"
                 ),
             )
-            return {"agent": "ECHO", "stage": "vista_short_publish", "status": "uploaded_private",
+            return {"agent": "ECHO", "stage": "vista_short_publish",
+                    "status": "reconciled_existing_public" if already_public else "uploaded_private",
                     "video_id": upload_report.get("video_id"), "studio_url": upload_report.get("studio_url"),
+                    "current_delivery": current_delivery,
                     "master": str(master), "thumbnail": str(thumbnail), "subtitles": str(caption),
                     "delivery_receipt": str(delivery_receipt),
                     "shopping": shopping_report,
                     "monetization_scorecard": str(monetization_scorecard),
-                    "content": f"VISTA Short uploaded privately: "
-                               f"{upload_report.get('studio_url') or upload_report.get('video_id')}",
+                    "content": (("VISTA Short reconciled with existing public video: " if already_public
+                                 else "VISTA Short uploaded privately: ")
+                                + str(upload_report.get("studio_url") or upload_report["video_id"])),
                     "handed_to": {"agent": "HELIOS", "job_id": report["id"]}}
         finally:
             stages.clear_stage("echo")

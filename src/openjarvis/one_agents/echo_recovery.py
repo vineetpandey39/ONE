@@ -67,6 +67,22 @@ def vista_delivery_revision(job_id: str) -> str:
     return row["key"].rsplit(":", 1)[-1] if row else ""
 
 
+def read_vista_current_delivery(uploader, video_id: str) -> dict:
+    """Read the existing upload without changing visibility or metadata."""
+    if not youtube_studio_thumbnail.VIDEO_ID.fullmatch(video_id):
+        raise ValueError("Invalid VISTA recovery video ID")
+    access, _ = uploader.refresh_access(uploader.load_credentials())
+    video = uploader._own_video(access, video_id)
+    status = video["status"]
+    channel = video["snippet"].get("channelId")
+    visibility = status.get("privacyStatus")
+    if (video.get("id") != video_id or channel != youtube_studio_thumbnail.CHANNEL_ID
+            or status.get("uploadStatus") != "processed" or visibility not in {"private", "public"}):
+        raise ValueError("VISTA recovery requires the same processed Sonia upload with known visibility")
+    return {"video_id": video_id, "channel_id": channel, "privacy_status": visibility,
+            "upload_status": status["uploadStatus"], "checked_at": datetime.now(IST).isoformat()}
+
+
 def resume_vista_delivery(job_id: str, checkpoint_revision: str) -> dict:
     """Reserve the same task after Studio proof exists, with no upload fallback."""
     previous = runtime.get_job(job_id)
