@@ -7784,6 +7784,20 @@ def _vista_chatgpt(prompt: str) -> tuple[str, str]:
 
     A worker may write with it; the floor head HELIOS stays local. ChatGPT can open the story's article and the
     official page, which a model given only the headline cannot."""
+    prompt += (
+        "\n\nFINAL SELF-CHECK BEFORE RETURNING JSON:\n"
+        "- For every location_proof row, use one exact city or landmark as place and a separate "
+        "visible noun as subject. Build the matching stock query from both fields. "
+        'Example: place "Toronto", subject "airport terminal", query "Toronto airport terminal". '
+        'A query of "Toronto airport" does not match a subject of "aircraft". '
+        "Use the same words in the query and the requirement, without abbreviating either. "
+        "Copy any preflighted footage contract exactly.\n"
+        "- Keep the narration viewer-facing. Replace words such as selection, evidence, score "
+        "and receipt with plain travel wording, for example 'choose your seat' or "
+        "'check your booking confirmation'. Do not narrate the editorial process.\n"
+        "- For a budget hook, use confirmed costs only. If totals depend on the travel date "
+        "or fare, show viewers where to check the full total without inventing amounts."
+    )
     output, error = _run_peitho_lao_draft([prompt], expected_markers=["BEGIN_VISTA_JSON", "END_VISTA_JSON"],
                                           timeout_ms=420000)
     return str(output.get("angle_1") or ""), error
