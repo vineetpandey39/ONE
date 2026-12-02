@@ -244,6 +244,7 @@ def generate_image(root, config, scene, reference=None):
             # Keep it immutable; the reviewed registration change permits one new job.
             receipt=receipt.with_name(receipt.stem+'-registered.json')
     receipt=unsent_image_recovery_receipt(receipt)
+    steps, receipt = attachment_recovery(steps, receipt, reference, context_url)
     result, job = provider.run('DIVYA - '+scene['id'],steps,{},receipt,timeout=1800)
     source = provider.artifact(result,job,target.name)
     from PIL import Image
@@ -260,6 +261,20 @@ def generate_image(root, config, scene, reference=None):
                    'visual_review':'PENDING','incremental_api_cost_usd':0,'cost_basis':'existing ChatGPT subscription workflow; quota usage not measured'})
     return {'files':[str(target),str(sidecar),str(receipt)],
             'chat_url':result.get('episode_chat_url')}
+
+def attachment_recovery(steps, receipt, reference, context_url):
+    """Wait for existing conversation history after a confirmed pre-send failure."""
+    if not reference or not context_url or not receipt.is_file():
+        return steps, receipt
+    prior = read(receipt)
+    error = f'generate_and_download_chatgpt_image: could not attach reference image: {reference}'
+    if prior.get('terminal_status') != 'Failed' or prior.get('provider_error') != error:
+        return steps, receipt
+    index = next(i for i, step in enumerate(steps) if step['action'] == 'generate_and_download_chatgpt_image')
+    ready = {'action':'wait_for_any_selector', 'args':{
+        'selectors':["[data-message-author-role='assistant']", "[data-conversation-role='assistant']"],
+        'timeout_ms':120000}}
+    return steps[:index] + [ready] + steps[index:], receipt.with_name(receipt.stem+'-attachment-recovery1.json')
 
 
 def is_chat_limit_failure(reason):
