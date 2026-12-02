@@ -1429,6 +1429,7 @@ class EnvatoAdapter:
                           "outputRoot": str(output_root)}
                 import copy
                 asset_steps = copy.deepcopy(steps)
+                title_guards = []
                 for step in asset_steps:
                     # Envato has used both /search/stock-video/... and
                     # /stock-video/... result routes.  The shared workflow
@@ -1444,9 +1445,11 @@ class EnvatoAdapter:
                     if step.get("action") == "assert_text_absent":
                         key = str(step.get("args", {}).get("forbidden", ""))
                         if key == "{{input.blockedTitleKeywords}}":step["args"]["forbidden"] = inputs["blockedTitleKeywords"]
-                        if key == "{{input.previouslyDownloadedTitles}}":step["args"]["forbidden"] = inputs["previouslyDownloadedTitles"]
+                        if key == "{{input.previouslyDownloadedTitles}}":
+                            step["args"]["forbidden"] = inputs["previouslyDownloadedTitles"]
+                            title_guards.append(step["args"])
                 fallback_row = None
-                rejected_context = False
+                rejected_titles = []
                 catalog_queries = secondary_stock_queries(request)
                 # Preserve the established five-result cursor per search
                 # stage. A single-query legacy brief still gets a bounded
@@ -1469,8 +1472,12 @@ class EnvatoAdapter:
                     # Keep the rejected download and prevent its bytes from
                     # being attributed to the next provider receipt.
                     candidate_root = (Path(output_root) / "replacement-stock" / f"{index}-{candidate}"
-                                      if rejected_context else Path(output_root))
+                                      if rejected_titles else Path(output_root))
                     inputs["outputRoot"] = str(candidate_root)
+                    if rejected_titles:
+                        inputs["previouslyDownloadedTitles"] = [*titles, *rejected_titles]
+                        for args in title_guards:
+                            args["forbidden"] = inputs["previouslyDownloadedTitles"]
                     pinned_item = (request.get('semantic_fallback_item')
                                    if catalog_query == request.get('semantic_fallback_query') else None)
                     catalog_uuid = request.get('semantic_fallback_catalog_uuid') if pinned_item else None
@@ -1553,6 +1560,8 @@ class EnvatoAdapter:
                     title = str(out.get("selected_asset_title") or "").strip()
                     if not title or not verified_stock_subject(title, selected_request["subject"], out):
                         raise ValueError("Provider success lacks a verified selected-asset subject title")
+                    if title in rejected_titles:
+                        raise ValueError("Provider returned an already rejected stock title")
                     if any(str(word).casefold() in title.casefold() for word in inputs["blockedTitleKeywords"]):
                         raise ValueError("Selected asset contains a forbidden visual keyword")
                     subject_evidence = out.get("asset_subject_verified") or {}
@@ -1561,7 +1570,7 @@ class EnvatoAdapter:
                         break
                     if pinned_item:
                         raise ValueError("Pinned asset lacks relevant visual context; revise the selected item")
-                    rejected_context = True
+                    rejected_titles.append(title)
                     if candidate == first_candidate + self.failure_limit - 1:
                         fallback_row = self.free_stock(catalog_request, index, Path(output_root))
                         break
