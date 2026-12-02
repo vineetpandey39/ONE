@@ -29,6 +29,7 @@ LUNAR_MODEL_SOURCE = "https://svs.gsfc.nasa.gov/5326/"
 LUNAR_MODEL_CREDIT = "NASA's Scientific Visualization Studio"
 
 PIPELINE_LABELS = {
+    'Illustrative scientist at a research workstation',
     'Viewing geometry illustration',
     'Lunar occultation illustration',
     LUNAR_MODEL_LABEL,
