@@ -31,7 +31,8 @@ def _run_local(job):
     allowed['alankaar'].add('reframe_shorts')
     allowed.update(ares={'metadata'},lyra={'assemble'})
     allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
-    allowed['raag'].update({'lyric_audit','songwriting_audit'})
+    allowed['raag'].update({'lyric_audit','songwriting_audit','segmented_music_prepare',
+                            'segmented_music_generate','segmented_music_stitch'})
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
     journal=Journal(root)
@@ -79,6 +80,14 @@ def _run_local(job):
             from .songwriting import audit
             mission=read(root/'mission.json')
             result=audit(root,mission)
+        elif action in {'segmented_music_prepare','segmented_music_generate','segmented_music_stitch'}:
+            from . import segmented_music
+            if action=='segmented_music_prepare':
+                result=segmented_music.prepare(root)
+            elif action=='segmented_music_generate':
+                result=segmented_music.generate(root,payload.get('part_ids'))
+            else:
+                result=segmented_music.stitch(root)
         elif action=='audio_audit':
             from .render import _probe
             from .core import selected_music
@@ -232,7 +241,11 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
-    seat=seat or {'lyric_audit':'raag','publisher_preflight':'echo','analytics':'echo','prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra','package_pipeline':'alankaar'}.get(action)
+    seat=seat or {'lyric_audit':'raag','segmented_music_prepare':'raag','segmented_music_generate':'raag',
+                  'segmented_music_stitch':'raag','publisher_preflight':'echo','analytics':'echo',
+                  'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar',
+                  'finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
+                  'package_pipeline':'alankaar'}.get(action)
     if not seat:raise ValueError('Unknown devotional action')
     follow=handoff(job,payload,seat,enqueue)
     return {'agent':'HELIOS','brand':BRAND,'mission_id':payload['mission_id'],'handed_to':{'agent':seat.upper(),'job_id':follow['id']},'published':False}
