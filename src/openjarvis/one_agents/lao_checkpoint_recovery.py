@@ -278,7 +278,27 @@ def activate_engine(*, revision: str = ""):
     return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
-def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_user_stopped=False):
+def _check_browser_open_failure(api, parent, previous, payload):
+    """Prove that retrying the original inputs will not repeat generation."""
+    if (previous.get("agent_id") != "fabula" or previous.get("status") != "failed"
+            or payload.get("brand") != "sonia_travel_vlogs" or payload.get("stage")
+            or parent.get("status") != "Failed" or parent.get("output_result")):
+        raise RuntimeError("Expected failed Sonia FABULA browser-open attempt with no outputs")
+    process = api.get(f"/processes/{parent['process_id']}")
+    if process.get("name") != "Sonia YATRA - Preproduction" or not process.get("enabled"):
+        raise RuntimeError("Original LAO preproduction process is unavailable")
+    logs = api.get(f"/jobs/{parent['id']}/logs")
+    messages = [str(entry.get("message") or "") for entry in logs]
+    steps = [message for message in messages if re.match(r"Step \d+:", message)]
+    if (steps != ["Step 1: open_browser {}"]
+            or not any(message.startswith("Step 1 failed: BrowserType.connect_over_cdp: Timeout")
+                       for message in messages)
+            or api.get(f"/jobs/{parent['id']}/artifacts")):
+        raise RuntimeError("LAO logs or artifacts do not support a pre-generation browser retry")
+
+
+def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_user_stopped=False,
+                  retry_browser_open=False):
     """Retry the existing LAO checkpoint once and attach ONE to its successor."""
     from openjarvis.one_agents.floor_watch import _enqueue_collection
     payload = json.loads(previous.get("task") or "{}")
@@ -289,7 +309,13 @@ def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_use
         raise RuntimeError("No external checkpoint to resume")
     api = client()
     parent = api.get(f"/jobs/{external}")
-    checkpoint = checkpoint_of(parent)
+    if retry_browser_open:
+        if reviewed_conversation_url or resume_user_stopped:
+            raise RuntimeError("Browser-open retry requires the original failed job and inputs")
+        _check_browser_open_failure(api, parent, previous, payload)
+        checkpoint = None
+    else:
+        checkpoint = checkpoint_of(parent)
     if reviewed_conversation_url and not re.fullmatch(r"https://chatgpt\.com/c/[A-Za-z0-9_-]{8,}", reviewed_conversation_url):
         raise RuntimeError("Reviewed recovery URL must identify a ChatGPT conversation")
     root = Path(os.environ.get("OPENJARVIS_HOME", Path.home() / ".openjarvis")) / "lao_recovery"
