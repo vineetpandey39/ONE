@@ -1,7 +1,7 @@
 """Channel-bound reuse of the existing authorized uploader client."""
 import importlib.util,json
 from pathlib import Path
-from .core import read,write,digest,Blocked
+from .core import read,write,digest,fingerprint,selected_music,require_review,Blocked
 from .floor12 import CHANNEL
 
 def client(root):
@@ -37,6 +37,29 @@ def client(root):
     return module,access,scopes,channel
 
 
+def require_continuous_lyrics_release(root):
+    """Block stitched songs and any release that bypassed the sung-word review."""
+    root=Path(root)
+    receipt=read(root/'runtime/music-request.json')
+    if (receipt.get('assembled_from_parts') is True or receipt.get('parts')
+            or 'section parts' in str(receipt.get('provider') or '').casefold()):
+        raise Blocked('Independent verse generations cannot be released as one song; generate one continuous composition')
+    mission=read(root/'mission.json')
+    audio=selected_music(root)
+    if not audio.is_file() or receipt.get('audio_sha256')!=digest(root/'audio/composition.mp3'):
+        raise Blocked('Completed continuous Music receipt does not match the provider recording')
+    binding={'audio_sha256':digest(audio),'lyrics_sha256':fingerprint(mission['lyrics'])}
+    review=require_review(root,'music-and-pronunciation',binding)
+    if (review.get('pronunciation_verified') is not True
+            or review.get('lyrics_match_verified') is not True):
+        raise Blocked('Every written lyric occurrence and pronunciation must be approved before release')
+    audit_path=root/'qa/sung-word-audit.json'
+    if not audit_path.is_file() or read(audit_path).get('audio_sha256')!=digest(audio):
+        raise Blocked('Hash-bound full-song sung-word audit is required before release')
+    return {'architecture':'single_continuous_generation','audio_sha256':digest(audio),
+            'lyrics_sha256':binding['lyrics_sha256']}
+
+
 def upload_private(root, *, private_upload_authorized=False):
     """Upload the long video and two Shorts as PRIVATE, with resumable receipts.
 
@@ -49,6 +72,7 @@ def upload_private(root, *, private_upload_authorized=False):
         raise Blocked('Explicit private upload authorization is required')
     from .release_quality import require_no_hold
     require_no_hold(root)
+    require_continuous_lyrics_release(root)
     package=read(root/'publishing/package.json')
     if package.get('privacy')!='private' or package.get('published') is not False:
         raise Blocked('Package is not locked to private review')
