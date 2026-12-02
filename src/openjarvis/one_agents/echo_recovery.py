@@ -1,13 +1,104 @@
-"""Resume an incomplete comment/localization sweep without changing its authority."""
+"""Resume ECHO checkpoints without changing their authority."""
 import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from . import runtime, stages, helios_repair_coordination as coordination
+from . import youtube_studio_thumbnail
 
 
 LOCALIZATION_RECOVERY_PREFIX = "echo-localization-recovery:"
+VISTA_DELIVERY_PREFIX = "echo-vista-delivery:"
+
+
+def read_vista_delivery_checkpoint(package: Path) -> tuple[str, dict, dict]:
+    """Bind the accepted upload and Studio proof to the unchanged package."""
+    upload_path = package.with_name("private-upload-receipt.json")
+    studio_path = package.with_name("studio-thumbnail-receipt.json")
+    package_data, upload_data, studio_data = (
+        path.read_bytes() for path in (package, upload_path, studio_path)
+    )
+    pkg, upload, studio = map(json.loads, (package_data, upload_data, studio_data))
+    report = upload.get("report") or {}
+    video_id = str(report.get("video_id") or "")
+    delivery = report.get("delivery_verification") or {}
+    master, thumbnail, caption = (Path(pkg[key]) for key in ("master", "thumbnail", "caption"))
+    evidence = studio.get("studio_evidence") or {}
+    proof = studio_path.with_suffix(".png")
+    if (upload.get("schema") != "vista-private-upload/1"
+            or not youtube_studio_thumbnail.VIDEO_ID.fullmatch(video_id)
+            or delivery.get("verified") is not True or delivery.get("video_id") != video_id
+            or delivery.get("channel_id") != youtube_studio_thumbnail.CHANNEL_ID
+            or delivery.get("privacy_status") != "private"
+            or delivery.get("processing_status") != "succeeded"
+            or not (report.get("caption") or {}).get("id")
+            or studio.get("schema") != "sonia-studio-short-thumbnail/1"
+            or studio.get("ok") is not True or studio.get("verified_after_reload") is not True
+            or studio.get("video_id") != video_id
+            or not youtube_studio_thumbnail._persisted_image(evidence.get("image_src"), video_id)
+            or Path(studio.get("proof") or "").resolve() != proof.resolve()
+            or not proof.is_file()):
+        raise ValueError("VISTA delivery recovery requires verified private upload and Studio receipts")
+    with master.open("rb") as handle:
+        master_hash = hashlib.file_digest(handle, "sha256").hexdigest()
+    thumbnail_hash = youtube_studio_thumbnail._sha256(thumbnail)
+    if upload.get("master_sha256") != master_hash or studio.get("thumbnail_sha256") != thumbnail_hash:
+        raise ValueError("VISTA delivery recovery media hashes differ from the receipts")
+    hashes = [
+        *(hashlib.sha256(data).hexdigest() for data in (package_data, upload_data, studio_data)),
+        master_hash, thumbnail_hash, youtube_studio_thumbnail._sha256(caption),
+        youtube_studio_thumbnail._sha256(proof),
+    ]
+    revision = hashlib.sha256("".join(hashes).encode()).hexdigest()
+    return revision, report, {**studio, "receipt": str(studio_path), "resumed": True}
+
+
+def vista_delivery_revision(job_id: str) -> str:
+    with runtime._connect() as db:
+        row = db.execute("SELECT key FROM handoff_keys WHERE job_id=? AND key GLOB ?",
+                         (job_id, VISTA_DELIVERY_PREFIX + "*")).fetchone()
+    return row["key"].rsplit(":", 1)[-1] if row else ""
+
+
+def resume_vista_delivery(job_id: str, checkpoint_revision: str) -> dict:
+    """Reserve the same task after Studio proof exists, with no upload fallback."""
+    previous = runtime.get_job(job_id)
+    if (not previous or previous["agent_id"] != "echo" or previous["mode"] != "execute"
+            or previous["status"] != "failed"
+            or "youtube_studio_thumbnail.py" not in previous["error"]):
+        raise ValueError("Expected a failed ECHO Studio thumbnail attempt")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    day = datetime.now(ist).date()
+    if datetime.fromisoformat(previous["created_at"]).astimezone(ist).date() != day:
+        raise ValueError("VISTA delivery recovery requires today's IST job")
+    task = json.loads(previous["task"])
+    slot = task.get("slot")
+    if (task.get("brand") != "sonia_travel_vlogs" or task.get("stage") != "vista_short_publish"
+            or slot not in {"0900", "1300", "1800"}
+            or not runtime._job_fired_by_trigger(f"daily-vista-short-{slot}", task.get("origin_job", ""))):
+        raise ValueError("VISTA delivery recovery requires the original standing trigger")
+    package = Path(task["package"])
+    identity = hashlib.sha256(previous["task"].encode()).hexdigest()
+    with coordination.external_repair_guard(runtime._connect, previous):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE agent_id='echo' AND status IN ('queued','reserved','running')").fetchone()
+        if active:
+            raise coordination.RepairDeferred("ECHO has active work: " + active["id"])
+        if read_vista_delivery_checkpoint(package)[0] != checkpoint_revision:
+            raise ValueError("VISTA delivery checkpoint changed since review")
+        return stages.head_briefs_worker(
+            "helios", "echo",
+            carrying_detail="Resuming the existing VISTA private delivery",
+            briefing_detail="Verify the existing video and report delivery",
+            awaiting_detail="Awaiting scoped ECHO delivery verification",
+            extra_awaiting={"recovery_of": job_id, "checkpoint_revision": checkpoint_revision},
+            enqueue=lambda: runtime.enqueue_job(
+                "echo", previous["task"], mode=previous["mode"], tier=previous["tier"],
+                reserved=True, dedupe_key=f"{VISTA_DELIVERY_PREFIX}{day}:{identity}:{checkpoint_revision}",
+            ),
+        )
 
 
 def localization_only_recovery(job_id: str) -> bool:

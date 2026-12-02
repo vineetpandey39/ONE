@@ -7387,7 +7387,13 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 saved_upload = json.loads(upload_receipt.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 saved_upload = {}
-            if (saved_upload.get("master_sha256") == master_sha256
+            from openjarvis.one_agents import echo_recovery, youtube_studio_thumbnail
+            revision = echo_recovery.vista_delivery_revision(job["id"])
+            if revision:
+                reviewed_revision, upload_report, thumbnail_report = echo_recovery.read_vista_delivery_checkpoint(package)
+                if reviewed_revision != revision:
+                    raise RuntimeError("VISTA delivery checkpoint changed after reservation")
+            elif (saved_upload.get("master_sha256") == master_sha256
                     and (saved_upload.get("report") or {}).get("video_id")):
                 upload_report = dict(saved_upload["report"])
             else:
@@ -7402,11 +7408,11 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                                                  "report": upload_report}, ensure_ascii=False, indent=2),
                                      encoding="utf-8")
                 os.replace(temporary, upload_receipt)
-            from openjarvis.one_agents import youtube_studio_thumbnail
-            thumbnail_report = youtube_studio_thumbnail.set_short_thumbnail(
-                str(upload_report.get("video_id") or ""), thumbnail,
-                receipt_path=package.with_name("studio-thumbnail-receipt.json"),
-            )
+            if not revision:
+                thumbnail_report = youtube_studio_thumbnail.set_short_thumbnail(
+                    str(upload_report.get("video_id") or ""), thumbnail,
+                    receipt_path=package.with_name("studio-thumbnail-receipt.json"),
+                )
             upload_report = {**upload_report, "thumbnail_set": "youtube_studio_persistent_session",
                              "studio_thumbnail": thumbnail_report}
             upload_report, delivery_receipt = _require_private_delivery_receipt(
