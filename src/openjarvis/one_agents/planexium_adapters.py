@@ -1446,6 +1446,7 @@ class EnvatoAdapter:
                         if key == "{{input.blockedTitleKeywords}}":step["args"]["forbidden"] = inputs["blockedTitleKeywords"]
                         if key == "{{input.previouslyDownloadedTitles}}":step["args"]["forbidden"] = inputs["previouslyDownloadedTitles"]
                 fallback_row = None
+                rejected_context = False
                 catalog_queries = secondary_stock_queries(request)
                 # Preserve the established five-result cursor per search
                 # stage. A single-query legacy brief still gets a bounded
@@ -1465,6 +1466,11 @@ class EnvatoAdapter:
                                                        if requires_context
                                                        else catalog_request["subject"])
                     inputs["alternateTitleKeyword"] = catalog_request["subject"]
+                    # Keep the rejected download and prevent its bytes from
+                    # being attributed to the next provider receipt.
+                    candidate_root = (Path(output_root) / "replacement-stock" / f"{index}-{candidate}"
+                                      if rejected_context else Path(output_root))
+                    inputs["outputRoot"] = str(candidate_root)
                     pinned_item = (request.get('semantic_fallback_item')
                                    if catalog_query == request.get('semantic_fallback_query') else None)
                     catalog_uuid = request.get('semantic_fallback_catalog_uuid') if pinned_item else None
@@ -1492,8 +1498,6 @@ class EnvatoAdapter:
                             self.draft, receipt, request, catalog_query, candidate_steps, inputs)
                     try:
                         out, job = self.draft.run("planexium-envato", candidate_steps, inputs, receipt, timeout=10800)
-                        query_positions[query] = candidate
-                        break
                     except RuntimeError:
                         if pinned_item:
                             retry = receipt.with_name(receipt.stem + "-preview-retry.json")
@@ -1503,18 +1507,14 @@ class EnvatoAdapter:
                                 time.sleep(5)
                             out, job = self.draft.run("planexium-envato", candidate_steps, inputs,
                                                       retry, timeout=10800)
-                            query_positions[query] = candidate
-                            break
-                        if getattr(self.draft, 'stalled_native_download', lambda _receipt: False)(receipt):
+                        elif getattr(self.draft, 'stalled_native_download', lambda _receipt: False)(receipt):
                             # Keep the original partial transfer and immutable
                             # receipt. A stable retry receipt prevents repeated
                             # downloads on later resumes; never advance to an
                             # unverified asset or retry an active transfer.
                             retry_receipt = receipt.with_name(receipt.stem + '-download-retry.json')
                             out, job = self.draft.run('planexium-envato', asset_steps, inputs, retry_receipt, timeout=10800)
-                            query_positions[query] = candidate
-                            break
-                        if getattr(self.draft, "recovered_capacity_failure",
+                        elif getattr(self.draft, "recovered_capacity_failure",
                                    lambda _receipt, _root: False)(receipt, Path(output_root)):
                             # Keep the terminal ENOSPC receipt immutable. The
                             # repaired-capacity attempt has its own audit trail
@@ -1529,10 +1529,8 @@ class EnvatoAdapter:
                                 # reject this candidate. Classify that receipt
                                 # below so the bounded search can advance.
                                 receipt = retry_receipt
-                            else:
-                                query_positions[query] = candidate
-                                break
-                        if getattr(self.draft, "transient_pre_download_failure", lambda _receipt: False)(receipt):
+                                out = None
+                        elif getattr(self.draft, "transient_pre_download_failure", lambda _receipt: False)(receipt):
                             retry_receipt = self.context.artifact(
                                 f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}-browser-retry.json")
                             try:
@@ -1542,16 +1540,31 @@ class EnvatoAdapter:
                                 # this candidate. Classify that terminal receipt
                                 # so normal bounded candidate fallback continues.
                                 receipt = retry_receipt
-                            else:
-                                query_positions[query] = candidate
+                                out = None
+                        else:
+                            out = None
+                        if out is None:
+                            if not self.draft.subject_rejected(receipt):
+                                raise
+                            if candidate == first_candidate + self.failure_limit - 1:
+                                fallback_row = self.free_stock(catalog_request, index, Path(output_root))
                                 break
-                        if not self.draft.subject_rejected(receipt):
-                            raise
-                        if candidate == first_candidate + self.failure_limit - 1:
-                            fallback_row = self.free_stock(catalog_request, index, Path(output_root))
-                            break
-                        # The failed candidate ended before any paid/download step.
-                        # Keep its receipt; the next distinct result gets its own job.
+                            continue
+                    title = str(out.get("selected_asset_title") or "").strip()
+                    if not title or not verified_stock_subject(title, selected_request["subject"], out):
+                        raise ValueError("Provider success lacks a verified selected-asset subject title")
+                    if any(str(word).casefold() in title.casefold() for word in inputs["blockedTitleKeywords"]):
+                        raise ValueError("Selected asset contains a forbidden visual keyword")
+                    subject_evidence = out.get("asset_subject_verified") or {}
+                    if stock_context_matches(request, {"title": title, "subject_evidence": subject_evidence}):
+                        query_positions[query] = candidate
+                        break
+                    if pinned_item:
+                        raise ValueError("Pinned asset lacks relevant visual context; revise the selected item")
+                    rejected_context = True
+                    if candidate == first_candidate + self.failure_limit - 1:
+                        fallback_row = self.free_stock(catalog_request, index, Path(output_root))
+                        break
 
                 if fallback_row is not None:
                     if not stock_context_matches(request, fallback_row):
@@ -1567,7 +1580,7 @@ class EnvatoAdapter:
                         "effective_brief": request, "candidate": self.failure_limit, "fallback_after_envato_failures": self.failure_limit}, indent=2), encoding="utf-8")
                     receipts.append(fallback_row)
                     continue
-                path = Path(output_root) / f"scene-{index}" / f"planexium-scene-{index}.mp4"
+                path = candidate_root / f"scene-{index}" / f"planexium-scene-{index}.mp4"
                 if not path.is_file():
                     source = self.draft.artifact(out, job, path.name)
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1577,19 +1590,6 @@ class EnvatoAdapter:
                 if sha in hashes:
                     raise ValueError("Envato returned a duplicate source; preserve receipts for targeted repair")
                 hashes.add(sha)
-                title = str(out.get("selected_asset_title") or "").strip()
-                if not title or not verified_stock_subject(title, selected_request["subject"], out):
-                    raise ValueError("Provider success lacks a verified selected-asset subject title")
-                if any(str(word).casefold() in title.casefold() for word in inputs["blockedTitleKeywords"]):
-                    raise ValueError("Selected asset contains a forbidden visual keyword")
-                subject_evidence = out.get("asset_subject_verified") or {}
-                if not stock_context_matches(request, {
-                        "title": title,
-                        "tags": subject_evidence.get("tags"),
-                        "description": subject_evidence.get("description"),
-                        "subject_evidence": subject_evidence,
-                }):
-                    raise ValueError("Selected asset lacks relevant visual context")
                 titles.append(title)
                 row = {"provider": "Envato", "path": str(path), "job_id": job, "query": query,
                        "title": str(out.get("selected_asset_title") or ""), "catalog_query": catalog_query, "illustrative": True,
