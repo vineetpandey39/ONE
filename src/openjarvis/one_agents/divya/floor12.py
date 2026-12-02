@@ -29,6 +29,7 @@ def _run_local(job):
     allowed['alankaar'].add('prepare_edit')
     allowed['alankaar'].add('prepare_draft')
     allowed['alankaar'].add('reframe_shorts')
+    allowed['alankaar'].add('images')
     allowed.update(ares={'metadata'},lyra={'assemble'})
     allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
     allowed['raag'].update({'lyric_audit','songwriting_audit','segmented_music_prepare',
@@ -52,6 +53,12 @@ def _run_local(job):
         elif action in {'prepare_edit','prepare_draft'}:
             from .editorial import prepare
             result=prepare(root,draft=action=='prepare_draft')
+        elif action=='images':
+            from .worker import images
+            mission=read(root/'mission.json')
+            config=read(root/'config.json')
+            result=images(root,config,mission,payload.get('limit'))
+            write(root/'runtime/image-preproduction.json',result)
         elif action in {'metadata','thumbnails','assemble'}:
             from . import packaging
             result=getattr(packaging,action)(root)
@@ -240,7 +247,7 @@ def head_job(job,enqueue):
         return commission_daily(job,enqueue)
     payload=bound_payload(job)
     action=payload.get('action','status')
-    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
+    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
     seat=seat or {'lyric_audit':'raag','segmented_music_prepare':'raag','segmented_music_generate':'raag',
                   'segmented_music_stitch':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar',
