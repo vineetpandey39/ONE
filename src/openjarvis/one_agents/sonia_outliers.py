@@ -15,7 +15,8 @@ from pathlib import Path
 
 RUNS = 18
 DAY = 86400
-PEERS = ("@MountainTrekker", "@PassengerParamvir", "@DesiGirlTraveller", "@NomadicIndian")
+PEERS = ("@MountainTrekker", "@PassengerParamvir", "@DesiGirlTraveller", "@NomadicIndian",
+         "@TanyaKhanijow", "@visa2explore")
 VIDEO = "https://www.youtube.com/watch?v="
 
 
@@ -104,7 +105,8 @@ def rank(peers: list[dict], captured: float, previous: list[dict]) -> list[dict]
             baseline = [r for r in rows if r["timestamp"] < candidate["timestamp"]]
             if len(baseline) < 3:
                 continue
-            matched = [r for r in baseline if r["id"] in old and r["view_count"] >= old[r["id"]]]
+            comparison = [r for r in baseline if captured - r["timestamp"] <= 3 * age * DAY]
+            matched = [r for r in comparison if r["id"] in old and r["view_count"] >= old[r["id"]]]
             if (earlier and candidate["timestamp"] <= earlier["captured"] and len(matched) >= 3
                     and candidate["id"] in old and candidate["view_count"] >= old[candidate["id"]]):
                 delta_days = (captured - earlier["captured"]) / DAY
@@ -113,7 +115,6 @@ def rank(peers: list[dict], captured: float, previous: list[dict]) -> list[dict]
                 method = "observed_views_per_day_since_prior_snapshot"
                 comparison = matched
             else:
-                comparison = [r for r in baseline if captured - r["timestamp"] <= 3 * age * DAY]
                 if len(comparison) < 3:
                     continue
                 rate = candidate["view_count"] / age

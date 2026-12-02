@@ -255,7 +255,7 @@ def thumbnails(root):
     b['generation_prompt']=thumbnail_bible.generation_prompt(mission,b)
     write(root/'review-package/thumbnail-generation-brief.json',b)
     result=render_thumbnails(read(root/'config.json'),art,root/'publishing/thumbnails',b['title_lines'],b['subtitle'],hooks,
-                             creative=b)
+                             creative=b, landscape_hook=(b.get('hooks') or [None])[0])
     return {'status':'REVIEW_READY','manifest':result,'visual_review':'PENDING'}
 
 def assemble(root):

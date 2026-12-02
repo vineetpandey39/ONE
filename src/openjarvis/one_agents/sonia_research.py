@@ -103,7 +103,8 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
                 save()
                 return None
             if pilot and not story.get("outlier_evidence"):
-                cited = {urlsplit(url).hostname for url in urls if url and url in brief}
+                cited = {(urlsplit(url).hostname or "").removeprefix("www.") for url in urls if url and url in brief}
+                cited.discard("")
                 if len(cited) < 2:
                     attempt.update(status="rejected", note="Pilot fallback needs two independently sourced references")
                     save()

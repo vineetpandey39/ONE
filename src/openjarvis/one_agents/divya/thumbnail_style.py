@@ -24,35 +24,52 @@ STYLE = {
               'Mobile preview is review-only; ECHO uploads only the canonical 1280x720 file'],
 }
 
-def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creative=None):
+def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creative=None, landscape_hook=None):
     if not 1 <= len(title_lines) <= 2 or any(len(s) > 16 for s in title_lines):
         raise ValueError('Keep title to one or two short lines for mobile readability')
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     art_path = Path(art_path)
     art = 'data:image/png;base64,' + base64.b64encode(art_path.read_bytes()).decode()
     title = '<br>'.join(escape(s) for s in title_lines)
+    # The landscape thumbnail sells the specific curiosity/consequence, while
+    # the searchable title remains in YouTube metadata.  This mirrors the
+    # YATRA/PLANEXIUM story-first contract and prevents a generic song title
+    # from being mistaken for a high-CTR hook.
+    landscape_hook = str(landscape_hook or (hooks[0] if hooks else 'दिव्य भक्ति')).strip()
+    hook_words = landscape_hook.split()
+    split_at = max(1, (len(hook_words) + 1) // 2)
+    hook_line_1 = escape(' '.join(hook_words[:split_at]))
+    hook_line_2 = escape(' '.join(hook_words[split_at:]))
+    hook_markup = f'<span class="hook-a">{hook_line_1}</span>'
+    if hook_line_2:
+        hook_markup += f'<br><span class="hook-b">{hook_line_2}</span>'
     common = """*{box-sizing:border-box}html,body{margin:0;overflow:hidden;background:#043465}
-    .title{font-family:'Nirmala UI';font-weight:700;color:#ffdc62;
-    -webkit-text-stroke:2px #8d5515;paint-order:stroke fill;
-    text-shadow:0 3px 0 #6d4212,0 6px 0 #061d37,0 9px 16px #0009}
+    .title{font-family:'Nirmala UI';font-weight:900;color:#ffdc62;
+    -webkit-text-stroke:3px #111827;paint-order:stroke fill;
+    text-shadow:0 4px 0 #0a0f18,0 8px 18px #000c}
     .brand{font:600 19px 'Segoe UI';letter-spacing:2px;color:#fff0bf}
     """
     html = f'''<html lang="hi"><meta charset="utf-8"><style>{common}
     html,body{{width:1280px;height:720px}}
     .art{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
-    .shade{{position:absolute;left:760px;right:0;top:0;bottom:0;
-      background:linear-gradient(90deg,transparent 0%,#021d3d4d 46%,#01152e99 100%)}}
-    .copy{{position:absolute;left:785px;right:22px;top:125px;text-align:center}}
-    .title{{font-size:136px;line-height:1.28;margin:0;white-space:nowrap}}
-    .sub{{font:700 29px 'Segoe UI';color:white;margin-top:20px;text-shadow:0 3px 9px #000}}
+    .shade{{position:absolute;left:650px;right:0;top:0;bottom:0;
+      background:linear-gradient(90deg,transparent 0%,#01152ea8 18%,#010d20e8 100%)}}
+    .copy{{position:absolute;left:735px;right:38px;top:142px;text-align:left}}
+    .hook-card{{position:relative;padding:24px 28px 28px 30px;border-left:12px solid #ff3b30;
+      background:linear-gradient(105deg,#020914e8,#071a36c7 70%,#071a3633);
+      box-shadow:0 18px 32px #0008;transform:rotate(-1deg)}}
+    .title{{font-size:104px;line-height:1.06;margin:0;letter-spacing:-2px}}
+    .hook-a{{color:#fff}}.hook-b{{color:#ffd84f}}
+    .sub{{display:inline-block;font:900 27px 'Nirmala UI';color:#06111f;margin-top:24px;
+      padding:9px 17px;background:#ffd84f;box-shadow:5px 5px 0 #ff3b30;text-shadow:none}}
     .brand{{position:absolute;right:60px;top:43px}}
     </style><img class="art" src="{art}"><div class="shade"></div>
-    <div class="brand">SHLOKA BY SHLOKA</div><div class="copy"><div class="title">{title}</div>
+    <div class="brand">SHLOKA BY SHLOKA</div><div class="copy"><div class="hook-card"><div class="title">{hook_markup}</div></div>
     <div class="sub">{escape(subtitle)}</div></div>
     <script>
     // Each authored line stays one line; shrink only when a line or the block would overflow.
     const copy=document.querySelector('.copy'),title=document.querySelector('.title');
-    let size=136;
+    let size=104;
     while(size>64&&(title.scrollWidth>copy.clientWidth||copy.getBoundingClientRect().bottom>700)){{
       size-=4;title.style.fontSize=size+'px';}}
     </script></html>'''
