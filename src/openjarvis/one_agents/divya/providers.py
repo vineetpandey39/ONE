@@ -228,7 +228,14 @@ def generate_image(root, config, scene, reference=None):
         raise Blocked('Existing image differs from request; use a new scene revision')
     provider = LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     marker = 'DIVYA-'+fingerprint(request)[:16]
-    steps = image_steps(scene['prompt'],target.name,marker,reference,
+    # The canonical reference is already part of the bound conversation after
+    # scene one. Re-attaching it on every turn creates duplicate upload work,
+    # can exhaust the composer attachment path, and is unnecessary for visual
+    # continuity. Keep its hash in the immutable request receipt, but upload it
+    # only when no production conversation has been established yet.
+    reference_upload = (None if context_url and config.get('reuse_logged_in_image_session',False)
+                        else reference)
+    steps = image_steps(scene['prompt'],target.name,marker,reference_upload,
                         reuse_session=config.get('reuse_logged_in_image_session',False),context_url=context_url)
     receipt = root/'runtime/providers'/f'{marker}.json'
     if receipt.exists():
@@ -251,7 +258,7 @@ def generate_image(root, config, scene, reference=None):
     with Image.open(source) as image:
         image.verify()
     source_hash = digest(source)
-    for old in (root/'images').glob('*.png'):
+    for old in target.parent.glob('*.png'):
         if old != target and digest(old) == source_hash:
             raise Blocked('ChatGPT returned a stale duplicate image')
     target.parent.mkdir(parents=True,exist_ok=True)
