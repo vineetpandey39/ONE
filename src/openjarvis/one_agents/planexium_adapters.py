@@ -812,6 +812,7 @@ def concrete_stock_brief(request):
             subject="stars",
             semantic_fallback_query="two stars orbiting each other animation",
             semantic_fallback_subject="stars",
+            revise_primary_receipts=True,
             contextual_label="Illustrative binary-star orbit around a common center; not Gaia measurement data",
         )
         subject = "stars"
