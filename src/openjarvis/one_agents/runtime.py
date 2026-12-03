@@ -3730,6 +3730,16 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         portfolio_payload = {}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "commission":
         return _hermes_commission(job, portfolio_payload)
+    if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_print":
+        from openjarvis.tools.kdp_browser_publisher import validate_packet
+        run_dir = str(portfolio_payload["run_dir"])
+        packet = validate_packet(run_dir)
+        saved = json.loads((Path(run_dir) / "kdp_publish_state.json").read_text(encoding="utf-8"))
+        if not saved.get("asin") or not saved.get("scribe_job_id"):
+            raise ValueError("Print recovery requires the existing eBook ASIN and SCRIBE checkpoint")
+        child = _enqueue_print_packet(job, packet, run_dir, saved["scribe_job_id"], saved["asin"])
+        return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]},
+                "content": "Existing book handed to print recovery; no manuscript generation requested."}
 
     if mode == "report":
         return _hermes_report(job)
@@ -4778,6 +4788,16 @@ def _run_mercury(job: dict[str, Any]) -> dict[str, Any]:
             "content": "Rights-safe route proposed; no store was changed."}
 
 
+def _enqueue_print_packet(job, packet, run_dir, scribe_job_id, ebook_asin):
+    return enqueue_job("imprimatur", json.dumps({
+        "phase": "print_packet", "run_dir": run_dir, "scribe_job_id": scribe_job_id,
+        "ebook_asin": ebook_asin, "origin_job": job["id"],
+        "mission_id": _json_task(job).get("mission_id") or job["id"],
+        "formats": _json_task(job).get("formats", ["paperback", "hardcover"]),
+    }), mode="execute", tier="fast",
+        dedupe_key=f"kdp-print-packet:{ebook_asin}:{packet.checksums['manuscript']}")
+
+
 def _queue_print_formats(job: dict[str, Any], packet: Any, run_dir: str,
                          scribe_job_id: str, ebook_asin: str) -> dict[str, Any]:
     """Build the print interior and queue whichever formats the length allows.
@@ -4798,21 +4818,21 @@ def _queue_print_formats(job: dict[str, Any], packet: Any, run_dir: str,
     # around a 46-page book, a spine cut for roughly 220 pages. Building the
     # packet renders the interior, counts the pages it actually has, and cuts
     # the cover to that, which is the only order a physical book allows.
-    try:
-        packet_files = print_packet.build(run_dir)
-    except Exception as exc:  # noqa: BLE001 - the eBook is already live
-        return {"queued": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
+    # Runs in its own durable job: failures must reach the governor without
+    # changing the already successful eBook lifecycle.
+    packet_files = print_packet.build(run_dir)
 
     # Checked rather than trusted, against the same preflight a person would
     # run. A rejected upload costs one of the format's two weekly slots.
     check = preflight_paperback(run_dir)
     if not check.ready:
-        return {"queued": [], "skipped": "the print packet does not pass preflight",
-                "errors": check.errors, **packet_files.to_dict()}
+        raise RuntimeError("Print preflight failed: " + "; ".join(check.errors))
 
     allowed = eligible_formats(packet_files.page_count)
     queued: list[dict[str, Any]] = []
-    for fmt in ("paperback", "hardcover"):
+    for fmt in _json_task(job).get("formats", ["paperback", "hardcover"]):
+        if fmt not in {"paperback", "hardcover"}:
+            raise ValueError(f"Unsupported print format: {fmt}")
         if not allowed.get(fmt):
             continue
         child = enqueue_job("imprimatur", json.dumps({
@@ -4820,7 +4840,8 @@ def _queue_print_formats(job: dict[str, Any], packet: Any, run_dir: str,
             "scribe_job_id": scribe_job_id, "ebook_asin": ebook_asin,
             "interior_path": packet_files.interior_pdf,
             "cover_path": packet_files.cover_pdf,
-        }), mode="execute", tier="fast")
+        }), mode="execute", tier="fast",
+            dedupe_key=f"kdp-print:{ebook_asin}:{fmt}:{packet.checksums['manuscript']}")
         queued.append({"format": fmt, "job_id": child["id"]})
 
     _publishing_event(job, agent="IMPRIMATUR", event_type="print_formats_queued",
@@ -5078,6 +5099,12 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
         return {"agent": "IMPRIMATUR", "phase": "approval", "approval_id": action.id,
                 "draft": draft, "content": "KDP draft is complete and queued for per-title approval."}
 
+    if mode == "print_packet":
+        stages.set_stage("imprimatur", stages.EXECUTING, f"Preparing print packet: {packet.title}")
+        plan = _queue_print_formats(job, packet, run_dir, scribe_job_id, str(payload["ebook_asin"]))
+        return {"agent": "IMPRIMATUR", "phase": "print_packet", "print_formats": plan,
+                "content": "Print preflight passed; eligible editions handed to upload workers."}
+
     if mode == "print":
         fmt = str(payload.get("format") or "paperback")
         stages.set_stage("imprimatur", stages.EXECUTING,
@@ -5186,7 +5213,8 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
             # Queued rather than done inline: each print format is its own
             # browser run and its own weekly quota, and a failure in one must
             # not undo the eBook that already succeeded.
-            print_plan = _queue_print_formats(job, packet, run_dir, scribe_job_id, asin)
+            print_child = _enqueue_print_packet(job, packet, run_dir, scribe_job_id, asin)
+            print_plan = {"packet_job_id": print_child["id"], "status": "queued"}
             return {"agent": "IMPRIMATUR", "phase": "complete", "asin": asin,
                     "print_formats": print_plan,
                     "kdp_status": status.get("kdp_status"), "handoff": confirmed,
@@ -5223,6 +5251,8 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
 
 def _run_leda(job: dict[str, Any]) -> dict[str, Any]:
     payload = _json_task(job); logic = _publishing_growth_logic()
+    from openjarvis.one_agents.publishing_blockers import canonical_payload
+    payload = canonical_payload(payload)
     title = str(payload.get("title") or "(untitled)")
     stages.worker_confirms_receipt("leda", f"Preparing owned-audience plan for {title}")
     from openjarvis.one_agents.publishing_growth import audience_assets
@@ -5234,7 +5264,9 @@ def _run_leda(job: dict[str, Any]) -> dict[str, Any]:
                                           "phase": "organic_distribution", "audience": plan})
     ares_job = enqueue_job("ares", json.dumps(growth), mode="execute", tier="fast")
     stages.clear_stage("leda")
+    from openjarvis.one_agents.publishing_blockers import delivery_hold
     return {"agent": "LEDA", "audience": plan,
+            **delivery_hold("audience_delivery", plan.get("blockers", [])),
             "handed_to": {"agent": "ARES", "job_id": ares_job["id"]},
             "content": "Source-backed reader companion and email draft saved; delivery awaits sender/consent configuration."}
 
@@ -5248,6 +5280,8 @@ def _run_metron(job: dict[str, Any]) -> dict[str, Any]:
         return _kdp_payments_sync(job)
 
     payload = _json_task(job); logic = _publishing_growth_logic()
+    from openjarvis.one_agents.publishing_blockers import canonical_payload
+    payload = canonical_payload(payload)
     stages.worker_confirms_receipt("metron", "Establishing the seven-day performance baseline")
     from openjarvis.one_agents.publishing_growth import measurement
     report = measurement(payload, logic.measurement_baseline)
@@ -5255,7 +5289,10 @@ def _run_metron(job: dict[str, Any]) -> dict[str, Any]:
                       stage="measurement", summary="Seven-day measurement loop opened",
                       details=report, status="completed")
     stages.clear_stage("metron")
+    from openjarvis.one_agents.publishing_blockers import delivery_hold
     return {"agent": "METRON", "measurement": report,
+            **delivery_hold("measurement", ["Missing metrics: " + ", ".join(report.get("missing", []))]
+                            if report.get("status") == "awaiting_metrics" else [], kind="capacity"),
             "content": f"Seven-day review checkpoint saved; measurement status: {report['status']}. Missing data is not zero."}
 
 
@@ -7175,6 +7212,8 @@ def _run_ares(job: dict[str, Any]) -> dict[str, Any]:
                 "content": "YouTube packaging moved to LYRA on Floor 12; payload forwarded unchanged.",
                 "handed_to": {"agent": "LYRA", "job_id": forwarded["id"]}}
     if payload.get("workflow") == "publishing_portfolio":
+        from openjarvis.one_agents.publishing_blockers import canonical_payload
+        payload = canonical_payload(payload)
         title = str(payload.get("title") or "(untitled)")
         plan = {
             "title": title, "status": "DRAFT", "real_spend": False,
@@ -7188,7 +7227,9 @@ def _run_ares(job: dict[str, Any]) -> dict[str, Any]:
         _publishing_event(job, agent="ARES", event_type="organic_plan",
                           stage="organic_distribution", summary="No-spend launch plan drafted",
                           details={"channels": plan["channels"], "paid_ads": plan["paid_ads"]})
+        from openjarvis.one_agents.publishing_blockers import delivery_hold
         return {"agent": "ARES", "organic_distribution": plan,
+                **delivery_hold("organic_distribution", ["Publishing portfolio adapter currently produces a plan only; no external posting implementation or receipt"], kind="repairable"),
                 "handed_to": {"agent": "METRON", "job_id": metron_job["id"]},
                 "content": "Organic distribution plan drafted; no ad spend or external post executed."}
     return _local_plan(job)
