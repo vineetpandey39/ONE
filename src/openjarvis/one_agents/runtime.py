@@ -7439,6 +7439,11 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 upload_report, delivery_receipt = _require_private_delivery_receipt(
                     uploader, package, master, upload_report
                 )
+            if not already_public:
+                from openjarvis.one_agents import vista_studio_metadata
+                upload_report["studio_metadata"] = vista_studio_metadata.apply(
+                    uploader, package, pkg, upload_report["video_id"]
+                )
             from openjarvis.one_agents import youtube_studio_shopping
             shopping_plan = pkg.get("shopping") or {}
             if already_public and shopping_plan.get("status") not in {
@@ -7478,6 +7483,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     "current_delivery": current_delivery,
                     "master": str(master), "thumbnail": str(thumbnail), "subtitles": str(caption),
                     "delivery_receipt": str(delivery_receipt),
+                    "studio_metadata": upload_report.get("studio_metadata"),
                     "shopping": shopping_report,
                     "monetization_scorecard": str(monetization_scorecard),
                     "content": (("VISTA Short reconciled with existing public video: " if already_public

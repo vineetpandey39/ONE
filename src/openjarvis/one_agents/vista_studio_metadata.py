@@ -1,0 +1,133 @@
+"""Apply VISTA's two additional fields to a verified private Sonia Short."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from importlib.resources import files
+from pathlib import Path
+
+from openjarvis.one_agents import youtube_studio_thumbnail as studio
+
+VIDEOS = "https://www.googleapis.com/youtube/v3/videos"
+
+
+def _country(spec: dict) -> str | None:
+    countries = {}
+    for row in files("tzdata.zoneinfo").joinpath("iso3166.tab").read_text(encoding="utf-8").splitlines():
+        if row and not row.startswith("#"):
+            _, name = row.split("\t", 1)
+            countries[name.casefold()] = name
+    countries.update({
+        "usa": "United States", "us": "United States",
+        "uk": "United Kingdom", "uae": "United Arab Emirates",
+        "england": "United Kingdom", "scotland": "United Kingdom",
+        "viet nam": "Vietnam",
+    })
+    story = spec.get("story") or {}
+    matches = {
+        countries[part]
+        for value in (story.get("destination"), spec.get("destination"))
+        for part in (piece.strip().casefold() for piece in str(value or "").split(","))
+        if part in countries
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def _paid_promotion(uploader, video_id: str) -> dict:
+    access, _ = uploader.refresh_access(uploader.load_credentials())
+    headers = {"Authorization": f"Bearer {access}"}
+    read_url = f"{VIDEOS}?part=snippet,status,paidProductPlacementDetails&id={video_id}"
+
+    def read():
+        items = uploader._json(read_url, headers=headers).get("items") or []
+        if (len(items) != 1 or items[0].get("id") != video_id
+                or items[0].get("snippet", {}).get("channelId") != studio.CHANNEL_ID
+                or items[0].get("status", {}).get("privacyStatus") != "private"):
+            raise RuntimeError("VISTA metadata requires the exact private Sonia upload")
+        return (items[0].get("paidProductPlacementDetails") or {}).get("hasPaidProductPlacement")
+
+    value = read()
+    if value is True:
+        return {"status": "existing_yes_preserved", "value": True}
+    if value is not False:
+        uploader._json(f"{VIDEOS}?part=paidProductPlacementDetails", headers=headers, method="PUT",
+                       data={"id": video_id, "paidProductPlacementDetails": {"hasPaidProductPlacement": False}})
+        if read() is not False:
+            raise RuntimeError("YouTube did not confirm paid promotion No")
+    return {"status": "verified", "value": False}
+
+
+def _location_field(page):
+    field = page.get_by_role("textbox", name="Video location", exact=True)
+    more = page.get_by_role("button", name=re.compile(r"^show more$", re.I))
+    more.or_(field).first.wait_for(state="visible")
+    if not field.is_visible():
+        more.click()
+    field.wait_for(state="visible")
+    return field
+
+
+def _set_country(video_id: str, country: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    launcher = studio._sonia_chrome()
+    state = launcher.ensure()
+    if str(state).startswith("failed"):
+        raise RuntimeError(f"Sonia persistent Chrome is unavailable: {state}")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{launcher.PORT}", timeout=20_000)
+        page = browser.contexts[0].new_page()
+        page.set_default_timeout(20_000)
+        try:
+            page.goto(f"https://studio.youtube.com/video/{video_id}/edit", wait_until="domcontentloaded")
+            studio._wait_for_sonia_channel(page)
+            field = _location_field(page)
+            selected = page.get_by_role("button", name=f"Video location {country}", exact=True)
+            if selected.is_visible():
+                return
+            field.fill(country)
+            options = page.get_by_role("listbox", name="Video location", exact=True)
+            options.get_by_role("option", name=country, exact=True).click()
+            selected.wait_for(state="visible")
+            save = page.get_by_role("button", name="Save", exact=True)
+            save.click()
+            from playwright.sync_api import expect
+            expect(save).to_be_disabled()
+            page.reload(wait_until="domcontentloaded")
+            _location_field(page)
+            selected.wait_for(state="visible")
+        finally:
+            page.close()
+
+
+def apply(uploader, package: Path, pkg: dict, video_id: str) -> dict:
+    """Record each result independently so a Studio issue cannot repeat the upload."""
+    if not studio.VIDEO_ID.fullmatch(video_id):
+        raise ValueError("VISTA metadata received an invalid video ID")
+    receipt = package.with_name("vista-studio-metadata-receipt.json")
+    result = {"video_id": video_id}
+    try:
+        result["paid_promotion"] = _paid_promotion(uploader, video_id)
+    except Exception as exc:
+        result["paid_promotion"] = {"status": "pending", "error": str(exc)}
+    try:
+        raw = (package.parent.parent / "spec.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != (pkg.get("geography_binding") or {}).get("spec.json"):
+            raise ValueError("VISTA package has no matching story spec")
+        country = _country(json.loads(raw.decode("utf-8-sig")))
+        if country and result["paid_promotion"]["status"] != "pending":
+            _set_country(video_id, country)
+            result["location"] = {"status": "verified", "value": country}
+        elif country:
+            result["location"] = {"status": "pending", "value": country,
+                                  "reason": "private video identity check incomplete"}
+        else:
+            result["location"] = {"status": "skipped", "reason": "no unambiguous destination country"}
+    except Exception as exc:
+        result["location"] = {"status": "pending", "error": str(exc)}
+    temporary = receipt.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, receipt)
+    return {**result, "receipt": str(receipt)}
