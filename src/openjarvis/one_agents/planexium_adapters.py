@@ -607,8 +607,14 @@ def envato_lease(path: Path, queue: Path, mission: str, *, wait_seconds=0, on_wa
 def probe_stock(path: Path) -> dict:
     import subprocess
     result = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-                            capture_output=True, text=True, check=True, timeout=60)
-    data = json.loads(result.stdout)
+                            capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            check=True, timeout=60)
+    if not isinstance(result.stdout, str) or not result.stdout.strip():
+        raise ValueError("Acquired stock ffprobe returned no JSON")
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Acquired stock ffprobe returned invalid JSON") from exc
     video = next((s for s in data["streams"] if s.get("codec_type") == "video"), {})
     seconds = float(data.get("format", {}).get("duration") or 0)
     if (video.get("width"), video.get("height")) != (1920, 1080) or seconds <= 0:
@@ -624,7 +630,8 @@ def normalize_free_stock_1080p(path: Path, *, envato_derivative: Path | None = N
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=width,height", "-of", "json", str(path)],
-        capture_output=True, text=True, check=True, timeout=60,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        check=True, timeout=60,
     )
     stream = (json.loads(result.stdout).get("streams") or [{}])[0]
     width, height = int(stream.get("width") or 0), int(stream.get("height") or 0)
