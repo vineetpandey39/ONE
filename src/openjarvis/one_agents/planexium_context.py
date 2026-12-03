@@ -56,6 +56,8 @@ PIPELINE_LABELS = {
     'Illustrative laboratory spectrophotometer; not Curiosity instrument footage',
     ('Illustrative clean-laboratory isolation chamber; '
      'formal cleanroom certification not visually verified'),
+    'Illustrative companion-star wobble animation; not a Gaia data visualization',
+    'Illustrative two-star motion for a barycenter explanation; not Gaia measurement data',
 }
 
 PIPELINE_LABEL_ALIASES = {
@@ -64,6 +66,9 @@ PIPELINE_LABEL_ALIASES = {
     # limitation with the older wording; accept only that exact prior label.
     'Illustrative laboratory mineral/rock sample analysis; meteorite origin not visually verified': {
         'Illustrative laboratory rock-sample analysis; meteorite origin not visually verified',
+    },
+    'Illustrative two-star motion for a barycenter explanation; not Gaia measurement data': {
+        'Illustrative binary-star orbit around a common center; not Gaia measurement data',
     },
 }
 
