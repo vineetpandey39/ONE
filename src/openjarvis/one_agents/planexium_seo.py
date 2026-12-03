@@ -238,7 +238,11 @@ def generate(package, science, *, job_id, llm=ollama_json, editorial_feedback=No
     concepts = {str(c.get("name")): c for c in package.get("thumbnail_strategy", {}).get("concepts", [])}
     rendered = [v for v in package.get("thumbnail_experiment", {}).get("variants", [])
                 if v.get("name") in concepts and v.get("path") and Path(v["path"]).is_file()]
-    preferred = max(rendered, key=lambda row: float((row.get('score') or {}).get('score', 0))) if rendered else None
+    sealed_winner = str(package.get("thumbnail_experiment", {}).get("winner") or "").strip().casefold()
+    preferred = next((row for row in rendered
+                      if str(row.get("name") or "").strip().casefold() == sealed_winner), None)
+    if preferred is None and rendered:
+        preferred = max(rendered, key=lambda row: float((row.get('score') or {}).get('score', 0)))
     preferred_hook = str(concepts.get(preferred.get("name"), {}).get("text") or "") if preferred else ""
     required_titles = [str(t) for t in package.get("title_variants", [])
                        if title_matches_thumbnail_promise(str(t), preferred_hook)] if preferred_hook else []
@@ -525,7 +529,8 @@ def _run_job(job):
 def title_matches_thumbnail_promise(title: str, hook: str) -> bool:
     """Require the selected title to state the winning thumbnail's concrete promise."""
     aliases = {"mins": "minute", "min": "minute", "minutes": "minute",
-               "captured": "capture", "captures": "capture", "capturing": "capture"}
+               "captured": "capture", "captures": "capture", "capturing": "capture",
+               "stellar": "star", "stars": "star"}
     generic = {"the", "a", "an", "why", "how", "where", "what", "does", "do", "is",
                "to", "from", "with", "in", "of", "and"}
 
