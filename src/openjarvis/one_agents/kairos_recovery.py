@@ -17,18 +17,43 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _original(job_id: str) -> tuple[dict, dict]:
+def _original(job_id: str, seen: frozenset[str] = frozenset()) -> tuple[dict, dict]:
+    if job_id in seen:
+        raise ValueError("Cyclic KAIROS recovery chain")
     previous = runtime.get_job(job_id)
     if not previous or previous["agent_id"] != "kairos" or previous["status"] not in {"completed", "failed"}:
         raise ValueError("Inactive KAIROS job required")
     task = json.loads(previous["task"])
     result = json.loads(previous.get("result") or "{}")
-    if (previous["mode"] != "execute" or task["brand"] != "aibyvineet" or task.get("recovery_of")
-            or result.get("error") != "evidence_insufficient" or result.get("published") is not False
+    parent_id = task.get("recovery_of")
+    expected_error = "no_usable_copy" if parent_id else "evidence_insufficient"
+    if (previous["mode"] != "execute" or task["brand"] != "aibyvineet"
+            or result.get("error") != expected_error or result.get("published") is not False
             or previous.get("external_job") or result.get("run_dir")):
-        raise ValueError("KAIROS can recover only a carousel stopped at evidence admission")
+        raise ValueError("KAIROS recovery requires a stop before rendering or publication")
     if datetime.fromisoformat(previous["created_at"]).astimezone(IST).date() != datetime.now(IST).date():
         raise ValueError("The original carousel belongs to a past business day")
+    outputs = runtime._home() / "agent_outputs" / "aibyvineet"
+    if parent_id:
+        parent, _ = _original(parent_id, seen | {job_id})
+        original = json.loads(parent["task"])
+        for key in ("recovery_of", "evidence_checkpoint", "checkpoint_sha256"):
+            original.pop(key, None)
+        if any(task.get(key) != value for key, value in original.items()) or set(task) != (
+                original.keys() | {"recovery_of", "evidence_checkpoint", "checkpoint_sha256"}):
+            raise ValueError("KAIROS replacement changed its parent task")
+        with runtime._connect() as db:
+            key = f"kairos-evidence:{parent_id}:{task['checkpoint_sha256']}"
+            reservation = db.execute("SELECT job_id FROM handoff_keys WHERE key=?", (key,)).fetchone()
+        if reservation is None or reservation["job_id"] != job_id:
+            raise ValueError("KAIROS copy failure has no bound reservation")
+        rejected = outputs / f"{job_id}-rejected" / "copy_candidates.json"
+        if (Path(result.get("copy_candidates") or "").resolve() != rejected.resolve()
+                or not rejected.is_file()
+                or set(rejected.parent.iterdir()) != {rejected}
+                or set(outputs.glob(f"{job_id}-*")) != {rejected.parent}):
+            raise ValueError("KAIROS copy stop has unexpected or missing artifacts")
+        return previous, original
     origin = runtime.get_job(task["origin_job"])
     if (not origin or origin["agent_id"] != "ia"
             or json.loads(origin.get("result") or "{}").get("handed_to", {}).get("job_id") != job_id
@@ -36,7 +61,6 @@ def _original(job_id: str) -> tuple[dict, dict]:
             or task.get("publish_authority") != f"standing_owner_policy:{TRIGGER}"
             or not runtime._job_fired_by_trigger(TRIGGER, origin["id"])):
         raise ValueError("The original IRIS handoff and scheduled publishing receipt are required")
-    outputs = runtime._home() / "agent_outputs" / "aibyvineet"
     if any(outputs.glob(f"{job_id}-*")):
         raise ValueError("Existing KAIROS assets require reconciliation before recovery")
     return previous, task
@@ -70,6 +94,10 @@ def _checkpoint(previous: dict, path: str, sha256: str) -> tuple[str, list[dict]
                 or not row.get("source_type") or row["source_type"] == "unknown"
                 or not timedelta() <= now - published <= timedelta(hours=24)):
             raise ValueError("KAIROS checkpoint contains stale or unverified evidence")
+        if not row.get("evidence_id"):
+            row["evidence_id"] = "src-" + _digest(row["source_url"].encode())[:16]
+    if len({row["evidence_id"] for row in rows}) != len(rows):
+        raise ValueError("KAIROS checkpoint contains ambiguous citation IDs")
     if not evidence.verify({"eligible": rows}, pillar)["ok"]:
         raise ValueError("KAIROS revised evidence did not meet the original quorum")
     return pillar, rows
@@ -77,8 +105,10 @@ def _checkpoint(previous: dict, path: str, sha256: str) -> tuple[str, list[dict]
 
 def resume_evidence_job(job_id: str, *, checkpoint: str, sha256: str) -> dict:
     """Reserve the concrete replacement through IRIS and preserve the old row."""
-    previous, _ = _original(job_id)
+    previous, original = _original(job_id)
     checkpoint = str(Path(checkpoint).resolve())
+    if json.loads(previous["task"]).get("checkpoint_sha256") == sha256:
+        raise ValueError("KAIROS copy recovery requires a revised checkpoint")
     with coordination.external_repair_guard(runtime._connect, previous):
         _checkpoint(previous, checkpoint, sha256)
         with runtime._connect() as db:
@@ -96,7 +126,7 @@ def resume_evidence_job(job_id: str, *, checkpoint: str, sha256: str) -> dict:
             )
         if active:
             raise coordination.RepairDeferred(f"IRIS/KAIROS already has active production: {active['id']}")
-        task = {**json.loads(previous["task"]), "recovery_of": job_id,
+        task = {**original, "recovery_of": job_id,
                 "evidence_checkpoint": checkpoint, "checkpoint_sha256": sha256}
         with coordination.repair_dispatch(previous, sha256):
             return stages.head_briefs_worker(

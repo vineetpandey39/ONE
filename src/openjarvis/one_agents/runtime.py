@@ -10659,6 +10659,7 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
         ports["verified_feed"] = _kairos_verified_feed
     if checkpoint_rows is not None:
         ports["collect"] = lambda _query: {"eligible": checkpoint_rows}
+        ports["require_generated_visuals"] = True
     return kairos.run(job, kairos.Ports(**ports))
 
 
