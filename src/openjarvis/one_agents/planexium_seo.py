@@ -453,12 +453,7 @@ def _run_job(job):
     gate = json.loads(gate_path.read_text(encoding="utf-8"))
     if digest(package["master"]) != gate["master_sha256"]:
         raise ValueError("Master differs from reviewed video")
-    science_path = root/"science-plan.json"
-    science = json.loads(science_path.read_text(encoding="utf-8"))
-    reviewed_candidate = reviewed.get("candidate") if reviewed else None
-    if reviewed and "candidate" in reviewed:
-        if not isinstance(reviewed_candidate, dict) or reviewed.get("science_sha256") != digest(science_path):
-            raise ValueError("Reviewed SEO candidate requires the original science plan")
+    science = json.loads((root/"science-plan.json").read_text(encoding="utf-8"))
     revision = reviewed['revision'] if reviewed else payload.get("revision", "")
     if revision and not re.fullmatch(r"[a-z0-9-]{1,40}", revision):
         raise ValueError("Invalid SEO revision")
@@ -478,16 +473,8 @@ def _run_job(job):
             attempts.append(candidate)
             _write(seo_dir/"ares-model-attempts.json", {"job_id": job["id"], "attempts": attempts})
             return candidate
-        def reviewed_copy(_prompt, _inputs):
-            return reviewed_candidate
-
         result = generate(package, science, job_id=job["id"],
-                          editorial_feedback=payload.get("editorial_feedback"),
-                          llm=reviewed_copy if reviewed_candidate is not None else model_with_evidence)
-        if reviewed_candidate is not None:
-            if digest(result["thumbnail_path"]) != gate["thumbnail_sha256"]:
-                raise ValueError("Reviewed SEO candidate changed the sealed thumbnail")
-            result["metadata_source"] = "ares_reviewed_candidate"
+                          editorial_feedback=payload.get("editorial_feedback"), llm=model_with_evidence)
         _write(target, result)
         _write(receipt_path, {"agent": "ARES", "job_id": job["id"],
                              "master_sha256": digest(package["master"]),
