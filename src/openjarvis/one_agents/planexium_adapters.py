@@ -790,6 +790,12 @@ def concrete_stock_brief(request):
         )
         subject = "stars"
         query = request["query"]
+    elif subject == "telescope" and query.strip() == "telescope stellar tracking night":
+        # "Stellar" is an editorial adjective; catalogue metadata proves the
+        # same shot with the visible night setting plus the telescope. Lead
+        # with that independent, literal context while retaining star tracking.
+        request["query"] = "night telescope tracking stars"
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
