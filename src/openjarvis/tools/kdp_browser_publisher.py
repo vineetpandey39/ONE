@@ -130,6 +130,8 @@ def validate_packet(run_dir: str | Path) -> SubmissionPacket:
                  for kind in used}
 
     assert manuscript is not None and cover is not None
+    from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
+    assert_clean_manuscript(manuscript)
     return SubmissionPacket(
         run_dir=str(base), metadata_path=str(metadata_path),
         manuscript_path=str(manuscript), cover_path=str(cover),
