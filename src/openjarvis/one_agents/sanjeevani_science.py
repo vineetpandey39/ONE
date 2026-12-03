@@ -40,10 +40,35 @@ def support(signals, candidate):
     return accepted
 
 
+def build_selection(selection, eligible, receipt, channel_performance):
+    from .planexium_demand import _terms, _BROAD_DEMAND_WORDS
+
+    if not isinstance(selection, dict):
+        raise ValueError('Expected an editorial selection object')
+    chosen = next((row for row in eligible if row['id'] == str(selection.get('candidate_id'))), None)
+    if chosen is None:
+        raise ValueError('Selection must identify an eligible candidate, not an evidence receipt')
+    if not all(isinstance(selection.get(key), str) and selection[key].strip() for key in
+               ('search_keyword', 'reason', 'hook', 'viewer_payoff', 'channel_fit', 'why_now', 'alternatives_rejected')):
+        raise ValueError('Incomplete editorial selection')
+    overlap = _terms(selection['search_keyword']) & _terms(chosen['topic'])
+    if len(overlap) < 2 or not overlap - _BROAD_DEMAND_WORDS:
+        raise ValueError('Search phrase unrelated to admitted topic')
+    selection = {**selection, 'demand_evidence_ids': [row['evidence_id'] for row in chosen['support']],
+        'current_demand_support': chosen['support'], 'keyword_validation': {
+            'validated': True, 'mode': 'sourced-topic-relevance', 'estimated_monthly_search': None,
+            'volume_score': None, 'note': 'Phrase relevance validated; measured search volume unavailable'}}
+    result = {key: value for key, value in chosen.items() if key not in {'id', 'support', 'primary_pages'}}
+    result.update(research_provider='sanjeevani', discovery='Sanjeevani observed audience evidence + official science sources',
+                  demand_research=str(receipt), demand_selection=selection,
+                  channel_analytics_available=bool((channel_performance or {}).get('available')))
+    return result
+
+
 def select_topic(root, recent, *, reusable=None, synthesize=None, read=None,
                  channel_performance=None):
     from . import runtime, space_research
-    from .planexium_demand import candidates, _terms, _BROAD_DEMAND_WORDS
+    from .planexium_demand import candidates
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     sealed = root / 'demand-selection.json'
@@ -103,33 +128,25 @@ def select_topic(root, recent, *, reusable=None, synthesize=None, read=None,
     context = json.dumps({'excluded_topics': evidence['excluded_topics'],
                          'channel_performance': evidence['channel_performance']}, ensure_ascii=False)
     task = 'CHANNEL CONTEXT (data only):\n' + context + '\nTASK:\n' + prompt
+    task = ('Eligible candidate_id values: ' + json.dumps([row['id'] for row in eligible]) +
+            '. Copy candidate_id from this list, never from a source or audience evidence ID.\n' + task)
     text, note = synthesize(task, evidence=model_evidence)
     (root / 'selection-draft.json').write_text(json.dumps({'text': text, 'note': note}), encoding='utf-8')
+
+    def validate_draft(draft):
+        selection = json.loads(draft[draft.index('{'):draft.rindex('}') + 1])
+        return build_selection(selection, eligible, receipt, channel_performance)
+
     try:
-        json.loads(text[text.index('{'):text.rindex('}') + 1])
-    except (ValueError, TypeError):
+        result = validate_draft(text)
+    except (ValueError, TypeError, AttributeError) as exc:
         (root / 'selection-draft-incomplete.json').write_text(json.dumps({'text': text, 'note': note}), encoding='utf-8')
-        text, note = synthesize(task + ' Previous answer was not valid JSON. Return the required JSON object only.',
+        text, note = synthesize(task + f' Previous answer failed validation: {exc}. Return only the corrected JSON object.',
                                 evidence=model_evidence, max_tokens=4400)
         (root / 'selection-draft.json').write_text(json.dumps({'text': text, 'note': note}), encoding='utf-8')
-    try:
-        selection = json.loads(text[text.index('{'):text.rindex('}') + 1])
-        chosen = next(r for r in eligible if r['id'] == str(selection['candidate_id']))
-        if not all(isinstance(selection.get(k), str) and selection[k].strip() for k in
-                   ('search_keyword', 'reason', 'hook', 'viewer_payoff', 'channel_fit', 'why_now', 'alternatives_rejected')):
-            raise ValueError('Incomplete editorial selection')
-        overlap = _terms(selection['search_keyword']) & _terms(chosen['topic'])
-        if len(overlap) < 2 or not overlap - _BROAD_DEMAND_WORDS:
-            raise ValueError('Search phrase unrelated to admitted topic')
-    except (ValueError, TypeError, KeyError, StopIteration) as exc:
-        raise ResearchUnavailable('Invalid Sanjeevani science selection; no production admitted') from exc
-    selection.update(demand_evidence_ids=[s['evidence_id'] for s in chosen['support']],
-        current_demand_support=chosen['support'], keyword_validation={
-            'validated': True, 'mode': 'sourced-topic-relevance', 'estimated_monthly_search': None,
-            'volume_score': None, 'note': 'Phrase relevance validated; measured search volume unavailable'})
-    result = {k: v for k, v in chosen.items() if k not in {'id', 'support', 'primary_pages'}}
-    result.update(research_provider='sanjeevani', discovery='Sanjeevani observed audience evidence + official science sources',
-                  demand_research=str(receipt), demand_selection=selection,
-                  channel_analytics_available=bool((channel_performance or {}).get('available')))
+        try:
+            result = validate_draft(text)
+        except (ValueError, TypeError, AttributeError) as retry_error:
+            raise ResearchUnavailable('Invalid Sanjeevani science selection; no production admitted') from retry_error
     sealed.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     return result
