@@ -806,6 +806,16 @@ def concrete_stock_brief(request):
         )
         subject = "stars"
         query = request["query"]
+    elif subject == "barycenter" and query.strip() == "binary barycenter orbital animation":
+        request.update(
+            query="binary stars orbiting common center animation",
+            subject="stars",
+            semantic_fallback_query="two stars orbiting each other animation",
+            semantic_fallback_subject="stars",
+            contextual_label="Illustrative binary-star orbit around a common center; not Gaia measurement data",
+        )
+        subject = "stars"
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
