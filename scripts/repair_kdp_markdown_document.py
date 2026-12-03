@@ -66,6 +66,7 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
     bold = italic = False
     table = row = cell = None
     cell_index = 0
+    pending_page_break = False
     for token_index, token in enumerate(tokens):
         kind = token.type
         if kind in ("bullet_list_open", "ordered_list_open"):
@@ -78,6 +79,9 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
             item_first.pop()
         elif kind == "heading_open":
             p = doc.add_paragraph(style=f"Heading {token.tag[1:]}")
+            if pending_page_break:
+                p.paragraph_format.page_break_before = True
+                pending_page_break = False
             if token_index in heading_ids:
                 bookmark = OxmlElement('w:bookmarkStart')
                 bookmark.set(qn('w:id'), str(token_index)); bookmark.set(qn('w:name'), heading_ids[token_index])
@@ -94,6 +98,9 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
                 p = cell.paragraphs[0]
             else:
                 p = doc.add_paragraph()
+                if pending_page_break:
+                    p.paragraph_format.page_break_before = True
+                    pending_page_break = False
                 if lists:
                     p.paragraph_format.left_indent = Inches(.2 * len(lists))
                     if item_first and item_first[-1]:
@@ -133,7 +140,7 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
             if token.content.strip() == "\\newpage":
                 if p is not None:
                     p._element.getparent().remove(p._element)
-                doc.add_page_break()
+                pending_page_break = True
                 continue
             if p is None:
                 p = doc.add_paragraph()
