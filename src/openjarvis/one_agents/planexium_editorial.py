@@ -25,6 +25,12 @@ def article_asset_is_cleared(root, asset):
         if (isinstance(review, dict) and review.get('approved') is True
                 and review.get('asset_sha256') == digest
                 and bool(str(review.get('grant') or '').strip())):
+            required_credit = str(review.get('required_credit') or '').strip()
+            if required_credit:
+                asset['credit'] = required_credit
+            if review.get('license'):
+                asset['license'] = review['license']
+                asset['license_url'] = review.get('license_url')
             return True
     return False
 

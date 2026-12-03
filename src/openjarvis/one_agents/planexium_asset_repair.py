@@ -36,6 +36,7 @@ def snapshot(root):
             paths.append(path)
     paths += list((root / "cinematic-assets").rglob("acquired/stock-*.json"))
     paths += list((root / "sources").rglob("source-receipt.json"))
+    paths += list((root / "receipts/article-rights").glob("*.json"))
     return {str(p.relative_to(root)).replace("\\", "/"): digest(p) for p in paths}
 
 
