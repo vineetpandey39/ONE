@@ -207,6 +207,17 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
             rows.append({'asset': asset, 'kind': 'authored_scientific_motion' if authored else 'envato', 'seconds': seconds})
             remaining -= seconds
             remember(asset)
+        # Share unused time from short clips among the other selected clips
+        # before asking for stills. Keep the same per-shot duration ceiling.
+        if remaining > 0.5:
+            for row in rows:
+                if row['kind'] not in {'envato', 'authored_scientific_motion'} or remaining <= 0.5:
+                    continue
+                asset = row['asset']
+                usable = float(asset['seconds']) - float(asset.get('usable_in', 0)) - .1
+                extra = min(remaining, max(0.0, min(20.0, usable) - row['seconds']))
+                row['seconds'] += extra
+                remaining -= extra
         # A labelled semantic analogue can be a long, genuinely moving clip
         # while neighbouring exact clips are only five to ten seconds. Use
         # that approved motion before demanding unrelated archive stills. The
