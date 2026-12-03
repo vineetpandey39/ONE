@@ -15,16 +15,31 @@ from pathlib import Path
 from openjarvis.one_agents.planexium import _channel_uploader, load_config
 
 
+def _scheduled_publish_at(value: str | None, *, now: datetime | None = None) -> str | None:
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("--publish-at must include a timezone")
+    parsed = parsed.astimezone(timezone.utc).replace(microsecond=0)
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if parsed <= current:
+        raise ValueError("--publish-at must be in the future")
+    return parsed.isoformat().replace("+00:00", "Z")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mission", type=Path, required=True)
     parser.add_argument("--video-id", required=True)
     parser.add_argument("--thumbnail", type=Path, required=True)
     parser.add_argument("--authorize-public", action="store_true")
+    parser.add_argument("--publish-at", help="Future ISO-8601 time; keeps the video private until then")
     args = parser.parse_args()
     if not args.authorize_public:
         raise PermissionError("Explicit --authorize-public is required")
 
+    scheduled_publish_at = _scheduled_publish_at(args.publish_at)
     mission = args.mission.resolve()
     thumbnail = args.thumbnail.resolve()
     if not thumbnail.is_relative_to(mission) or not thumbnail.is_file():
@@ -61,7 +76,9 @@ def main() -> None:
         )
         if key in status
     }
-    mutable["privacyStatus"] = "public"
+    mutable["privacyStatus"] = "private" if scheduled_publish_at else "public"
+    if scheduled_publish_at:
+        mutable["publishAt"] = scheduled_publish_at
     uploader._json(
         "https://www.googleapis.com/youtube/v3/videos?part=status",
         headers=auth,
@@ -78,9 +95,13 @@ def main() -> None:
         row for row in tracks
         if (row.get("snippet") or {}).get("trackKind") != "ASR"
     ]
+    after_status = after.get("status", {})
+    expected_visibility = "private" if scheduled_publish_at else "public"
     checks = {
         "channel": after.get("snippet", {}).get("channelId") == config["channel_id"],
-        "visibility": after.get("status", {}).get("privacyStatus") == "public",
+        "visibility": after_status.get("privacyStatus") == expected_visibility,
+        "publish_at": (after_status.get("publishAt") == scheduled_publish_at
+                       if scheduled_publish_at else True),
         "processing": after.get("processingDetails", {}).get("processingStatus") == "succeeded",
         "thumbnail_response": bool((after.get("snippet") or {}).get("thumbnails")),
         "captions": bool(manual_tracks),
@@ -89,14 +110,16 @@ def main() -> None:
         raise RuntimeError("Public release verification failed: " + json.dumps(checks))
 
     receipt = {
-        "schema": "one.planexium-public-release/v1",
+        "schema": "one.planexium-public-release/v2",
         "verified_at": datetime.now(timezone.utc).isoformat(),
         "mission_id": mission.name,
         "video_id": args.video_id,
         "channel_id": config["channel_id"],
         "title": after.get("snippet", {}).get("title"),
         "visibility_before": before.get("status", {}).get("privacyStatus"),
-        "visibility": "public",
+        "visibility": expected_visibility,
+        "release_mode": "scheduled" if scheduled_publish_at else "immediate",
+        "scheduled_publish_at": scheduled_publish_at,
         "processing_status": "succeeded",
         "thumbnail": str(thumbnail),
         "thumbnail_sha256": hashlib.sha256(thumbnail.read_bytes()).hexdigest(),
@@ -112,30 +135,36 @@ def main() -> None:
     path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     health_path = mission / "production-health.json"
     health = json.loads(health_path.read_text(encoding="utf-8")) if health_path.is_file() else {}
-    health.update(status="published_public", current_stage="published", production_complete=True,
-                  uploaded=True, published=True, public_publish_authorized=True,
+    release_status = "scheduled_public" if scheduled_publish_at else "published_public"
+    release_stage = "scheduled" if scheduled_publish_at else "published"
+    health.update(status=release_status, current_stage=release_stage, production_complete=True,
+                  uploaded=True, published=not bool(scheduled_publish_at), public_publish_authorized=True,
                   private_video_id=args.video_id, public_video_id=args.video_id,
+                  scheduled_publish_at=scheduled_publish_at,
                   blocked_reason=None, error_class=None,
                   updated_at=receipt["verified_at"])
     health_path.write_text(json.dumps(health, indent=2), encoding="utf-8")
     gate_path = mission / "review-gate.json"
     gate = json.loads(gate_path.read_text(encoding="utf-8"))
-    gate.update(status="published_public", public_publish_authorized=True,
-                public_release_complete=True, public_video_id=args.video_id,
+    gate.update(status=release_status, public_publish_authorized=True,
+                public_release_complete=not bool(scheduled_publish_at), public_video_id=args.video_id,
+                scheduled_publish_at=scheduled_publish_at,
                 public_thumbnail_sha256=receipt["thumbnail_sha256"])
     gate_path.write_text(json.dumps(gate, indent=2), encoding="utf-8")
     ledger_path = mission / "upload-ledger.json"
     ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
     for entry in ledger.values():
         if entry.get("video_id") == args.video_id:
-            entry.update(privacy="public", public_release_verified_at=receipt["verified_at"],
+            entry.update(privacy=expected_visibility, public_release_verified_at=receipt["verified_at"],
+                         scheduled_publish_at=scheduled_publish_at,
                          public_thumbnail_sha256=receipt["thumbnail_sha256"])
     ledger_path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
     production_ledger_path = mission.parent / "production-ledger.json"
     if production_ledger_path.is_file():
         production_ledger = json.loads(production_ledger_path.read_text(encoding="utf-8"))
         production_ledger.setdefault(mission.name, {}).update(
-            status="published_public", public_video_id=args.video_id,
+            status=release_status, public_video_id=args.video_id,
+            scheduled_publish_at=scheduled_publish_at,
             public_release_verified_at=receipt["verified_at"])
         production_ledger_path.write_text(json.dumps(production_ledger, indent=2), encoding="utf-8")
     print(json.dumps(receipt, indent=2))
