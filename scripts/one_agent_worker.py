@@ -37,12 +37,6 @@ def ensure_rpds_exports(import_module=importlib.import_module):
 # Must run before credentials/runtime import jsonschema (which imports rpds).
 ensure_rpds_exports()
 
-from openjarvis.core.credentials import inject_credentials
-from openjarvis.one_agents.runtime import run_worker
-from openjarvis.one_agents import runtime as runtime_module
-from openjarvis.one_agents.wake import start_wake_listener
-
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -57,8 +51,39 @@ def committed_revision(repo=REPO_ROOT):
         return ""
 
 
+IMPORT_REVISION = committed_revision()
+
+from openjarvis.core.credentials import inject_credentials
+from openjarvis.one_agents.runtime import run_worker
+from openjarvis.one_agents import runtime as runtime_module
+from openjarvis.one_agents.wake import start_wake_listener
+
+
+def verify_publishing_qc():
+    """Exercise the imported guard, not merely a checkout file timestamp."""
+    import tempfile
+    import zipfile
+    from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
+
+    with tempfile.TemporaryDirectory(prefix="one-qc-health-") as directory:
+        path = Path(directory) / "probe.docx"
+        for text, should_reject in [("Clean title", False), ("&lt;title&gt;Bad&lt;/title&gt;", True)]:
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml",
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    f'<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>')
+            rejected = False
+            try:
+                assert_clean_manuscript(path)
+            except ValueError:
+                rejected = True
+            if rejected != should_reject:
+                raise RuntimeError("Publishing QC startup probe failed; worker cannot claim jobs")
+    return "clean-pass/raw-markup-rejected"
+
+
 def install_revision_gate(runtime, *, started_revision, revision_reader=committed_revision,
-                          restart=None, successor=None, retire=None, check_seconds=5.0,
+                          restart=None, successor=None, retire=None, check_seconds=0.0,
                           on_settled=None):
     """Never let a long-lived worker claim a job with stale committed code.
 
@@ -109,6 +134,9 @@ def install_revision_gate(runtime, *, started_revision, revision_reader=committe
 
     def claim(job_id=None):
         current = current_revision()
+        if started_revision and not current:
+            # A failed version read must not authorize a new production claim.
+            return None
         changed = bool(started_revision and current and current != started_revision)
         if changed:
             if owned:
@@ -169,11 +197,15 @@ def install_revision_gate(runtime, *, started_revision, revision_reader=committe
 
 
 if __name__ == "__main__":
-    started_revision = committed_revision()
+    started_revision = IMPORT_REVISION
+    if not started_revision or committed_revision() != started_revision:
+        # Do not label imports from an older checkout with a newer commit.
+        raise RuntimeError("Worker revision unknown or changed during import; supervisor must retry")
+    qc_evidence = verify_publishing_qc()
     print(
         f"[one-agents] runtime source={runtime_module.__file__} "
         f"agents={len(runtime_module.AGENTS)} marker_v=publishing-research-v3 "
-        f"revision={started_revision[:12] or 'unknown'}",
+        f"revision={started_revision[:12]} publishing_qc={qc_evidence}",
         flush=True,
     )
     # The worker is a separate OS process from the API server and does not
