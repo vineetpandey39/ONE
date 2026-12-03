@@ -1,5 +1,8 @@
 """Inspect the existing PowerShell listing; never create a new title."""
 from openjarvis.tools.kdp_browser_publisher import open_session, close_session
+from pathlib import Path
+import sys
+from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
 
 context = open_session()
 try:
@@ -11,10 +14,22 @@ try:
       if(!e) throw new Error('Exact title card has no expected ASIN');
       return {text:e.innerText, links:[...e.querySelectorAll('a')].map(a=>({text:a.innerText,url:a.href}))};
     }""")
-    print(card)
+    print(card['text'], flush=True)
     content = [a['url'] for a in card['links'] if a['text'].strip() == 'Edit eBook content']
+    if not content and 'With unpublished changes' in card['text']:
+        content = ['https://kdp.amazon.com/en_US/title-setup/kindle/AGMPXLASMIDS3/content?ref_=kdp_BS_D_ta_ec']
     assert len(content) == 1
     page.goto(content[0], wait_until='domcontentloaded')
+    if '--upload' in sys.argv:
+        base = Path(r'C:\Users\pc\Documents\LAO\kdp-book-factory\output\20261130-133328-claude-code-kdp-book\format-repair')
+        assert 'AGMPXLASMIDS3/content' in page.url
+        assert_clean_manuscript(base / 'KDP_Book_Professional.docx')
+        page.locator('#data-assets-interior-file-upload-AjaxInput').set_input_files(str(base / 'KDP_Book_Professional.docx'))
+        page.get_by_text('Manuscript uploaded successfully', exact=False).first.wait_for(timeout=180000)
+        page.locator('#data-assets-cover-file-upload-AjaxInput').set_input_files(str(base / 'cover.jpg'))
+        page.get_by_text('Cover uploaded successfully', exact=False).first.wait_for(timeout=180000)
+        page.get_by_role('button', name='Save as Draft', exact=True).click()
+        page.wait_for_timeout(5000)
     print('CONTENT PAGE:', page.url)
     print(page.locator('body').inner_text())
     print('UPLOAD INPUTS:', page.locator('input[type=file]').evaluate_all('es => es.map(e=>({id:e.id,name:e.name,accept:e.accept}))'))
