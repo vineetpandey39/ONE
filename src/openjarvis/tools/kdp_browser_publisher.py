@@ -1359,6 +1359,13 @@ def _finish_print_content(page: Any, packet: "SubmissionPacket",
     """
     disclosed = bool(packet.ai_generated_text or packet.ai_generated_images)
     answered, pending = _answer_ai_disclosure(page, disclosed)
+    disclosure = {"ai_content_answered": answered, "ai_content_disclosed": disclosed,
+                  "ai_detail_pending": pending}
+
+    assigned = _read_assigned_isbn(page, require_free_confirmation=True)
+    if assigned:
+        return {**disclosure, "isbn": assigned, "isbn_source": "kdp_free",
+                "free_isbn_assigned": True}
 
     # An owned ISBN is always preferred when the company holds a free one.
     # It carries the Chairman's own imprint and, unlike Amazon's, the same
@@ -1367,15 +1374,13 @@ def _finish_print_content(page: Any, packet: "SubmissionPacket",
     # is only ever the fallback, and only when it has been turned on.
     owned = _owned_isbn(packet, fmt)
     if owned:
-        return {"ai_content_answered": answered, "ai_content_disclosed": disclosed,
-                **_use_own_isbn(page, owned)}
+        return {**disclosure, **_use_own_isbn(page, owned)}
 
     assigned = ""
     if os.environ.get("ONE_KDP_ASSIGN_FREE_ISBN", "").strip().lower() in {"1", "true", "yes"}:
         assigned = _take_free_isbn(page)
 
-    return {"ai_content_answered": answered, "ai_content_disclosed": disclosed,
-            "ai_detail_pending": pending,
+    return {**disclosure,
             "isbn": assigned, "isbn_source": "kdp_free" if assigned else "",
             "free_isbn_assigned": bool(assigned)}
 
@@ -1451,10 +1456,10 @@ def _take_free_isbn(page: Any) -> str:
 
 
 # An ISBN-13 as KDP prints it back, hyphenated or not.
-_ISBN_13 = re.compile(r"\b97[89][\d-]{10,14}\d\b")
+_ISBN_13 = re.compile(r"\b97[89](?:-?\d){10}\b")
 
 
-def _read_assigned_isbn(page: Any) -> str:
+def _read_assigned_isbn(page: Any, *, require_free_confirmation: bool = False) -> str:
     """The number Amazon just bound to this edition, read off the page.
 
     Read rather than assumed, because it is the only record the company gets:
@@ -1465,7 +1470,23 @@ def _read_assigned_isbn(page: Any) -> str:
         text = page.locator("body").inner_text(timeout=15_000)
     except Exception:  # noqa: BLE001
         return ""
-    found = _ISBN_13.search(" ".join(str(text or "").split()))
+    text = " ".join(str(text or "").split())
+    if require_free_confirmation:
+        confirmation = re.search(
+            r"Your book has been assigned a free KDP ISBN:\s*ISBN:\s*", text, re.I
+        )
+        if not confirmation:
+            return ""
+        found = _ISBN_13.match(text, confirmation.end())
+        if not found:
+            return ""
+        digits = found.group(0).replace("-", "")
+        if len(digits) == 13 and sum(
+            int(digit) * weight for digit, weight in zip(digits, (1, 3) * 7)
+        ) % 10 == 0:
+            return digits
+        return ""
+    found = _ISBN_13.search(text)
     return "".join(ch for ch in found.group(0) if ch.isdigit()) if found else ""
 
 
