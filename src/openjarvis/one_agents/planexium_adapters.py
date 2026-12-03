@@ -616,8 +616,8 @@ def probe_stock(path: Path) -> dict:
     return {"seconds": seconds, "width": 1920, "height": 1080}
 
 
-def normalize_free_stock_1080p(path: Path) -> tuple[Path, dict]:
-    """Materialize a deterministic 1080p editorial copy of valid fallback video."""
+def normalize_free_stock_1080p(path: Path, *, envato_derivative: Path | None = None) -> tuple[Path, dict]:
+    """Materialize a deterministic 1080p editorial copy of valid stock video."""
     import subprocess
 
     path = Path(path)
@@ -634,9 +634,14 @@ def normalize_free_stock_1080p(path: Path) -> tuple[Path, dict]:
         return path, {"normalized_1080p": False, "source_width": width, "source_height": height}
     if width < height:
         raise ValueError("Free-stock fallback must be horizontal video")
-    source = path.with_name(f"{path.stem}.source{path.suffix}")
-    if not source.exists():
-        path.replace(source)
+    if envato_derivative is not None:
+        if (width, height) != (3840, 2160):
+            raise ValueError("Envato normalization requires a measured 3840x2160 source")
+        source, path = path, envato_derivative
+    else:
+        source = path.with_name(f"{path.stem}.source{path.suffix}")
+        if not source.exists():
+            path.replace(source)
     temporary = path.with_name(f".{path.stem}.normalizing{path.suffix}")
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(source),
@@ -646,8 +651,8 @@ def normalize_free_stock_1080p(path: Path) -> tuple[Path, dict]:
          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(temporary)],
         check=True, timeout=1800,
     )
+    probe_stock(temporary)
     temporary.replace(path)
-    probe_stock(path)
     return path, {"normalized_1080p": True, "source_width": width, "source_height": height,
                   "source_path": str(source)}
 
@@ -1423,8 +1428,9 @@ class EnvatoAdapter:
                 accepted = self.accepted(index, request)
                 if accepted:
                     row, candidate = accepted
-                    if row["sha256"] in hashes:raise ValueError("Accepted stock would duplicate an existing source")
-                    hashes.add(row["sha256"]);titles.append(row["title"]);receipts.append(row)
+                    source_sha = row.get("source_sha256", row["sha256"])
+                    if source_sha in hashes:raise ValueError("Accepted stock would duplicate an existing source")
+                    hashes.add(source_sha);titles.append(row["title"]);receipts.append(row)
                     query_positions[query] = max(query_positions.get(query, 0), candidate)
                     continue
                 request = concrete_stock_brief(original_request)
@@ -1620,10 +1626,19 @@ class EnvatoAdapter:
                     raise ValueError("Envato returned a duplicate source; preserve receipts for targeted repair")
                 hashes.add(sha)
                 titles.append(title)
+                normalization = {}
+                try:
+                    measured = probe_stock(path)
+                except ValueError:
+                    path, normalization = normalize_free_stock_1080p(
+                        path, envato_derivative=path.with_name(f"{path.stem}.1080p{path.suffix}"))
+                    measured = probe_stock(path)
+                    normalization["source_sha256"] = sha
+                    sha = hashlib.sha256(path.read_bytes()).hexdigest()
                 row = {"provider": "Envato", "path": str(path), "job_id": job, "query": query,
                        "title": str(out.get("selected_asset_title") or ""), "catalog_query": catalog_query, "illustrative": True,
                        "rights_review_required": True, "subject_evidence": subject_evidence,
-                       "sha256": sha, **probe_stock(path)}
+                       "sha256": sha, **measured, **normalization}
                 if request.get('contextual_label'):
                     row['contextual_label'] = request['contextual_label']
                 saved = self.context.artifact(f"acquired/stock-{index}.json")
