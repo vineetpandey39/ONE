@@ -10,16 +10,23 @@ def article_asset_is_cleared(root, asset):
     """Do not schedule third-party article imagery before an explicit review."""
     if not asset.get('rights_review_required'):
         return True
-    receipt = Path(root) / 'receipts/apod-rights.json'
-    if not receipt.is_file():
+    digest = str(asset.get('sha256') or '')
+    if not digest:
         return False
-    try:
-        review = json.loads(receipt.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    return (review.get('approved') is True
-            and review.get('asset_sha256') == asset.get('sha256')
-            and bool(str(review.get('grant') or '').strip()))
+    receipts = Path(root) / 'receipts'
+    candidates = [receipts / 'apod-rights.json']
+    if re.fullmatch(r'[a-f0-9]{64}', digest):
+        candidates.insert(0, receipts / 'article-rights' / f'{digest}.json')
+    for receipt in candidates:
+        try:
+            review = json.loads(receipt.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(review, dict) and review.get('approved') is True
+                and review.get('asset_sha256') == digest
+                and bool(str(review.get('grant') or '').strip())):
+            return True
+    return False
 
 
 def archive_hold_seconds(scene):

@@ -145,7 +145,7 @@ def validate_bundle(root, bundle):
     """All-scene preflight with existing gates, without network or output writes."""
     from openjarvis.one_agents.planexium_adapters import probe_stock, stock_context_matches
     from openjarvis.one_agents.planexium_cinematic import bind_illustrative_stock_requests, usable_start
-    from openjarvis.one_agents.planexium_editorial import build_scene_shots
+    from openjarvis.one_agents.planexium_editorial import article_asset_is_cleared, build_scene_shots
     from openjarvis.one_agents.space_research import source_identity, nasa_subject_matches, validate_url, MEDIA_HOSTS
 
     from openjarvis.one_agents.planexium_authored_motion import SCHEMA as AUTHORED_SCHEMA, validate_accounting
@@ -233,8 +233,16 @@ def validate_bundle(root, bundle):
     for asset in articles:
         _asset(root, asset)
         authored = _validate_authored_still(root, asset)
-        if not authored and (asset.get("provider") != "NASA" or not asset.get("credit")):
-            raise ValueError("Article replacement lacks provenance")
+        if not authored:
+            provider = asset.get("provider")
+            if provider not in {"NASA", "ESA"} or not asset.get("credit"):
+                raise ValueError("Article replacement lacks provenance")
+            if provider == "ESA":
+                validate_url(asset["source_url"], {"www.esa.int"})
+                validate_url(asset["download_url"], {"www.esa.int", "media.esa.int"})
+                if (asset.get("rights_review_required") is not True
+                        or not article_asset_is_cleared(root, asset)):
+                    raise ValueError("ESA article replacement requires a hash-bound rights review")
         if asset.get("editorial_scene") not in scenes:
             raise ValueError("Article replacement needs an explicit repaired-scene binding")
         if asset.get("timeline_position") not in (None, "open"):
