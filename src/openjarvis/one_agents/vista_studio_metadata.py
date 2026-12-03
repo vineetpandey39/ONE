@@ -46,7 +46,9 @@ def _country(spec: dict) -> str | None:
     return next(iter(matches)) if len(matches) == 1 else None
 
 
-def _paid_promotion(uploader, video_id: str) -> dict:
+def _paid_promotion(uploader, video_id: str, *, expected_privacy: str = "private") -> dict:
+    if not studio.VIDEO_ID.fullmatch(video_id) or expected_privacy not in {"private", "public"}:
+        raise ValueError("Invalid Sonia video identity or expected visibility")
     access, _ = uploader.refresh_access(uploader.load_credentials())
     headers = {"Authorization": f"Bearer {access}"}
     read_url = f"{VIDEOS}?part=snippet,status,paidProductPlacementDetails&id={video_id}"
@@ -55,19 +57,21 @@ def _paid_promotion(uploader, video_id: str) -> dict:
         items = uploader._json(read_url, headers=headers).get("items") or []
         if (len(items) != 1 or items[0].get("id") != video_id
                 or items[0].get("snippet", {}).get("channelId") != studio.CHANNEL_ID
-                or items[0].get("status", {}).get("privacyStatus") != "private"):
-            raise RuntimeError("VISTA metadata requires the exact private Sonia upload")
+                or items[0].get("status", {}).get("privacyStatus") != expected_privacy):
+            raise RuntimeError("VISTA metadata requires the exact Sonia upload and expected visibility")
         return (items[0].get("paidProductPlacementDetails") or {}).get("hasPaidProductPlacement")
 
     value = read()
     if value is True:
         return {"status": "existing_yes_preserved", "value": True}
-    if value is not False:
-        uploader._json(f"{VIDEOS}?part=paidProductPlacementDetails", headers=headers, method="PUT",
-                       data={"id": video_id, "paidProductPlacementDetails": {"hasPaidProductPlacement": False}})
-        if read() is not False:
-            raise RuntimeError("YouTube did not confirm paid promotion No")
-    return {"status": "verified", "value": False}
+    # An existing No does not prove ECHO saved the declaration.
+    updated = uploader._json(f"{VIDEOS}?part=paidProductPlacementDetails", headers=headers, method="PUT",
+                             data={"id": video_id, "paidProductPlacementDetails": {"hasPaidProductPlacement": False}})
+    if (updated.get("id") != video_id or
+            (updated.get("paidProductPlacementDetails") or {}).get("hasPaidProductPlacement") is not False
+            or read() is not False):
+        raise RuntimeError("YouTube did not confirm the paid promotion No write")
+    return {"status": "verified", "value": False, "write": "confirmed_put"}
 
 
 def _location_field(page):
