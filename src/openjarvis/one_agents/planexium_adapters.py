@@ -851,6 +851,16 @@ def concrete_stock_brief(request):
         ]
         subject = "stars"
         query = request["query"]
+    elif subject == "exoplanet" and query.strip() == "exoplanet stellar orbit animation":
+        # Lead with the visible orbital context. Relevant catalogue metadata
+        # says exoplanet, orbit and star, but rarely repeats the adjective
+        # "stellar" verbatim.
+        request.update(
+            query="orbit exoplanet star animation",
+            revise_primary_receipts=True,
+            contextual_label="Illustrative exoplanet orbit; not a Gaia-confirmed planetary system",
+        )
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
