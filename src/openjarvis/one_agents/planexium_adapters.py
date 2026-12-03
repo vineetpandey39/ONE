@@ -1486,6 +1486,7 @@ class EnvatoAdapter:
                 # secondary query instead of the bare subject.
                 per_query = max(1, self.failure_limit // 2)
                 for candidate in range(first_candidate, first_candidate + self.failure_limit):
+                    preview_unavailable = False
                     offset = candidate - first_candidate
                     stage = min(offset // per_query, len(catalog_queries) - 1)
                     catalog_query = catalog_queries[stage]
@@ -1575,12 +1576,17 @@ class EnvatoAdapter:
                                 # A recovered browser can now verify and reject
                                 # this candidate. Classify that terminal receipt
                                 # so normal bounded candidate fallback continues.
+                                # If both captures failed before download, the
+                                # candidate is unverifiable. The next candidate
+                                # must still pass the full preview checks.
+                                preview_timeout = getattr(self.draft, "pinned_preview_timeout", lambda _receipt: False)
+                                preview_unavailable = preview_timeout(receipt) and preview_timeout(retry_receipt)
                                 receipt = retry_receipt
                                 out = None
                         else:
                             out = None
                         if out is None:
-                            if not self.draft.subject_rejected(receipt):
+                            if not preview_unavailable and not self.draft.subject_rejected(receipt):
                                 raise
                             if candidate == first_candidate + self.failure_limit - 1:
                                 fallback_row = self.free_stock(catalog_request, index, Path(output_root))

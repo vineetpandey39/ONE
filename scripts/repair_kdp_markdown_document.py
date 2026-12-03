@@ -12,6 +12,8 @@ from pathlib import Path
 
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from markdown_it import MarkdownIt
 
 
@@ -24,6 +26,7 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
     text = source.read_text(encoding="utf-8")
     front, separator, body = text.partition("# Introduction")
     text = clean_wrappers(front) + separator + body
+    text = re.sub(r"# Contents\n.*?(?=\\newpage)", "# Contents\n\n", text, flags=re.S)
     tokens = MarkdownIt("commonmark").enable("table").parse(text)
     doc = Document()
     section = doc.sections[0]
@@ -44,23 +47,61 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
         doc.add_page_break()
     p = None
     lists = []
+    item_first = []
+    headings = [(i, tokens[i + 1].content) for i, t in enumerate(tokens)
+                if t.type == "heading_open" and t.tag == "h1"
+                and tokens[i + 1].content != "Contents"]
+    heading_ids = {i: f"section_{i}" for i, _ in headings}
+    def numbering(ordered, start=1):
+        root = doc.part.numbering_part.element
+        aid = max([int(x.get(qn('w:abstractNumId'))) for x in root.findall(qn('w:abstractNum'))] + [0]) + 1
+        abstract = OxmlElement('w:abstractNum'); abstract.set(qn('w:abstractNumId'), str(aid))
+        level = OxmlElement('w:lvl'); level.set(qn('w:ilvl'), '0')
+        for tag, value in [('start', str(start)), ('numFmt', 'decimal' if ordered else 'bullet'), ('lvlText', '%1.' if ordered else '\u2022')]:
+            child = OxmlElement('w:' + tag); child.set(qn('w:val'), value); level.append(child)
+        abstract.append(level)
+        existing_nums = root.findall(qn('w:num'))
+        root.insert(list(root).index(existing_nums[0]) if existing_nums else len(root), abstract)
+        return root.add_num(aid).numId
     bold = italic = False
     table = row = cell = None
     cell_index = 0
-    for token in tokens:
+    for token_index, token in enumerate(tokens):
         kind = token.type
         if kind in ("bullet_list_open", "ordered_list_open"):
-            lists.append(kind)
+            lists.append(numbering(kind == 'ordered_list_open', token.attrGet('start') or 1))
         elif kind in ("bullet_list_close", "ordered_list_close"):
             lists.pop()
+        elif kind == 'list_item_open':
+            item_first.append(True)
+        elif kind == 'list_item_close':
+            item_first.pop()
         elif kind == "heading_open":
             p = doc.add_paragraph(style=f"Heading {token.tag[1:]}")
+            if token_index in heading_ids:
+                bookmark = OxmlElement('w:bookmarkStart')
+                bookmark.set(qn('w:id'), str(token_index)); bookmark.set(qn('w:name'), heading_ids[token_index])
+                p._p.append(bookmark)
+                end = OxmlElement('w:bookmarkEnd'); end.set(qn('w:id'), str(token_index)); p._p.append(end)
+        elif kind == 'heading_close' and tokens[token_index - 1].content == 'Contents':
+            for index, title in headings[1:]:
+                target = doc.add_paragraph()
+                link = OxmlElement('w:hyperlink'); link.set(qn('w:anchor'), heading_ids[index])
+                run = OxmlElement('w:r'); content = OxmlElement('w:t'); content.text = title
+                run.append(content); link.append(run); target._p.append(link)
         elif kind == "paragraph_open":
             if cell is not None:
                 p = cell.paragraphs[0]
             else:
-                style = ("List Number" if lists[-1] == "ordered_list_open" else "List Bullet") if lists else None
-                p = doc.add_paragraph(style=style)
+                p = doc.add_paragraph()
+                if lists:
+                    p.paragraph_format.left_indent = Inches(.2 * len(lists))
+                    if item_first and item_first[-1]:
+                        props = p._p.get_or_add_pPr().get_or_add_numPr()
+                        props.get_or_add_ilvl().val = 0
+                        props.get_or_add_numId().val = lists[-1]
+                        p.paragraph_format.first_line_indent = Inches(-.15)
+                        item_first[-1] = False
         elif kind == "table_open":
             table = None
         elif kind == "tr_open":
