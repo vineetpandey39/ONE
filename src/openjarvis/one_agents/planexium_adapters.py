@@ -1684,7 +1684,7 @@ class OBSAdapter:
         spec.loader.exec_module(module)
         try:
             obs = module.connect_default()
-        except OSError:
+        except (OSError, module.ObsError):
             executable = Path("C:/Program Files/obs-studio/bin/64bit/obs64.exe")
             if not executable.is_file():
                 raise RuntimeError("Existing OBS installation is unavailable")
@@ -1696,7 +1696,7 @@ class OBSAdapter:
                 try:
                     obs = module.connect_default()
                     break
-                except OSError:
+                except (OSError, module.ObsError):
                     if time.monotonic() >= deadline:
                         raise RuntimeError("OBS did not become available")
                     time.sleep(3)
