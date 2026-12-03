@@ -313,13 +313,18 @@ class ChatGPTAdapter:
     def lease(self):
         return envato_lease(self.provider_lock, self.queue, self.context.mission_id) if self.provider_lock else nullcontext()
 
-    def _marked_output(self, name, steps, receipt, key, begin, end):
+    def _marked_output(self, name, steps, receipt, key, begin, end, *, correction=""):
         # A package without a usable output alias can finish successfully with
         # an empty or malformed output_result. Preserve immutable receipts,
         # resume any prior repair attempts, and create at most one new versioned
         # attempt.
         out, _ = self.draft.run(name, steps, {}, receipt)
         raw = out.get(key)
+        repair_steps = steps
+        if correction:
+            request = steps[-1]
+            args = {**request["args"], "prompt": request["args"]["prompt"] + "\n\n" + correction}
+            repair_steps = [*steps[:-1], {**request, "args": args}]
         repair_version = 2
         while True:
             if raw is not None and (not isinstance(raw, str) or raw.strip()):
@@ -330,7 +335,7 @@ class ChatGPTAdapter:
             repaired = receipt.with_name(
                 f"{receipt.stem}-output-v{repair_version}{receipt.suffix}")
             existed = repaired.is_file()
-            out, _ = self.draft.run(name, steps, {}, repaired)
+            out, _ = self.draft.run(name, repair_steps, {}, repaired)
             raw = out.get(key)
             if not existed:
                 break
@@ -391,8 +396,12 @@ class ChatGPTAdapter:
         steps=_login_steps(self.asset,self.context,self.profile_root)+[{'action':'ask_chatgpt','args':{
             'prompt':prompt,'expected_markers':['BEGIN_PLANEXIUM_EDIT','END_PLANEXIUM_EDIT'],
             'timeout_ms':360000,'as':'editorial_plan'}}]
-        out,_=self.draft.run('planexium-science-script-editorial',steps,{},self.context.artifact('receipts/editorial.json'))
-        result=_marked_json(out.get('editorial_plan'), 'BEGIN_PLANEXIUM_EDIT', 'END_PLANEXIUM_EDIT')
+        result = self._marked_output(
+            'planexium-science-script-editorial', steps, self.context.artifact('receipts/editorial.json'),
+            'editorial_plan', 'BEGIN_PLANEXIUM_EDIT', 'END_PLANEXIUM_EDIT',
+            correction=('The previous response could not be decoded. Emit strict JSON between the markers. '
+                        'Do not add Markdown escapes inside strings. Use plain punctuation and words.'),
+        )
         if not isinstance(result.get('music_query'),str) or not 16<=len(result.get('stock_requests',[]))<=24:
             raise ValueError('Editorial plan needs music and 16-24 relevant footage briefs')
         for request in result['stock_requests']:
