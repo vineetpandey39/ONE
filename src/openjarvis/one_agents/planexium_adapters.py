@@ -785,6 +785,7 @@ def concrete_stock_brief(request):
             subject="stars",
             semantic_fallback_query="binary stars orbital motion animation",
             semantic_fallback_subject="stars",
+            revise_primary_receipts=True,
             contextual_label="Illustrative companion-star wobble animation; not a Gaia data visualization",
         )
         subject = "stars"
