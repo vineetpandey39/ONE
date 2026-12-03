@@ -82,6 +82,8 @@ def related_candidate(rows, video_id, title, country):
                 or row.get("status", {}).get("privacyStatus") not in {"public", "unlisted"}
                 or not has_country(target_title)):
             continue
+        if re.search(r"\b(?:vs\.?|versus)\b", target_title, re.I):
+            continue
         common = source_themes & themes(target_title)
         if not common:
             continue
@@ -91,7 +93,9 @@ def related_candidate(rows, video_id, title, country):
                          for value, factor in zip(duration.groups(), (3600, 60, 1))) > 180)
         if "entry" in source_themes and "entry" not in common:
             continue
-        ranked.append(((len(common), long_form), {"video_id": candidate_id, "title": target_title}))
+        tdac_match = bool(re.search(r"\bTDAC\b", title, re.I)
+                          and re.search(r"\bTDAC\b", target_title, re.I))
+        ranked.append(((tdac_match, len(common), long_form), {"video_id": candidate_id, "title": target_title}))
     ranked.sort(key=lambda candidate: candidate[0], reverse=True)
     if not ranked or (len(ranked) > 1 and ranked[0][0] == ranked[1][0]):
         return None
@@ -109,7 +113,7 @@ def _related_editor(page, candidate):
     picker = page.get_by_role("dialog", name="Choose specific video", exact=True)
     picker.get_by_role("textbox", name="Search your videos").fill(candidate["title"])
     option = picker.get_by_role("option", name=candidate["title"] + ", Not selected", exact=True)
-    option.click()
+    option.press("Enter")
     picker.wait_for(state="hidden")
     selected = page.get_by_role("button", name=re.compile(r"^Related video.*" + re.escape(candidate["title"]) + r"$", re.S)).last
     selected.wait_for(state="visible")
@@ -145,10 +149,17 @@ def _attach_related(uploader, headers, video_id, title, country):
         return {"status": "skipped", "reason": "no_single_destination"}
     channels = _request(uploader, headers, "channels", part="contentDetails", id=studio.CHANNEL_ID).get("items", [])
     uploads = channels[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    recent = _request(uploader, headers, "playlistItems", part="contentDetails", playlistId=uploads,
-                      maxResults=50).get("items", [])
-    candidates = _request(uploader, headers, "videos", part="snippet,status,contentDetails",
-                          id=",".join(x["contentDetails"]["videoId"] for x in recent)).get("items", [])
+    candidates, pagination = [], {}
+    for _ in range(2):
+        page = _request(uploader, headers, "playlistItems", part="contentDetails", playlistId=uploads,
+                        maxResults=50, **pagination)
+        ids = [item["contentDetails"]["videoId"] for item in page.get("items", [])]
+        if ids:
+            candidates.extend(_request(uploader, headers, "videos", part="snippet,status,contentDetails",
+                                       id=",".join(ids)).get("items", []))
+        if not page.get("nextPageToken"):
+            break
+        pagination = {"pageToken": page["nextPageToken"]}
     target = related_candidate(candidates, video_id, title, country)
     if not target:
         return {"status": "skipped", "reason": "no_unique_same_country_and_topic_match"}
