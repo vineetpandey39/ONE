@@ -835,6 +835,22 @@ def concrete_stock_brief(request):
         ]
         subject = "stars"
         query = request["query"]
+    elif subject == "binary" and query.strip() == "compact binary system animation":
+        # "Binary" alone routes stock search to computer code. Require two
+        # visible stellar bodies and retain a label limiting the illustration.
+        request.update(
+            query="two stars moving deep space animation",
+            subject="stars",
+            semantic_fallback_query="two stellar objects deep space animation",
+            semantic_fallback_subject="stars",
+            revise_primary_receipts=True,
+            contextual_label="Illustrative two-star motion for a compact-binary explanation",
+        )
+        request["blocked_keywords"] += [
+            "code", "computer", "monitor", "browser", "typography", "letters", "tiles",
+        ]
+        subject = "stars"
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
