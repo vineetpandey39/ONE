@@ -27,6 +27,8 @@ LUNAR_MODEL_LABEL = "Lunar orbit model | NASA Scientific Visualization Studio"
 LUNAR_MODEL_SHA256 = "76bc156a2b6cbbe1aac3afd47def4cc9cfd19d2cdaa25eae0a1e822283321018"
 LUNAR_MODEL_SOURCE = "https://svs.gsfc.nasa.gov/5326/"
 LUNAR_MODEL_CREDIT = "NASA's Scientific Visualization Studio"
+GAIA_BARYCENTER_LABEL = 'Illustrative two-star motion for a barycenter explanation; not Gaia measurement data'
+LEGACY_GAIA_BARYCENTER_LABEL = 'Illustrative binary-star orbit around a common center; not Gaia measurement data'
 
 PIPELINE_LABELS = {
     'Illustrative scientist at a research workstation',
@@ -57,7 +59,7 @@ PIPELINE_LABELS = {
     ('Illustrative clean-laboratory isolation chamber; '
      'formal cleanroom certification not visually verified'),
     'Illustrative companion-star wobble animation; not a Gaia data visualization',
-    'Illustrative two-star motion for a barycenter explanation; not Gaia measurement data',
+    GAIA_BARYCENTER_LABEL,
 }
 
 PIPELINE_LABEL_ALIASES = {
@@ -66,9 +68,6 @@ PIPELINE_LABEL_ALIASES = {
     # limitation with the older wording; accept only that exact prior label.
     'Illustrative laboratory mineral/rock sample analysis; meteorite origin not visually verified': {
         'Illustrative laboratory rock-sample analysis; meteorite origin not visually verified',
-    },
-    'Illustrative two-star motion for a barycenter explanation; not Gaia measurement data': {
-        'Illustrative binary-star orbit around a common center; not Gaia measurement data',
     },
 }
 
@@ -100,6 +99,10 @@ def bind_pipeline_context(root, plan, stock):
         expected_label = brief.get('contextual_label')
         label_matches = (label == expected_label
                          or label in PIPELINE_LABEL_ALIASES.get(expected_label, set()))
+        if expected_label == GAIA_BARYCENTER_LABEL and label == LEGACY_GAIA_BARYCENTER_LABEL:
+            # The accepted clip illustrates motion without establishing a common-center orbit.
+            label = GAIA_BARYCENTER_LABEL
+            label_matches = True
         approved_scenes = approved.get(identity, set())
         if label == LUNAR_MODEL_LABEL:
             # The credited fallback is reviewed only for this mission and
@@ -123,6 +126,7 @@ def bind_pipeline_context(root, plan, stock):
                 or not all(science['scenes'][n-1].get('illustrative') is True for n in scenes)
                 or hashlib.sha256(Path(asset['path']).read_bytes()).hexdigest() != asset['sha256']):
             raise ValueError('Pipeline context disclosure is not bound to verified authored illustration')
+        asset['contextual_label'] = label
         asset['context_label_proof'] = {
             'policy': 'authored-illustration-v1', 'label': label,
             'asset_sha256': asset['sha256'], 'science_sha256': hashlib.sha256(science_path.read_bytes()).hexdigest(),
