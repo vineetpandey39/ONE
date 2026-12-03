@@ -523,8 +523,10 @@ def render(root, tools, *, resolve_settings=None):
         editorial = local_repair['plan']
         editorial['scene_shots'] = local_repair['scene_shots']
         assets = local_repair['assets']
+        overlays_enabled = local_repair.get('render_options', {}).get('overlays_enabled', True)
     else:
         assets=acquire(root,tools)
+        overlays_enabled = True
     for number, asset in enumerate(assets['stock'], 1):
         progress(root, 'inspecting_downloaded_footage', detail=f"Checking clip {number}/{len(assets['stock'])} for black leaders")
         if 'usable_in' not in asset:
@@ -592,7 +594,8 @@ def render(root, tools, *, resolve_settings=None):
                     raise ValueError('Shot exceeds its bounded editorial beat; supply more distinct visuals')
                 shots.append({'scene':number,'shot':index+1,'frames':frames,'start_frame':cursor,
                     'kind':t['kind'],'asset':asset,'offset':t.get('offset',0),
-                    'callout':science['scenes'][number-1]['title'] if index==0 else '', 'diagram':False})
+                    'callout':science['scenes'][number-1]['title'] if overlays_enabled and index==0 else '',
+                    'diagram':False})
                 cursor+=frames
     else:
         shots=shot_plan(science,voice,assets['stock'],{'path':str(original),**original_info,'sha256':sha(original),'credit':credit},
@@ -601,12 +604,16 @@ def render(root, tools, *, resolve_settings=None):
     if motion_path.exists():
         from openjarvis.one_agents.planexium_editorial import apply_director_copy
         apply_director_copy(shots,json.loads(motion_path.read_text(encoding='utf-8')))
+    if not overlays_enabled:
+        for shot in shots:
+            shot['callout'] = ''
+            shot.pop('science_overlay', None)
     # Keep contextual labels unobscured by director or science overlays.
     for shot in shots:
         if shot["asset"].get("contextual_label"):
             shot["callout"] = ""
     from openjarvis.one_agents.youtube_science_overlays import overlay_kind
-    for number,scene in enumerate(science['scenes'],1):
+    for number,scene in enumerate(science['scenes'],1) if overlays_enabled else ():
         kind=overlay_kind(scene['narration']) if editorial.get('science_overlays_enabled',True) else None
         eligible=next((s for s in shots if s['scene']==number and s['kind'] not in {'primary','authored_scientific_motion'} and s['frames']>=120 and not s['asset'].get('contextual_label')),None)
         if kind and eligible:

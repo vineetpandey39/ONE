@@ -37,7 +37,35 @@ def snapshot(root):
     paths += list((root / "cinematic-assets").rglob("acquired/stock-*.json"))
     paths += list((root / "sources").rglob("source-receipt.json"))
     paths += list((root / "receipts/article-rights").glob("*.json"))
+    paths += list((root / "receipts/video-rights").glob("*.json"))
     return {str(p.relative_to(root)).replace("\\", "/"): digest(p) for p in paths}
+
+
+def video_asset_is_cleared(root, asset):
+    """Bind an ESA motion replacement to an exact reviewed file and licence."""
+    if asset.get("provider") != "ESA":
+        return True
+    if asset.get("rights_review_required") is not True:
+        return False
+    digest_value = str(asset.get("sha256") or "")
+    if len(digest_value) != 64:
+        return False
+    receipt = Path(root) / "receipts/video-rights" / f"{digest_value}.json"
+    try:
+        review = read(receipt)
+    except (OSError, ValueError):
+        return False
+    if (review.get("approved") is not True
+            or review.get("asset_sha256") != digest_value
+            or not str(review.get("grant") or "").strip()
+            or not str(review.get("required_credit") or "").strip()
+            or not str(review.get("required_disclosure") or "").strip()):
+        return False
+    asset["credit"] = review["required_credit"]
+    asset["license"] = review.get("license")
+    asset["license_url"] = review.get("license_url")
+    asset["disclosure"] = review["required_disclosure"]
+    return True
 
 
 def _idle(root):
@@ -163,6 +191,12 @@ def validate_bundle(root, bundle):
     plan = copy.deepcopy(bundle["plan"])
     assets = copy.deepcopy(bundle["assets"])
     scenes = bundle.get("scenes", [])
+    render_options = bundle.get("render_options", {})
+    if (not isinstance(render_options, dict)
+            or set(render_options) - {"overlays_enabled"}
+            or ("overlays_enabled" in render_options
+                and type(render_options["overlays_enabled"]) is not bool)):
+        raise ValueError("Repair render options are invalid")
     if not scenes or len(set(scenes)) != len(scenes) or any(
             type(n) is not int or not 1 <= n <= len(science["scenes"]) for n in scenes):
         raise ValueError("Repair must name distinct existing scenes")
@@ -194,13 +228,19 @@ def validate_bundle(root, bundle):
     identities = set()
     referenced_indexes = {i for values in plan["scene_assets"].values() for i in values}
     for i, asset in enumerate(assets["stock"]):
-        if i not in indexes and asset != original_assets["stock"][i]:
+        changed = asset != original_assets["stock"][i]
+        if i not in indexes and changed:
             raise ValueError("Repair changed an unrelated asset")
         if str(i + 1) in motions:
             if asset != original_assets["stock"][i]:
                 raise ValueError("Superseded stock evidence must remain unchanged")
             asset = motions[str(i + 1)]
         _asset(root, asset)
+        if changed and asset.get("provider") == "ESA":
+            validate_url(asset["source_url"], {"www.esa.int"})
+            validate_url(asset["download_url"], {"media.esa.int"})
+            if not video_asset_is_cleared(root, asset):
+                raise ValueError("ESA motion replacement requires a hash-bound rights review")
         identity = source_identity(asset)
         if identity in identities:
             raise ValueError("Repeated stock source identity")
@@ -261,7 +301,8 @@ def validate_bundle(root, bundle):
         raise ValueError("Full article source cannot repeat beside its derived detail regions")
     validate_context_coverage(context_records, shots)
     validate_context_coverage({k: {**v, "scene": 9} for k, v in archive_records.items() if k == "9:1"}, shots)
-    return {"plan": plan, "assets": assets, "scene_shots": shots}
+    return {"plan": plan, "assets": assets, "scene_shots": shots,
+            "render_options": render_options}
 
 
 def stage_repair(root, bundle):
