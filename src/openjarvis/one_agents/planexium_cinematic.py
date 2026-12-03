@@ -103,7 +103,10 @@ def usable_start(asset):
     """Skip a measured black leader, preserving the licensed original bytes."""
     window=min(8.0,float(asset['seconds'])*0.5)
     result=subprocess.run(['ffmpeg','-hide_banner','-i',asset['path'],'-t',str(window),
-        '-vf','blackdetect=d=1:pix_th=0.1','-an','-f','null','-'],capture_output=True,text=True,check=True,timeout=90)
+        '-vf','blackdetect=d=1:pix_th=0.1','-an','-f','null','-'],capture_output=True,text=True,
+        encoding='utf-8',errors='replace',check=True,timeout=90)
+    if not isinstance(result.stderr, str):
+        raise RuntimeError('ffmpeg black-leader scan returned no decodable stderr')
     match=re.search(r'black_start:0(?:\.0+)?\s+black_end:([0-9.]+)',result.stderr)
     end=float(match[1]) if match else 0
     return end+0.15 if 0<end<window-0.1 else 0.0
