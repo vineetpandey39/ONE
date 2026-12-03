@@ -3737,7 +3737,14 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         saved = json.loads((Path(run_dir) / "kdp_publish_state.json").read_text(encoding="utf-8"))
         if not saved.get("asin") or not saved.get("scribe_job_id"):
             raise ValueError("Print recovery requires the existing eBook ASIN and SCRIBE checkpoint")
-        child = _enqueue_print_packet(job, packet, run_dir, saved["scribe_job_id"], saved["asin"])
+        if portfolio_payload.get("packet_job_id"):
+            from openjarvis.tools.kdp_print_checkpoint import resume_packet_job
+            previous = get_job(portfolio_payload["packet_job_id"])
+            if not previous or Path(_json_task(previous).get("run_dir", "")).resolve() != Path(run_dir).resolve():
+                raise ValueError("Print recovery job belongs to another book")
+            child = resume_packet_job(previous["id"])
+        else:
+            child = _enqueue_print_packet(job, packet, run_dir, saved["scribe_job_id"], saved["asin"])
         return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]},
                 "content": "Existing book handed to print recovery; no manuscript generation requested."}
 
@@ -4789,13 +4796,14 @@ def _run_mercury(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def _enqueue_print_packet(job, packet, run_dir, scribe_job_id, ebook_asin):
-    return enqueue_job("imprimatur", json.dumps({
+    child = enqueue_job("imprimatur", json.dumps({
         "phase": "print_packet", "run_dir": run_dir, "scribe_job_id": scribe_job_id,
         "ebook_asin": ebook_asin, "origin_job": job["id"],
         "mission_id": _json_task(job).get("mission_id") or job["id"],
         "formats": _json_task(job).get("formats", ["paperback", "hardcover"]),
     }), mode="execute", tier="fast",
         dedupe_key=f"kdp-print-packet:{ebook_asin}:{packet.checksums['manuscript']}")
+    return child
 
 
 def _queue_print_formats(job: dict[str, Any], packet: Any, run_dir: str,
@@ -4820,7 +4828,8 @@ def _queue_print_formats(job: dict[str, Any], packet: Any, run_dir: str,
     # the cover to that, which is the only order a physical book allows.
     # Runs in its own durable job: failures must reach the governor without
     # changing the already successful eBook lifecycle.
-    packet_files = print_packet.build(run_dir)
+    from openjarvis.tools.kdp_print_checkpoint import build_verified
+    packet_files = build_verified(run_dir)
 
     # Checked rather than trusted, against the same preflight a person would
     # run. A rejected upload costs one of the format's two weekly slots.
