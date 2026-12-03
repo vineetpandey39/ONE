@@ -21,6 +21,11 @@ try:
         content = ['https://kdp.amazon.com/en_US/title-setup/kindle/AGMPXLASMIDS3/content?ref_=kdp_BS_D_ta_ec']
     assert len(content) == 1
     page.goto(content[0], wait_until='domcontentloaded')
+    if '--epub' in sys.argv:
+        page.locator('#data-assets-interior-file-upload-AjaxInput').set_input_files(r'C:\Users\pc\Documents\LAO\kdp-book-factory\output\20261130-133328-claude-code-kdp-book\format-repair\KDP_Book_Professional.epub')
+        page.wait_for_function("() => document.body.innerText.includes('KDP_Book_Professional.epub') && document.body.innerText.includes('File processing complete')", timeout=240000)
+        page.get_by_role('button', name='Save as Draft', exact=True).click()
+        page.wait_for_timeout(3000)
     if '--upload' in sys.argv:
         base = Path(r'C:\Users\pc\Documents\LAO\kdp-book-factory\output\20261130-133328-claude-code-kdp-book\format-repair')
         assert 'AGMPXLASMIDS3/content' in page.url
@@ -40,7 +45,8 @@ try:
         page.locator('#goto-option-widget-select').click()
         print('NAVIGATION:', page.locator('body').inner_text(), flush=True)
         page.keyboard.press('Escape')
-        page.locator('#right-nav-button').click()
+        page.locator('#location-widget-input').fill('100')
+        page.locator('#location-widget-input').press('Enter')
         page.wait_for_timeout(2000)
         page.screenshot(path=r'C:\Users\pc\Documents\LAO\kdp-book-factory\output\20261130-133328-claude-code-kdp-book\format-repair\kdp-preview.png')
         page.get_by_role('button', name='Back', exact=True).click()
