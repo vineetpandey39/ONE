@@ -5164,7 +5164,9 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
                           details={"format": fmt, "draft": ready.get("draft_url"),
                                    "isbn": recorded, "ai_detail_pending": pending},
                           status="blocked" if pending else "completed")
+        from openjarvis.one_agents.publishing_blockers import print_delivery_hold
         return {"agent": "IMPRIMATUR", "phase": "print_ready", "format": fmt,
+                **print_delivery_hold(ready),
                 "draft": ready, "isbn": recorded,
                 "content": f"{fmt.title()} draft is set up with the print interior and wrap cover."}
 

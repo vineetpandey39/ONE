@@ -243,7 +243,8 @@ def write_state(packet: SubmissionPacket, stage: str, **extra: Any) -> dict[str,
     previous = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
     # Diagnostic reads must not erase the durable continuation's identity.
     carry = {key: previous[key] for key in (
-        "scribe_job_id", "approval_id", "poll_attempt", "next_check_seconds", "submitted_at"
+        "scribe_job_id", "approval_id", "poll_attempt", "next_check_seconds", "submitted_at",
+        "asin", "format_repair"
     ) if key in previous and previous.get("checksums") == packet.checksums}
     state = {
         "schema_version": 1, "stage": stage, "updated_at": _now(),
