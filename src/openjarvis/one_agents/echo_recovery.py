@@ -122,13 +122,18 @@ def resume_vista_delivery(job_id: str, checkpoint_revision: str) -> dict:
 
 
 def localization_only_recovery(job_id: str) -> bool:
+    return bool(localization_recovery_revision(job_id))
+
+
+def localization_recovery_revision(job_id: str) -> str:
     if not job_id:
-        return False
+        return ""
     with runtime._connect() as db:
-        return db.execute(
-            "SELECT 1 FROM handoff_keys WHERE job_id=? AND key GLOB ?",
+        row = db.execute(
+            "SELECT key FROM handoff_keys WHERE job_id=? AND key GLOB ?",
             (job_id, LOCALIZATION_RECOVERY_PREFIX + "*"),
-        ).fetchone() is not None
+        ).fetchone()
+    return row["key"].rsplit(":", 1)[-1] if row else ""
 
 
 def resume_pending_sweep(job_id: str, *, checkpoint_revision: str = "", localization_only: bool = False) -> dict:

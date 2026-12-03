@@ -7198,7 +7198,8 @@ ECHO_LANGUAGE_UPLOADS_PER_SWEEP = 1  # at most ~15 min of ECHO per hour, so a VI
 ECHO_LANGUAGE_BUDGET_SECONDS = float(os.environ.get("ONE_ECHO_LANGUAGE_BUDGET_SECONDS", "900"))
 
 
-def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None) -> list[dict[str, Any]]:
+def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None, *,
+                            checkpoint_revision: str = "") -> list[dict[str, Any]]:
     """Translate and add the languages recent uploads still lack, newest first, one upload per hourly sweep.
 
     A Short's upload translates inside a time budget, so some of its 14 languages can be missing at upload; until
@@ -7211,8 +7212,17 @@ def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None) -
         pending = [row for row in pending if row[1].get("video_id") in video_ids]
     for sha, entry, missing in pending[:ECHO_LANGUAGE_UPLOADS_PER_SWEEP]:
         try:
-            added, failed = youtube_publish.ensure_localizations(Path(entry["package"]), tuple(missing),
-                                                                 budget_seconds=ECHO_LANGUAGE_BUDGET_SECONDS)
+            package = Path(entry["package"])
+            if checkpoint_revision:
+                raw = package.read_bytes()
+                if hashlib.sha256(raw).hexdigest() != checkpoint_revision:
+                    raise ValueError("Localization checkpoint changed after reservation")
+                if set(missing) - json.loads(raw).get("localizations", {}).keys():
+                    raise ValueError("Localization checkpoint is missing required translations")
+                added, failed = [], {}
+            else:
+                added, failed = youtube_publish.ensure_localizations(package, tuple(missing),
+                                                                     budget_seconds=ECHO_LANGUAGE_BUDGET_SECONDS)
             fresh = uploader.ledger_load().get(sha) or entry
             # A previous attempt can save translations and fail before the API
             # update. Resume that checkpoint even when nothing new was generated.
@@ -7497,7 +7507,8 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
         stages.worker_confirms_receipt("echo", "Received the owed channel comments from HELIOS")
         try:
             from openjarvis.one_agents import echo_recovery, youtube_publish
-            localization_only = echo_recovery.localization_only_recovery(str(job.get("id") or ""))
+            checkpoint_revision = echo_recovery.localization_recovery_revision(str(job.get("id") or ""))
+            localization_only = bool(checkpoint_revision)
             detail = ("Applying saved YouTube localizations" if localization_only
                       else "Posting channel comments on videos that are now public")
             stages.set_stage("echo", stages.EXECUTING, detail)
@@ -7514,7 +7525,8 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 posted = uploader.post_pending_comments() if comment_targets else []
             language_targets = payload.get("languages")
             languages = (
-                _echo_missing_languages(uploader, language_targets if isinstance(language_targets, list) else None)
+                _echo_missing_languages(uploader, language_targets if isinstance(language_targets, list) else None,
+                                        checkpoint_revision=checkpoint_revision)
                 if language_targets else []
             )
             planexium_posted: list[dict[str, Any]] = []

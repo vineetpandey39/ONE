@@ -11,6 +11,7 @@ from pathlib import Path
 from .core import Journal, STAGES, fingerprint, read, write
 from .floor12 import BRAND, CHANNEL
 from .providers import music_payload
+from .songwriting import commission_fields
 from .worker import lyrics_binding
 
 
@@ -164,6 +165,60 @@ GANESH_SCENES = [
     "Ganesha seated on a lotus pedestal with expanding warm light and subtle floating gold particles.",
     "Final uplifted temple tableau, marigolds, diyas and a clear central path toward Ganesha.",
     "Closing prayer image of Ganesha softly lit against midnight blue with one steady diya.",
+]
+
+
+THURSDAY_VISHNU_HOOK = [
+    "श्रीहरि, मेरे मन में अपना धाम बनाओ।",
+    "भटकी हुई साँसों को सच्ची राह दिखाओ।",
+    "चिंता की रातों में विश्वास जगाओ।",
+    "नारायण नाम का उजियारा फैलाओ।",
+]
+
+THURSDAY_VISHNU_ANTARA_1 = [
+    "जब मन थककर मौन हुआ, तुमने धीर बँधाया।",
+    "सूनी आशा के आँगन में, नया सवेरा आया।",
+    "सत्य की डोरी थाम चलूँ, छल का साथ न चाहूँ।",
+    "सेवा को ही धर्म समझकर, सबके काम मैं आऊँ।",
+]
+
+THURSDAY_VISHNU_ANTARA_2 = [
+    "शंख की ध्वनि कहती हमसे, जागो और सँवर जाओ।",
+    "चक्र समय का समझ सिखाता, हर पल कर्म निभाओ।",
+    "गदा हमें साहस देती, अन्यायों से लड़ना।",
+    "कमल सिखाए कीचड़ में भी, निर्मल होकर बढ़ना।",
+]
+
+THURSDAY_VISHNU_ENDING = [
+    "श्रीहरि, तेरे चरणों में हर चिंता आज उतारी।",
+    "नाम तुम्हारा साथ रहे तो, जीवन की नैया तारी।",
+]
+
+THURSDAY_VISHNU_SCENES = [
+    "Canonical four-armed Lord Vishnu standing beneath a luminous temple arch at sunrise, calm blessing gesture.",
+    "Close serene Vishnu portrait, compassionate eyes, ornate crown and sapphire-gold rim light.",
+    "Wide Vaikuntha lotus lake at dawn, Vishnu centered beneath a radiant celestial arch.",
+    "Vishnu reclining peacefully on Sheshnag over the cosmic ocean, coherent traditional iconography.",
+    "Temple devotees singing before a distant Vishnu murti; Vishnu does not perform his own worship.",
+    "Close view of intact shankha and chakra with Vishnu's full calm face visible behind them.",
+    "Garuda kneeling respectfully before standing Vishnu in a grand golden courtyard.",
+    "Moonlit riverside Vishnu temple with floating diyas and deep sapphire reflections.",
+    "Vishnu and Lakshmi seated respectfully together on Vaikuntha lotuses, balanced composition.",
+    "Ancient stone corridor lined with brass lamps leading toward a softly illuminated Vishnu shrine.",
+    "Cosmic Vishnu presence against an indigo star field with restrained antique-gold halo.",
+    "Wide temple pond at sunrise, Vishnu reflected in still water amid open lotus flowers.",
+    "Side-profile Vishnu portrait with clean dark-blue negative space and warm diya bokeh.",
+    "Vishnu beneath a flowering kadamba tree, conch and lotus held naturally, calm pastoral dawn.",
+    "Grand Vaikuntha tableau with Vishnu, Lakshmi and Garuda arranged in respectful visual hierarchy.",
+    "Devotees offering flowers before a distant Vishnu shrine, natural hands and reverent expressions.",
+    "Golden temple bells in foreground with Vishnu framed through a carved arch and soft god rays.",
+    "Vishnu beside a sacred river at blue hour, upright Vaishnava iconography and lotus garland.",
+    "Close compassionate Vishnu portrait with crisp eyes, natural skin and restrained jewelry detail.",
+    "Wide village temple courtyard at dawn with saffron flags and Vishnu as the single dominant subject.",
+    "Rain-washed temple exterior reflecting golden lamps, Vishnu sheltered beneath a carved canopy.",
+    "Vishnu blessing a family of devotees from a respectful distance, coherent anatomy and gentle light.",
+    "Final uplifting Vaikuntha tableau with expanding sapphire-and-gold light and drifting lotus petals.",
+    "Closing prayer portrait of Vishnu beside one steady diya against an uncluttered midnight-blue background.",
 ]
 
 
@@ -1006,6 +1061,143 @@ def create_saturday_hanuman_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
 
 
+def create_thursday_vishnu_mission(root: Path, *, day: date) -> dict:
+    """Prepare a generic Thursday Shri Hari bhajan with one continuous music identity."""
+    root = Path(root).resolve()
+    if (root / "mission.json").exists():
+        return {"status": "existing", "root": str(root), "mission": str(root / "mission.json")}
+    hook = THURSDAY_VISHNU_HOOK
+    lyric_sections = [
+        {"label": "मुखड़ा", "lines": hook},
+        {"label": "अंतरा 1", "rhyme_scheme": "AABB", "lines": THURSDAY_VISHNU_ANTARA_1,
+         "rhyme_review": [
+             {"lines": [1, 2], "ending_phrases": ["धीर बँधाया", "सवेरा आया"], "audible_rhyme": True},
+             {"lines": [3, 4], "ending_phrases": ["न चाहूँ", "मैं आऊँ"], "audible_rhyme": True},
+         ]},
+        {"label": "मुखड़ा", "lines": hook},
+        {"label": "अंतरा 2", "rhyme_scheme": "AABB", "lines": THURSDAY_VISHNU_ANTARA_2,
+         "rhyme_review": [
+             {"lines": [1, 2], "ending_phrases": ["सँवर जाओ", "कर्म निभाओ"], "audible_rhyme": True},
+             {"lines": [3, 4], "ending_phrases": ["से लड़ना", "होकर बढ़ना"], "audible_rhyme": True},
+         ]},
+        {"label": "मुखड़ा", "lines": hook},
+        {"label": "समापन", "lines": THURSDAY_VISHNU_ENDING},
+    ]
+    lyrics = [line for section in lyric_sections for line in section["lines"]]
+    section_styles = [
+        "Male lead begins on beat one with the complete hook; no instrumental intro",
+        "Warm clear solo over harmonium and steady dholak; finish every word",
+        "Same melody and singer; gentle response chorus only after complete written lines",
+        "Continue without reset, key change or new-song opening; restrained bansuri answers",
+        "Same hook and melodic identity with a modest emotional lift, not a restart",
+        "Complete both final lines, then allow only a short instrumental resolution",
+    ]
+    sections = [
+        {"name": row["label"], "duration": 80 if row["label"] != "समापन" else 72,
+         "lines": row["lines"],
+         "styles": [style, "92 BPM Keharwa 8-beat Vishnu bhajan", "precise Hindi diction"]}
+        for row, style in zip(lyric_sections, section_styles)
+    ]
+    bible = (
+        "Premium cinematic Hindu devotional artwork with one consistent canonical Lord Vishnu identity. "
+        "Exactly four anatomically coherent arms whenever the full deity is visible; shankha, chakra, gada and "
+        "lotus only, each held naturally. Serene blue complexion, compassionate eyes, ornate crown, yellow-gold "
+        "pitambar and Vaishnava tilak. Vishnu never worships himself or performs his own puja. No trident, flute, "
+        "duplicate deity, extra limbs, malformed hands, text, logo, watermark or collage. Every scene uses a "
+        "distinct location, camera distance, pose and lighting design. Sapphire, midnight blue and antique-gold "
+        "palette, strong cinematic depth, controlled god rays, 16:9 landscape with safe 9:16 crop. "
+    )
+    scenes = [
+        {"id": f"vishnu-{index:02d}", "image": f"images-quality-v2/quality-{index:02d}.png",
+         "duration": 20, "reference_mode": "none" if index == 1 else "canonical",
+         "prompt": bible + detail}
+        for index, detail in enumerate(THURSDAY_VISHNU_SCENES, 1)
+    ]
+    mission_id = root.name
+    songwriting = commission_fields(
+        addressee="भगवान श्रीहरि विष्णु",
+        central_emotion="चिंता से विश्वास और सेवा की ओर बढ़ती शांत प्रार्थना",
+        main_idea="नारायण नाम मन को दिशा, साहस और निर्मल कर्म देता है",
+        emotional_arc=["भटकाव में पुकार", "विश्वास और धर्म के प्रतीकों से सीख", "समर्पण और शांति"],
+        hook_lines=hook,
+    )
+    mission = {
+        "schema": "one.divya-mission/v2", "brand": BRAND, "agent_id": "naad",
+        "head_agent": "helios", "floor_id": "12", "mission_id": mission_id,
+        "production_date": day.isoformat(), "deity": "Vishnu", "preset": "KRISHNA_VRINDAVAN",
+        "vocal_style": "soft_male", "composition_type": "original_bhajan",
+        "music_model": "music_v2_5",
+        "title": "श्रीहरि, मन में अपना धाम बनाओ | गुरुवार विष्णु भजन 2026 | Shloka By Shloka",
+        "display_title": "श्रीहरि, मन में अपना धाम बनाओ", "estimated_music_credits": 7198,
+        "lyrics": lyrics, "lyric_sections": lyric_sections, "songwriting": songwriting,
+        "songwriting_review": {key: True for key in (
+            "natural_hindi", "connected_meaning", "audible_rhyme", "cadence_and_breathing",
+            "memorable_chorus", "devotional_accuracy", "no_forced_fillers", "no_reference_imitation")},
+        "strict_lyric_plan": True, "allowed_repeat_lines": hook,
+        "text_origin": "Original Hindi Thursday Vishnu devotional lyrics; not a scripture quotation",
+        "scripture_sources": [], "text_review": "PENDING", "pronunciation_review": "PENDING",
+        "requested_duration_seconds": 480, "sections": sections, "scenes": scenes,
+        "music_direction": {
+            "bpm": 92, "rhythm": "Keharwa, steady 8-beat devotional groove without sectional resets",
+            "melodic_language": "One memorable North Indian Vishnu-bhajan melody with a calm emotional rise",
+            "vocal_delivery": "One warm Indian male devotional lead from beat one, exact Hindi words throughout",
+            "instruments": ["tanpura", "harmonium", "dholak", "tabla", "manjira", "bansuri", "temple bells"],
+            "phrasing": "Sing every written line completely in order; instrumental answers only after line endings",
+            "sync": "Keep one singer, key, tempo, taal, melody and mix across the entire continuous song",
+            "avoid": "No missing or substituted words, no invented lyrics, no long intro, no section restart, no key change, no stitched-song feeling, no excessive alaap",
+        },
+        "shorts_policy": "vocals_first_retention_hooks_v2", "shorts": [], "channel_id": CHANNEL,
+        "public_publish_authorized": False, "upload_authorized": False, "schedule_enabled": False,
+    }
+    config = {
+        "lao_folder_id": "446427d7-5722-4d59-a487-8de321325cbc",
+        "artifact_roots": ["E:/ONE-Suite/lao-robot/worker"],
+        "edit_tools": "C:/Users/pc/Documents/LAO/yatra-edit",
+        "uploader_script": "C:/Users/pc/Documents/LAO/yatra-upload/youtube_api_upload.py",
+        "voice_overrides": {}, "credential_asset": None,
+        "oauth_refresh_file": "C:/Users/pc/.one/credentials/youtube/shloka-by-shloka/oauth-refresh.json",
+        "channel_id": CHANNEL, "reuse_logged_in_image_session": True,
+        "autonomy_policy_path": "E:/ONE-Suite/one-company/floors/floor_12_youtube_studio/shloka_autonomy.json",
+        "daily_schedule": {"enabled": False},
+    }
+    request = music_payload(mission)
+    write(root / "mission.json", mission)
+    write(root / "config.json", config)
+    write(root / "channel-binding.json", {"brand": BRAND, "channel_id": CHANNEL, "mission_id": mission_id})
+    write(root / "review-package/music-request.json", request)
+    write(root / "review-package/metadata-brief.json", {
+        "keyword": "Vishnu Bhajan 2026", "primary_keyword": "Thursday Vishnu Bhajan",
+        "secondary_keywords": ["Shri Hari Bhajan", "Narayan Bhajan", "गुरुवार विष्णु भजन"],
+        "description": "Original Hindi Thursday Vishnu bhajan for faith, calm, service and right action.",
+        "tags": ["vishnu bhajan 2026", "गुरुवार विष्णु भजन", "shri hari bhajan", "narayan bhajan", "hindi devotional song", "vishnu song"],
+    })
+    write(root / "review-package/thumbnail-brief.json", {
+        "art": "images-quality-v2/quality-12.png", "title_lines": ["चिंता मिटेगी?", "श्रीहरि सुनेंगे"],
+        "subtitle": "8 मिनट का गुरुवार विष्णु भजन", "hooks": ["मन को दिशा कैसे मिले?", "चिंता कब शांत होगी?"],
+        "style": "SHLOKA_GOLDEN_BLUE_V1",
+        "composition": "Vishnu on the left; clean sapphire-and-gold story space on the right",
+        "ctr_rules": ["short bold story hook", "no text over deity face or body", "mobile readability at 160x90", "single dominant subject", "no fake claims"],
+    })
+    write(root / "review-package/commission.json", {
+        "duration_seconds": 480, "variants": 1, "paid_attempts_authorized": 0,
+        "credit_quote": 7198, "automatic_paid_retry": False,
+        "lyrics_review": "PENDING", "pronunciation_review": "PENDING", "publish": False,
+    })
+    write(root / "review-package/review-templates.json", {
+        purpose: {"approved": False, "reviewer": None, "authorization_reference": None,
+                  "binding_sha256": fingerprint(binding)}
+        for purpose, binding in (("lyrics", lyrics_binding(mission)), ("music-spend-and-rights", request))
+    })
+    journal = Journal(root)
+    journal.stage("TOPIC_SELECTION", {"mission_id": mission_id},
+                  lambda: {"files": [str(root / "mission.json")], "deity": "Vishnu", "cost_usd": 0})
+    for name in STAGES[1:]:
+        journal.data["stages"].setdefault(name, {"status": "PENDING", "attempts": 0, "cost_usd": 0})
+    journal.save()
+    return {"status": "REVIEW_READY", "root": str(root), "mission": str(root / "mission.json"),
+            "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
+
+
 def create_daily_mission(root: Path, *, day: date, deity: str = "Lakshmi") -> dict:
     """Create today's review package without provider or publishing side effects."""
     root = Path(root).resolve()
@@ -1015,6 +1207,8 @@ def create_daily_mission(root: Path, *, day: date, deity: str = "Lakshmi") -> di
         return create_tulsi_vivah_mission(root, day=day)
     if deity.casefold() in {"shiva", "ravi pradosh", "pradosh", "kashi vishwanath"}:
         return create_ravi_pradosh_shiva_mission(root, day=day)
+    if deity.casefold() in {"thursday vishnu", "brihaspativar vishnu", "generic vishnu"}:
+        return create_thursday_vishnu_mission(root, day=day)
     if deity.casefold() in {"vishnu", "kartik purnima", "dev deepawali", "om jai jagdish hare"}:
         return create_kartik_purnima_vishnu_mission(root, day=day)
     if deity.casefold() in {"ganesh", "ganesha", "ganpati", "wednesday ganesh"}:
