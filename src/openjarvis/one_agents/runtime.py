@@ -7630,11 +7630,26 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                                    "the daily schedule, so posting it needs OLYMPUS."}
             recovery_of = echo_recovery.community_poll_recovery_source(job)
             poll = sonia_community.load()
-            out = poll.run(brief, prepared_only=True) if recovery_of else poll.run(brief)
+            def preserve_poll_evidence():
+                try:
+                    return sonia_community.checkpoint_evidence(
+                        poll, brief["today"], _home() / "agent_outputs" / "sonia-poll-evidence" / brief["today"],
+                    )
+                except (OSError, ValueError) as exc:
+                    print(f"[ECHO] Poll evidence archive pending: {type(exc).__name__}", flush=True)
+                    return None
+
+            try:
+                out = poll.run(brief, prepared_only=True) if recovery_of else poll.run(brief)
+            except Exception:
+                preserve_poll_evidence()
+                raise
+            poll_evidence = preserve_poll_evidence()
             if out.get("status") not in ("posted", "already_posted"):
                 raise RuntimeError(f"community poll not posted: {out.get('reason') or out.get('status')}")
             record = out.get("record") or {}
             return {"agent": "ECHO", "stage": "community_poll", "status": out["status"], "post_id": out.get("post_id"),
+                    "checkpoint_evidence": str(poll_evidence) if poll_evidence else None,
                     **({"recovery_of": recovery_of} if recovery_of else {}),
                     "question": record.get("question") or out.get("question"),
                     "options": [o.get("caption") for o in record.get("options", [])],

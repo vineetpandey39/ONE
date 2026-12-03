@@ -25,13 +25,24 @@ def _country(spec: dict) -> str | None:
         "england": "United Kingdom", "scotland": "United Kingdom",
         "viet nam": "Vietnam",
     })
+    def destination(value):
+        value = str(value or "").strip().casefold()
+        direct = {countries[piece.strip()] for piece in value.split(",") if piece.strip() in countries}
+        if direct:
+            return direct
+        route = re.fullmatch(r"(?:from\s+)?(.+?)\s+to\s+(.+)", value)
+        if route and route[1] in countries:
+            for alias, name in sorted(countries.items(), key=lambda item: -len(item[0])):
+                if re.fullmatch(re.escape(alias) + r"(?:[\s:–-]+(?:travel|trip|flight|flights|visa|entry|guide|itinerary|budget)\b.*)?",
+                                route[2]):
+                    # A comparison or a second destination is ambiguous.
+                    if not re.search(r"\b(?:vs\.?|versus|or|and|to)\b|[/+]", route[2]):
+                        return {name}
+                    break
+        return set()
+
     story = spec.get("story") or {}
-    matches = {
-        countries[part]
-        for value in (story.get("destination"), spec.get("destination"))
-        for part in (piece.strip().casefold() for piece in str(value or "").split(","))
-        if part in countries
-    }
+    matches = destination(story.get("destination")) | destination(spec.get("destination"))
     return next(iter(matches)) if len(matches) == 1 else None
 
 

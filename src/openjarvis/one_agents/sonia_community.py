@@ -7,6 +7,7 @@ The Chairman approved one public poll a day with no per-post approval (2026-10-0
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -63,3 +64,32 @@ def brief_for(today: date, outputs: Path, *, discover=None) -> dict[str, Any]:
     brief = load().build_brief(today, news)
     brief["news_source"] = source
     return brief
+
+
+def checkpoint_evidence(poll: Any, day: str, output: Path) -> Path | None:
+    """Archive the exact prepared assets where Governor can verify their hashes."""
+    if date.fromisoformat(day).isoformat() != day:
+        raise ValueError("Invalid poll evidence date")
+    original = (poll.ROOT / day).resolve()
+    prepared = original / poll.PREPARED_NAME
+    data = poll.load_prepared(prepared, day)
+    if not data:
+        return None
+
+    paths = [prepared, *(Path(option["image"]) for option in data["options"])]
+    evidence = []
+    for index, path in enumerate(paths):
+        path = path.resolve()
+        if not path.is_relative_to(original):
+            raise ValueError("Poll evidence is outside its scheduled asset directory")
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        copied = output / (f"{index}-{digest}{path.suffix.lower()}")
+        evidence.append({"path": str(copied), "sha256": digest, "source": str(path)})
+        output.mkdir(parents=True, exist_ok=True)
+        if not copied.is_file() or hashlib.sha256(copied.read_bytes()).hexdigest() != digest:
+            copied.write_bytes(raw)
+
+    receipt = output / "checkpoint.json"
+    receipt.write_text(json.dumps({"day": day, "artifacts": evidence}, indent=2), encoding="utf-8")
+    return receipt
