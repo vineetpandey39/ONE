@@ -7444,6 +7444,11 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 upload_report["studio_metadata"] = vista_studio_metadata.apply(
                     uploader, package, pkg, upload_report["video_id"]
                 )
+                from openjarvis.one_agents import vista_delivery_details
+                upload_report["delivery_details"] = vista_delivery_details.apply(
+                    uploader, package, upload_report["video_id"],
+                    upload_report["studio_metadata"].get("destination_country"),
+                )
             from openjarvis.one_agents import youtube_studio_shopping
             shopping_plan = pkg.get("shopping") or {}
             if already_public and shopping_plan.get("status") not in {
@@ -7484,6 +7489,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     "master": str(master), "thumbnail": str(thumbnail), "subtitles": str(caption),
                     "delivery_receipt": str(delivery_receipt),
                     "studio_metadata": upload_report.get("studio_metadata"),
+                    "delivery_details": upload_report.get("delivery_details"),
                     "shopping": shopping_report,
                     "monetization_scorecard": str(monetization_scorecard),
                     "content": (("VISTA Short reconciled with existing public video: " if already_public
@@ -8296,9 +8302,24 @@ def _run_helios(job: dict[str, Any]) -> dict[str, Any]:
         return _iris_comment_sweep(job, head_id="helios", head_name="HELIOS")
     if "[sonia-community-poll]" in task:
         return _iris_community_poll(job, head_id="helios", head_name="HELIOS")
-    return _iris_dispatch_brand(
+    performance = None
+    slot = re.search(r"\[vista-short\s+slot=(0900|1300|1800)\b", task, re.I)
+    if slot and _job_fired_by_trigger(f"daily-vista-short-{slot.group(1)}", str(job.get("id") or "")):
+        from openjarvis.one_agents import vista_delivery_details, youtube_publish
+        vista_home = Path(os.environ.get("VISTA_HOME", r"C:\Users\pc\Documents\LAO\vista"))
+        try:
+            performance = vista_delivery_details.checkpoint(
+                youtube_publish._load("youtube_api_upload"), vista_home / "runs",
+                _home() / "agent_outputs" / "vista-performance",
+            )
+        except Exception as exc:
+            performance = {"status": "pending", "error": type(exc).__name__}
+    result = _iris_dispatch_brand(
         job, brand, head_id="helios", head_name="HELIOS", floor_id="12",
     )
+    if performance is not None:
+        result["vista_performance"] = performance
+    return result
 
 
 def _run_iris(job: dict[str, Any]) -> dict[str, Any]:

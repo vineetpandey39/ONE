@@ -117,6 +117,7 @@ def apply(uploader, package: Path, pkg: dict, video_id: str) -> dict:
         if hashlib.sha256(raw).hexdigest() != (pkg.get("geography_binding") or {}).get("spec.json"):
             raise ValueError("VISTA package has no matching story spec")
         country = _country(json.loads(raw.decode("utf-8-sig")))
+        result["destination_country"] = country
         if country and result["paid_promotion"]["status"] != "pending":
             _set_country(video_id, country)
             result["location"] = {"status": "verified", "value": country}

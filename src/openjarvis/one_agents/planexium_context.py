@@ -30,6 +30,8 @@ LUNAR_MODEL_CREDIT = "NASA's Scientific Visualization Studio"
 
 PIPELINE_LABELS = {
     'Illustrative scientist at a research workstation',
+    'Illustrative 3D model at an engineering workstation',
+    'Satellite antenna illustration',
     'Viewing geometry illustration',
     'Lunar occultation illustration',
     LUNAR_MODEL_LABEL,
