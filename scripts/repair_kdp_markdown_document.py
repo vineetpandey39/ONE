@@ -88,11 +88,21 @@ def render(source: Path, output: Path, cover: Path | None = None) -> None:
                 p._p.append(bookmark)
                 end = OxmlElement('w:bookmarkEnd'); end.set(qn('w:id'), str(token_index)); p._p.append(end)
         elif kind == 'heading_close' and tokens[token_index - 1].content == 'Contents':
+            field = doc.add_paragraph()
+            begin = OxmlElement('w:fldChar'); begin.set(qn('w:fldCharType'), 'begin')
+            field.add_run()._r.append(begin)
+            instruction = OxmlElement('w:instrText'); instruction.set(qn('xml:space'), 'preserve')
+            instruction.text = ' TOC \\o "1-1" \\h \\z \\u '
+            field.add_run()._r.append(instruction)
+            separate = OxmlElement('w:fldChar'); separate.set(qn('w:fldCharType'), 'separate')
+            field.add_run()._r.append(separate)
             for index, title in headings[1:]:
                 target = doc.add_paragraph()
                 link = OxmlElement('w:hyperlink'); link.set(qn('w:anchor'), heading_ids[index])
                 run = OxmlElement('w:r'); content = OxmlElement('w:t'); content.text = title
                 run.append(content); link.append(run); target._p.append(link)
+            end = OxmlElement('w:fldChar'); end.set(qn('w:fldCharType'), 'end')
+            target.add_run()._r.append(end)
         elif kind == "paragraph_open":
             if cell is not None:
                 p = cell.paragraphs[0]

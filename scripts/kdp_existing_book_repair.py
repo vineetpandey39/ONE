@@ -2,6 +2,7 @@
 from openjarvis.tools.kdp_browser_publisher import open_session, close_session
 from pathlib import Path
 import sys
+import re
 from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
 
 context = open_session()
@@ -25,13 +26,21 @@ try:
         assert 'AGMPXLASMIDS3/content' in page.url
         assert_clean_manuscript(base / 'KDP_Book_Professional.docx')
         page.locator('#data-assets-interior-file-upload-AjaxInput').set_input_files(str(base / 'KDP_Book_Professional.docx'))
-        page.get_by_text('Manuscript uploaded successfully', exact=False).first.wait_for(timeout=180000)
+        page.get_by_text(re.compile(r'Manuscript .* uploaded successfully!')).first.wait_for(timeout=180000)
         page.locator('#data-assets-cover-file-upload-AjaxInput').set_input_files(str(base / 'cover.jpg'))
         page.get_by_text('Cover uploaded successfully', exact=False).first.wait_for(timeout=180000)
         page.get_by_role('button', name='Save as Draft', exact=True).click()
         page.wait_for_timeout(5000)
-    print('CONTENT PAGE:', page.url)
+    if '--preview' in sys.argv:
+        page.get_by_role('button', name='Launch Previewer', exact=True).click()
+        page.wait_for_timeout(20000)
+        print('SELECTS:', page.locator('select').evaluate_all('es=>es.map(e=>({id:e.id,options:[...e.options].map(o=>({text:o.text,value:o.value}))}))'))
+        page.screenshot(path=r'C:\Users\pc\Documents\LAO\kdp-book-factory\output\20261130-133328-claude-code-kdp-book\format-repair\kdp-preview.png')
+    print('CONTENT PAGE:', page.url.split('?')[0])
     print(page.locator('body').inner_text())
     print('UPLOAD INPUTS:', page.locator('input[type=file]').evaluate_all('es => es.map(e=>({id:e.id,name:e.name,accept:e.accept}))'))
+except Exception:
+    print('FAILURE PAGE:', page.url, page.locator('body').inner_text(), flush=True)
+    raise
 finally:
     close_session(context)
