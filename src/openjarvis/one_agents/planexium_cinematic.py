@@ -296,6 +296,11 @@ def bind_illustrative_stock_requests(plan, science):
              'semantic_fallback_query': 'monitor 3D model technical design',
              'revise_primary_receipts': True,
              'contextual_label': 'Illustrative 3D model at an engineering workstation'}),
+        ('antenna', 'spacecraft antenna deployment'): (
+            ("esa's hera mission approached the asteroid pair", 'obtain images'),
+            {'query': 'satellite antenna deep space animation',
+             'revise_primary_receipts': True,
+             'contextual_label': 'Satellite antenna illustration'}),
         ('soyuz', 'soyuz capsule parachute descent'): (
             ('illustrative reconstructions, not recordings of the actual returns',),
             {'query': 'parachute spacecraft capsule descent', 'subject': 'capsule',
@@ -336,6 +341,14 @@ def bind_illustrative_stock_requests(plan, science):
                 'researchers examining abstract three-dimensional models'
                 in scenes[n].get('media_query', '').casefold() for n in consumers):
             continue
+        if request.get('query', '').casefold() == 'spacecraft antenna deployment':
+            if not all('conceptual imaging instrument movement'
+                       in scenes[n].get('media_query', '').casefold() for n in consumers):
+                continue
+            request['blocked_keywords'] = [
+                *request.get('blocked_keywords', []), 'earth', 'ground', 'observatory',
+                'coastal city', 'research station',
+            ]
         request.update(brief)
     return {**plan, 'stock_requests': requests}
 
