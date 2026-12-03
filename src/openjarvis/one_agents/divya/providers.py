@@ -5,6 +5,7 @@ import shutil
 import time
 from collections import Counter
 from .core import Blocked, read, write, digest, fingerprint, require_review
+from .music_bible import VERSION as MUSIC_BIBLE_VERSION, chunk_styles, chunk_text, normalize_sections
 from .presets import VOCAL_STYLES
 
 def vault_key(config):
@@ -52,37 +53,17 @@ def music_payload(mission):
     model=mission.get('music_model','music_v2_5')
     if model in ('music_v2','music_v2_5'):
         chunks=[]
-        sections=mission['sections']
-        continuity_styles=[
-            'one continuous composition from the first written line to the final written line',
-            'same lead singer, tempo, taal, tonal centre, melodic identity and instrumental palette throughout',
-            'each section continues the same song without a new intro, reset, stop, fade-out or different-song feeling',
-            'reserve enough sung time for every written syllable; clarity takes priority over instrumental fills',
-        ]
+        sections=normalize_sections(mission['sections'])
         for index,section in enumerate(sections):
             duration=round(section['duration']*1000)
             if not 3000<=duration<=120000:raise ValueError('Music v2 chunk duration must be 3–120 seconds')
-            text='['+section['name']+']\n'+('\n'.join(section['lines']) if section['lines'] else '{instrumental; no vocals}')
-            transition=(
-                'begin the song and lead vocal on beat one; establish the permanent melody and groove'
-                if index==0 else
-                'continue directly from the previous section on the same groove and melodic identity; no fresh intro or reset'
-            )
-            ending=(
-                'after the final complete written word, give one short musical resolution and end'
-                if index==len(sections)-1 else
-                'do not resolve, stop or fade here; carry the accompaniment continuously into the next section'
-            )
-            chunks.append({'text':text,'duration_ms':duration,
-                'positive_styles':['original Hindu devotional music',style,'clear Hindi diction',
-                    'sing every written line exactly once in the exact written order',
-                    'complete every word before any instrumental answer; if time remains continue instrumentally',
-                    transition,ending]+continuity_styles+musical_styles+section['styles'],
-                'negative_styles':['spoken narration','artist imitation','distorted vocals','missing lyrics',
-                    'word substitution','paraphrased lyrics','invented lyrics','unwritten lyric repetition',
-                    'endless chorus repetition','long instrumental intro','excessive alaap',
-                    'separate songs per section','section restart','tempo change','key change',
-                    'new singer','premature cadence','silence or fade between sections']})
+            positive, negative = chunk_styles(
+                section, first=index == 0, final=index == len(sections) - 1)
+            chunks.append({'text':chunk_text(section),'duration_ms':duration,
+                'positive_styles':list(dict.fromkeys([
+                    'original Hindu devotional music',style,'clear Hindi diction',
+                    *musical_styles,*positive])),
+                'negative_styles':negative,'context_adherence':'high'})
         if len(chunks)>30 or not 3000<=sum(c['duration_ms'] for c in chunks)<=600000:
             raise Blocked('Music plan exceeds supported chunk count or total duration')
         return {'model_id':model,'composition_plan':{'chunks':chunks}}
@@ -147,6 +128,7 @@ def compose(root, config, mission):
         credit_reservation = reserve_music_credits(autonomy_policy, mission['mission_id'], credits)
     receipt = {'status':'SUBMITTING','request_sha256':fingerprint(payload),**budget,
                'actual_usd':None,'started_at':time.time(),'provider':'ElevenLabs Music',
+               'music_bible_version':MUSIC_BIBLE_VERSION,
                'architecture':'single_continuous_generation','provider_request_count':1,
                'expected_lyric_occurrences':sum(len(s.get('lines') or []) for s in mission.get('sections',[])),
                'credit_reservation':credit_reservation}
@@ -155,7 +137,7 @@ def compose(root, config, mission):
     from openjarvis.speech.elevenlabs_tts import _API_ROOT
     try:
         with httpx.Client(timeout=900) as http:
-            response = http.post(_API_ROOT+'/music',params={'output_format':'mp3_44100_128'},
+            response = http.post(_API_ROOT+'/music',params={'output_format':'mp3_48000_192'},
                                  headers={'xi-api-key':key,'accept':'audio/mpeg'},json=payload)
         receipt['http_status'] = response.status_code
         receipt['song_id'] = response.headers.get('song-id')
