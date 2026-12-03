@@ -817,6 +817,24 @@ def concrete_stock_brief(request):
         )
         subject = "stars"
         query = request["query"]
+    elif subject == "dwarf" and query.strip() == "white dwarf star animation":
+        # Catalogues rarely classify a scientifically verified white dwarf.
+        # Use a literal white stellar field as clearly labelled illustration,
+        # while blocking decorative transitions and planet-like substitutes.
+        request.update(
+            query="white stars space animation",
+            subject="stars",
+            semantic_fallback_query="blue white star field space animation",
+            semantic_fallback_subject="stars",
+            revise_primary_receipts=True,
+            contextual_label="Illustrative white stellar field; not a white-dwarf observation",
+        )
+        request["blocked_keywords"] += [
+            "geometric", "shape", "transition", "logo", "planet",
+            "tunnel", "particle", "galaxy", "zoom",
+        ]
+        subject = "stars"
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
