@@ -808,12 +808,12 @@ def concrete_stock_brief(request):
         query = request["query"]
     elif subject == "barycenter" and query.strip() == "binary barycenter orbital animation":
         request.update(
-            query="binary stars orbiting common center animation",
+            query="rotating stars animation",
             subject="stars",
-            semantic_fallback_query="two stars orbiting each other animation",
+            semantic_fallback_query="stars moving in space animation",
             semantic_fallback_subject="stars",
             revise_primary_receipts=True,
-            contextual_label="Illustrative binary-star orbit around a common center; not Gaia measurement data",
+            contextual_label="Illustrative two-star motion for a barycenter explanation; not Gaia measurement data",
         )
         subject = "stars"
         query = request["query"]
