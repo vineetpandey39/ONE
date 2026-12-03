@@ -36,6 +36,10 @@ def monitor(directory: Path, fetch=None, *, changed_job_id: str | None = None) -
     report_path = directory / "sonia-outlier-pilot-status.json"
     old = object_json(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
     samples = old.get("public_view_checkpoints", {})
+    checkpoint_path = directory / "sonia-checkpoint-status.json"
+    if checkpoint_path.is_file():
+        for video, checkpoints in object_json(checkpoint_path.read_text(encoding="utf-8")).get("videos", {}).items():
+            samples.setdefault(video, {}).update(checkpoints)
     if not path.is_file():
         return None if changed_job_id else {"status": "awaiting_first_run", "runs": []}
     with sqlite3.connect(path) as db:
@@ -111,7 +115,8 @@ def monitor(directory: Path, fetch=None, *, changed_job_id: str | None = None) -
         comparison[arm] = {"videos_delivered": len(arm_videos)}
         for checkpoint in ("48h", "7d"):
             counts = [samples[video][checkpoint]["views"] for video in arm_videos
-                      if "views" in samples.get(video, {}).get(checkpoint, {})]
+                      if "views" in samples.get(video, {}).get(checkpoint, {})
+                      and samples[video][checkpoint].get("status") != "captured_late"]
             comparison[arm][checkpoint] = {"sample_size": len(counts),
                                           "median_views": statistics.median(counts) if counts else None}
     return {"status": "monitoring", "checked_at": datetime.now(timezone.utc).isoformat(),

@@ -217,6 +217,8 @@ if __name__ == "__main__":
     inject_credentials()
     start_wake_listener()
     from sonia_outlier_report import refresh_after_job
+    from sonia_checkpoint_monitor import start_monitor
 
+    start_monitor(runtime_module._home() / "agent_outputs")
     install_revision_gate(runtime_module, started_revision=started_revision, on_settled=refresh_after_job)
     run_worker()
