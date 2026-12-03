@@ -7618,7 +7618,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
     if payload.get("brand") == "sonia_travel_vlogs" and payload.get("stage") == "community_poll":
         stages.worker_confirms_receipt("echo", "Received today's community poll brief from HELIOS")
         try:
-            from openjarvis.one_agents import sonia_community
+            from openjarvis.one_agents import echo_recovery, sonia_community
             stages.set_stage("echo", stages.EXECUTING, "Writing, illustrating and posting Sonia's community poll")
             brief = payload["brief"]
             if not brief.get("publish_authorized"):
@@ -7628,11 +7628,14 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                         "question": (out.get("record") or {}).get("question"),
                         "content": "Community poll prepared as a dry run only: this job has no fire receipt from "
                                    "the daily schedule, so posting it needs OLYMPUS."}
-            out = sonia_community.load().run(brief)
+            recovery_of = echo_recovery.community_poll_recovery_source(job)
+            poll = sonia_community.load()
+            out = poll.run(brief, prepared_only=True) if recovery_of else poll.run(brief)
             if out.get("status") not in ("posted", "already_posted"):
                 raise RuntimeError(f"community poll not posted: {out.get('reason') or out.get('status')}")
             record = out.get("record") or {}
             return {"agent": "ECHO", "stage": "community_poll", "status": out["status"], "post_id": out.get("post_id"),
+                    **({"recovery_of": recovery_of} if recovery_of else {}),
                     "question": record.get("question") or out.get("question"),
                     "options": [o.get("caption") for o in record.get("options", [])],
                     "content": (f"Community poll {out['status'].replace('_', ' ')}: "

@@ -11,11 +11,82 @@ from . import youtube_studio_thumbnail
 
 LOCALIZATION_RECOVERY_PREFIX = "echo-localization-recovery:"
 VISTA_DELIVERY_PREFIX = "echo-vista-delivery:"
+COMMUNITY_RECOVERY_PREFIX = "echo-community-recovery:"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def is_current_ist_job(job: dict) -> bool:
     return datetime.fromisoformat(job["created_at"]).astimezone(IST).date() == datetime.now(IST).date()
+
+
+def community_poll_checkpoint(job_id: str) -> tuple[dict, str]:
+    from . import sonia_community
+
+    previous = runtime.get_job(job_id)
+    if (not previous or previous["agent_id"] != "echo" or previous["mode"] != "execute"
+            or previous["status"] != "failed" or not is_current_ist_job(previous)):
+        raise ValueError("Expected today's failed ECHO execute job")
+    task = json.loads(previous["task"])
+    brief = task.get("brief") or {}
+    day = datetime.now(IST).date().isoformat()
+    if (task.get("brand") != "sonia_travel_vlogs" or task.get("stage") != "community_poll"
+            or brief.get("today") != day or not brief.get("publish_authorized")):
+        raise ValueError("Expected today's scheduled Sonia community poll")
+    with runtime._connect() as db:
+        original = db.execute("SELECT job_id FROM handoff_keys WHERE key=?", (f"sonia:community:{day}",)).fetchone()
+        heads = db.execute("SELECT id, result FROM jobs WHERE agent_id='helios' AND status='completed' "
+                           "AND result LIKE ?", (f"%{job_id}%",)).fetchall()
+    if not original or original["job_id"] != job_id or not any(
+        (json.loads(head["result"]).get("handed_to") or {}).get("job_id") == job_id
+        and runtime._job_fired_by_trigger("daily-sonia-community-poll", head["id"])
+        for head in heads
+    ):
+        raise ValueError("Missing original HELIOS handoff and trigger receipt")
+    poll = sonia_community.load()
+    path = poll.ROOT / day / poll.PREPARED_NAME
+    prepared = poll.load_prepared(path, day)
+    if not prepared or prepared.get("brief_format") != brief.get("format"):
+        raise ValueError("Missing prepared poll or one of its four images")
+    digest = hashlib.sha256(path.read_bytes())
+    for option in prepared["options"]:
+        digest.update(hashlib.sha256(Path(option["image"]).read_bytes()).digest())
+    return previous, digest.hexdigest()
+
+
+def resume_community_poll(job_id: str, checkpoint_revision: str) -> dict:
+    previous, revision = community_poll_checkpoint(job_id)
+    if revision != checkpoint_revision:
+        raise ValueError("Community checkpoint changed since review")
+    with coordination.external_repair_guard(runtime._connect, previous):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE agent_id='echo' "
+                                "AND status IN ('queued','reserved','running')").fetchone()
+        if active:
+            raise coordination.RepairDeferred("ECHO has active work: " + active["id"])
+        return stages.head_briefs_worker(
+            "helios", "echo",
+            carrying_detail="Resuming today's scheduled Sonia poll",
+            briefing_detail="Publish or reconcile the prepared poll using its four saved images",
+            awaiting_detail="Awaiting the matching YouTube poll readback",
+            extra_awaiting={"recovery_of": job_id, "checkpoint_revision": revision},
+            enqueue=lambda: runtime.enqueue_job(
+                "echo", previous["task"], mode=previous["mode"], tier=previous["tier"], reserved=True,
+                dedupe_key=f"{COMMUNITY_RECOVERY_PREFIX}{job_id}:{revision}",
+            ),
+        )
+
+
+def community_poll_recovery_source(job: dict) -> str:
+    with runtime._connect() as db:
+        row = db.execute("SELECT key FROM handoff_keys WHERE job_id=? AND key LIKE ?",
+                         (job["id"], COMMUNITY_RECOVERY_PREFIX + "%")).fetchone()
+    if not row:
+        return ""
+    previous_id, revision = row["key"].removeprefix(COMMUNITY_RECOVERY_PREFIX).split(":", 1)
+    previous, actual = community_poll_checkpoint(previous_id)
+    if actual != revision or previous["task"] != job["task"]:
+        raise ValueError("Community recovery job no longer matches its original task and checkpoint")
+    return previous_id
 
 
 def read_vista_delivery_checkpoint(package: Path) -> tuple[str, dict, dict]:
