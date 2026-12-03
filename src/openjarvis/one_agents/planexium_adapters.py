@@ -796,6 +796,16 @@ def concrete_stock_brief(request):
         # with that independent, literal context while retaining star tracking.
         request["query"] = "night telescope tracking stars"
         query = request["query"]
+    elif subject == "orbit" and query.strip() == "stellar companion orbit simulation":
+        request.update(
+            query="stars orbiting each other animation",
+            subject="stars",
+            semantic_fallback_query="binary stars orbital motion animation",
+            semantic_fallback_subject="stars",
+            contextual_label="Illustrative companion-star orbit animation; not a measured Gaia orbit",
+        )
+        subject = "stars"
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
