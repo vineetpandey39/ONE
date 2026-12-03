@@ -776,6 +776,19 @@ def concrete_stock_brief(request):
         # with the independently visible catalogue context.
         request["query"] = "data center server room computer"
         query = request["query"]
+    elif subject == "astrometry" and query.strip() == "stellar astrometry wobble animation":
+        # Astrometry is a measurement method, not a visible catalogue object.
+        # Bind the shot to the observable companion motion used in the edit,
+        # and label it as illustrative rather than implying real Gaia data.
+        request.update(
+            query="stars orbiting each other animation",
+            subject="stars",
+            semantic_fallback_query="binary stars orbital motion animation",
+            semantic_fallback_subject="stars",
+            contextual_label="Illustrative companion-star wobble animation; not a Gaia data visualization",
+        )
+        subject = "stars"
+        query = request["query"]
     if subject == "mineral" and query.strip() == "mineral specimens geology laboratory":
         # Envato commonly describes visible geological specimens as "core
         # samples".  Bind the independent laboratory context to that literal
