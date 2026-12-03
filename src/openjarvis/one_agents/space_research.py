@@ -12,10 +12,13 @@ import urllib.error
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 SOURCE_HOSTS = frozenset({"science.nasa.gov", "www.nasa.gov", "www.esa.int", "www.isro.gov.in"})
-MEDIA_HOSTS = SOURCE_HOSTS | {"images-api.nasa.gov", "images-assets.nasa.gov", "assets.science.nasa.gov"}
+MEDIA_HOSTS = SOURCE_HOSTS | {
+    "images-api.nasa.gov", "images-assets.nasa.gov", "assets.science.nasa.gov",
+    "media.esa.int",
+}
 
 
 class NoUnusedTopicError(ValueError):
@@ -462,7 +465,7 @@ def article_images(url: str, directory: Path, *, read=read_public) -> list[dict]
             # Main article photographs carry descriptive alt/caption evidence.
             if not image.get("alt","").strip() and not caption:
                 continue
-            link=image.get("src","")
+            link=urljoin(url, image.get("src", ""))
             try:validate_url(link,MEDIA_HOSTS)
             except ValueError:continue
             canonical=urlunsplit((*urlsplit(link)[:3],"",""))
@@ -483,8 +486,9 @@ def article_images(url: str, directory: Path, *, read=read_public) -> list[dict]
             title=image.get("alt","").strip()
             # Keep the actual complete credit/caption, never invent a creator.
             credit_match=re.search(r"(?:Credits?|Image credit)\s*:\s*(.+)",caption,re.I)
-            credit=credit_match[1].strip() if credit_match else "NASA"
-            row={"provider":"NASA","path":str(path),"source_url":url,"download_url":link,
+            agency = "ESA" if (urlsplit(url).hostname or "").endswith("esa.int") else "NASA"
+            credit=credit_match[1].strip() if credit_match else agency
+            row={"provider":agency,"path":str(path),"source_url":url,"download_url":link,
                 "title":title,"credit":credit,"caption":caption,"sha256":identity,
                 "metadata":{"title":title,"description":caption,"keywords":[]},
                 "rights_review_required":True,"subject_review_required":True}

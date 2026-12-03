@@ -323,15 +323,15 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
                 # archive-only density target.  One exact source figure may
                 # carry a twenty-second beat, and later scenes may be the only
                 # relevant home for the remaining figures.
-                primary_hold = commissioned_figure_hold_seconds(scene, rows)
-                capacity = sum(primary_hold if row['kind'] == 'primary' else 15
-                               for row in pictures)
-                if capacity >= remaining:
+                # The renderer divides the remainder evenly and caps each
+                # primary still at twenty seconds.
+                if all(remaining / len(pictures) <=
+                       (20 if row['kind'] == 'primary' else archive_hold)
+                       for row in pictures):
                     break
         # A figure taken directly from the commissioned article may hold for
         # up to twenty seconds with the restrained pan/zoom. Archive-search
         # stills retain the tighter fifteen-second density rule.
-        primary_hold = commissioned_figure_hold_seconds(scene, rows)
         source_figure_hold_ok = (pictures and any(row['kind'] == 'primary' for row in pictures)
                                  and all(remaining / len(pictures) <=
                                          (20 if row['kind'] == 'primary' else archive_hold)
