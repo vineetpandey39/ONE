@@ -16,7 +16,7 @@ ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 CHECKPOINTS = {"48h": 48, "7d": 168}
 
 
-def collect_analytics(youtube, access, scopes, video_id, published, due):
+def collect_analytics(youtube, access, scopes, video_id, published, due, reach=None):
     if ANALYTICS_SCOPE not in scopes:
         return {"status": "authorization_required", "required_scope": ANALYTICS_SCOPE}
     zone = ZoneInfo("America/Los_Angeles")
@@ -24,8 +24,7 @@ def collect_analytics(youtube, access, scopes, video_id, published, due):
              "endDate": due.astimezone(zone).date().isoformat()}
     result = {"status": "pending", "window": dates,
               "window_basis": "Pacific calendar days through checkpoint date; not exact rolling hours"}
-    groups = {"retention": "views,averageViewDuration,averageViewPercentage",
-              "reach": "videoThumbnailImpressions,videoThumbnailImpressionsClickRate"}
+    groups = {"retention": "views,averageViewDuration,averageViewPercentage"}
     for name, metrics in groups.items():
         query = urlencode({"ids": "channel==MINE", **dates, "filters": "video==" + video_id,
                            "metrics": metrics})
@@ -42,7 +41,12 @@ def collect_analytics(youtube, access, scopes, video_id, published, due):
             result[name] = {"status": "authorization_required" if code in (401, 403)
                             else "unsupported_query" if code == 400 else "retryable_error",
                             "http_status": code, "error_type": type(exc).__name__}
-    result["status"] = "available" if all(result[k]["status"] == "available" for k in groups) else "incomplete"
+    try:
+        result['reach'] = reach(video_id, dates['startDate'], dates['endDate']) if reach else {'status': 'reporting_setup_pending'}
+    except Exception as exc:
+        from sonia_reach_reporting import error_status
+        result['reach'] = error_status(exc)
+    result["status"] = "available" if all(result[k]["status"] == "available" for k in ('retention', 'reach')) else "incomplete"
     return result
 
 
@@ -97,6 +101,20 @@ def tick(directory, now=None):
             access, scopes = youtube.refresh_access(youtube.load_credentials())
             youtube.verify_channel(access)
             state["analytics_access"] = "available" if ANALYTICS_SCOPE in scopes else "authorization_required"
+            from sonia_reach_reporting import ensure_job, collect_reach, error_status
+            setup = state.get('reach_reporting', {})
+            if ANALYTICS_SCOPE in scopes and (not setup.get('checked_at') or
+                    now-datetime.fromisoformat(setup['checked_at']) >= timedelta(hours=6)):
+                try:
+                    setup = {'status': 'configured', 'job': ensure_job(youtube, access)}
+                except Exception as exc:
+                    setup = error_status(exc)
+                setup['checked_at'] = now.isoformat()
+                state['reach_reporting'] = setup
+            def reach(vid, start, end):
+                if setup.get('status') != 'configured':
+                    return {k:v for k,v in setup.items() if k != 'job'} or {'status':'reporting_setup_pending'}
+                return collect_reach(youtube, access, directory, setup['job'], vid, start, end)
             query = urlencode({"id": ",".join(ids), "part": "snippet,status,statistics"})
             videos = youtube._json("https://www.googleapis.com/youtube/v3/videos?"+query,
                                    headers={"Authorization": "Bearer " + access}, timeout=25)
@@ -104,7 +122,7 @@ def tick(directory, now=None):
                 if video["snippet"]["channelId"] != youtube.EXPECTED_CHANNEL_ID:
                     continue
                 update_video(state["videos"], video, now, lambda vid, start, end:
-                             collect_analytics(youtube, access, scopes, vid, start, end))
+                             collect_analytics(youtube, access, scopes, vid, start, end, reach))
         state["checked_at"] = now.isoformat()
         db.execute("INSERT OR REPLACE INTO state VALUES (1, ?)", (json.dumps(state),))
         target = directory / "sonia-checkpoint-status.json"
