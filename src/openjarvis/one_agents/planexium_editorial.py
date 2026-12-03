@@ -151,6 +151,8 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
             raise ValueError(f'Scene {number} has multiple commissioned opening figures')
         if opening_figures:
             asset = opening_figures[0]
+            if not article_asset_is_cleared(root, asset):
+                raise ValueError(f'Scene {number} opening figure requires a hash-bound rights review')
             row = {'asset': {**asset, 'seconds': 3600}, 'kind': 'primary',
                    'seconds': min(20.0, remaining)}
             rows.append(row)
@@ -313,6 +315,7 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
                            or nasa_subject_matches(scene.get('media_query', ''), metadata)
                            or nasa_subject_matches(scene.get('narration', ''), metadata))
                 if (seen(asset) or not matches
+                        or not article_asset_is_cleared(root, asset)
                         or not nasa_image_is_visible(asset['path'])):
                     continue
                 row = {'asset': {**asset, 'seconds': 3600}, 'kind': 'primary'}
