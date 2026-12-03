@@ -1241,6 +1241,9 @@ def stock_context_matches(request, metadata):
         if word in candidate_text:
             return False
     query = str(request["query"]).casefold()
+    if request.get("subject") == "model" and "3d model" in query:
+        return bool(re.search(r"\b3[ -]?d (?:models?|renderings?)\b", text)
+                    and re.search(r"\b(?:computers?|monitors?|screens?|workstations?)\b", text))
     if re.search(r"\b(interior|core|cross[ -]?section)\b", query):
         if re.search(r"\b(cockpit|cabin|dashboard)\b", text):
             return False

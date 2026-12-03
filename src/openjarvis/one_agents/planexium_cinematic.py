@@ -289,6 +289,13 @@ def bind_illustrative_stock_requests(plan, science):
              'semantic_fallback_query': 'monitor scientist laboratory',
              'revise_primary_receipts': True,
              'contextual_label': 'Illustrative scientist at a research workstation'}),
+        ('simulation', 'engineering simulation workstation'): (
+            ('dart established the possibility of deflection', 'hera mission was launched'),
+            {'query': 'computer 3D model engineering workstation',
+             'subject': 'model',
+             'semantic_fallback_query': 'monitor 3D model technical design',
+             'revise_primary_receipts': True,
+             'contextual_label': 'Illustrative 3D model at an engineering workstation'}),
         ('soyuz', 'soyuz capsule parachute descent'): (
             ('illustrative reconstructions, not recordings of the actual returns',),
             {'query': 'parachute spacecraft capsule descent', 'subject': 'capsule',
@@ -324,6 +331,10 @@ def bind_illustrative_stock_requests(plan, science):
                 and scenes[n].get('illustrative') is True
                 and all(phrase in scenes[n].get('narration', '').casefold() for phrase in phrases)
                 for n in consumers):
+            continue
+        if request.get('query', '').casefold() == 'engineering simulation workstation' and not all(
+                'researchers examining abstract three-dimensional models'
+                in scenes[n].get('media_query', '').casefold() for n in consumers):
             continue
         request.update(brief)
     return {**plan, 'stock_requests': requests}
