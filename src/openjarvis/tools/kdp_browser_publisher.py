@@ -1634,6 +1634,8 @@ def replace_cover(asin: str, cover_path: str | Path, *, publish: bool,
 
 def prepare_draft(packet: SubmissionPacket, *, headless: bool = False) -> dict[str, Any]:
     """Create the eBook draft and stop before the final rights/price submit."""
+    from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
+    assert_clean_manuscript(Path(packet.manuscript_path))
     write_state(packet, "PREPARING_DRAFT")
     context = open_session(headless=headless)
     page = next((candidate for candidate in context.pages
@@ -1939,6 +1941,8 @@ def prepare_print_draft(packet: SubmissionPacket, fmt: str, ebook_asin: str, *,
 
 def submit_approved(packet: SubmissionPacket, approval_id: str, *, headless: bool = False) -> dict[str, Any]:
     """Submit an already prepared draft after a per-title A3 approval."""
+    from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
+    assert_clean_manuscript(Path(packet.manuscript_path))
     if not approval_id.strip():
         raise ValueError("A per-title Olympus approval id is required")
     prior = json.loads(state_path(packet).read_text(encoding="utf-8"))
