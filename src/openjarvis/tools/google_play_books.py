@@ -174,6 +174,16 @@ def checkpoint_path(data_dir, job_id):
     return Path(data_dir) / "google-play-books" / (job_id + ".json")
 
 
+def require_resume_checkpoint(checkpoint, job_id, task, business_date):
+    if task["business_date"] != business_date:
+        raise ValueError("Google Play Books pilot belongs to a different IST business day")
+    identity = ("account", "ebook_asin", "title", "run_dir", "business_date", "phase")
+    if checkpoint.get("job_id") != job_id or any(
+        checkpoint.get(field) != task[field] for field in identity
+    ):
+        raise ValueError("The checkpoint does not belong to the requested Google Play Books pilot")
+
+
 def run(job, task, data_dir, *, browser_authorized):
     from openjarvis.tools.approval_store import ApprovalStore
 
@@ -229,9 +239,13 @@ def reserve_resume(job_id):
     task = json.loads(job["task"])
     if task.get("workflow") != WORKFLOW or task.get("phase") != PHASE:
         raise ValueError("The job does not belong to the Google Play Books pilot")
-    if read(checkpoint_path(runtime._db_path().parent, job_id)).get("job_id") != job_id:
-        raise ValueError("The checkpoint does not belong to the requested job")
     with external_repair_guard(runtime._connect, job), closing(runtime._connect()) as db, db:
+        require_resume_checkpoint(
+            read(checkpoint_path(runtime._db_path().parent, job_id)),
+            job_id,
+            task,
+            datetime.now(IST).date().isoformat(),
+        )
         changed = db.execute(
             "UPDATE jobs SET status='reserved', error='', updated_at=?, resume_count=COALESCE(resume_count,0)+1 "
             "WHERE id=? AND status=? AND resume_count=?",
