@@ -33,16 +33,24 @@ def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str):
     if hashlib.sha256(raw).hexdigest() != receipt_sha256:
         raise ValueError("Reviewed research hash changed")
     receipt = json.loads(raw)
-    snapshot = Path(receipt["research_snapshot"]).read_bytes()
-    if hashlib.sha256(snapshot).hexdigest() != receipt["research_snapshot_sha256"]:
-        raise ValueError("Sanjeevani snapshot hash changed")
-    pack = json.loads(snapshot)
+    def load_snapshot(path, digest):
+        snapshot = Path(path).read_bytes()
+        if hashlib.sha256(snapshot).hexdigest() != digest:
+            raise ValueError("Sanjeevani snapshot hash changed")
+        pack = json.loads(snapshot)
+        if datetime.fromtimestamp(pack["captured"], IST).date() != datetime.now(IST).date():
+            raise ValueError("Sanjeevani snapshot is outside today's commission")
+        return pack
+
+    pack = load_snapshot(receipt["research_snapshot"], receipt["research_snapshot_sha256"])
+    support_pack = pack
+    if "corroboration_snapshot" in receipt:
+        support_pack = load_snapshot(receipt["corroboration_snapshot"], receipt["corroboration_snapshot_sha256"])
     outlier, corroboration = receipt["outlier"], receipt["corroboration"]
     if (receipt.get("original_job") != job_id or receipt.get("status") != "reviewed_research_pick"
             or outlier not in pack["outliers"]
-            or corroboration not in pack["outliers"] + pack["supporting"]
-            or not sonia_outliers.supports_brief(receipt["brief"], [outlier, corroboration])
-            or datetime.fromtimestamp(pack["captured"], IST).date() != datetime.now(IST).date()):
+            or corroboration not in support_pack["outliers"] + support_pack["supporting"]
+            or not sonia_outliers.supports_brief(receipt["brief"], [outlier, corroboration])):
         raise ValueError("Reviewed research does not bind today's commission to corroborated evidence")
     brand = runtime._youtube_sonia_brand()
     prior = runtime._sonia_recent_topics(
