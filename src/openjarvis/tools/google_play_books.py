@@ -133,7 +133,7 @@ def preflight_status(catalogue, payment_profile_row, account_ready, approved):
         return "awaiting_catalogue_reconciliation", "Reconcile the existing Google identifier"
     if not approved:
         return "awaiting_approval", "Exact Google ebook approval is missing"
-    return "awaiting_upload_adapter", "Google write path requires provider UI validation"
+    return "ready_for_draft", "Google draft can be prepared under the exact release approval"
 
 
 def store_url(google_id, url):
@@ -173,7 +173,9 @@ def probe(task, lease_dir):
                 page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
                 page.get_by_role("table", name="Book catalog", exact=True).wait_for(timeout=10000)
                 require_account(page.url, account)
-                catalog = catalogue_status(page.locator("body").inner_text(), task["title"])
+                catalogue_text = page.locator("body").inner_text()
+                catalog = catalogue_status(catalogue_text, task["title"])
+                review_pending = "account goes through a preliminary policy review" in catalogue_text
                 page.get_by_text("Payment center", exact=True).click(timeout=8000)
                 page.get_by_role("heading", name=re.compile(r"^Payment Profiles$", re.IGNORECASE)).wait_for(timeout=10000)
                 require_account(page.url, account)
@@ -183,7 +185,8 @@ def probe(task, lease_dir):
                 has_profile = payment_profile_present(payment_rows)
                 worldwide_linked = worldwide_territory_linked(payment_rows)
                 return {"account": account, "catalogue": catalog, "payment_profile_row": has_profile,
-                        "worldwide_territory_linked": worldwide_linked, "account_ready": False}
+                        "worldwide_territory_linked": worldwide_linked,
+                        "account_ready": False if review_pending or not (has_profile and worldwide_linked) else None}
             finally:
                 page.close()
 
@@ -235,6 +238,31 @@ def uploaded_file_pattern(url, filename):
     return re.compile(r'^(?:' + '|'.join(map(re.escape, names)) + r')$')
 
 
+def verify_live_listing(page, row, result):
+    if result["provider_status"] != "Live on Google Play":
+        return
+    from urllib.parse import urljoin
+
+    identifier = result["google_identifier"]
+    links = {urljoin(page.url, link.get_attribute("href") or "") for link in row.get_by_role("link").all()}
+    matching = {url for url in links if store_url(identifier, url)}
+    if len(matching) != 1:
+        return
+    public = page.context.new_page()
+    try:
+        response = public.goto(matching.pop(), wait_until="domcontentloaded", timeout=15000)
+        if not response or not response.ok or not store_url(identifier, public.url):
+            return
+        title = re.compile(r"^" + re.escape(result["title"]) + r"(?:$|: )")
+        if public.get_by_role("heading", name=title, level=1).count() != 1:
+            return
+        result.update(status="live", account_ready=True, storefront_url=public.url,
+                      storefront_title_verified=True,
+                      reason="Exact Google Partner Center listing and storefront title verified live")
+    finally:
+        public.close()
+
+
 def prepare_google_draft(task, result, path, approval, lease_dir):
     from playwright.sync_api import sync_playwright
     from openjarvis.one_agents.youtube_production import resource_lease
@@ -273,28 +301,28 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
             try:
                 home = f"https://play.google.com/books/publish/a/{task['account']}"
                 if result.get('submission_intent'):
-                    done = page.get_by_role('button', name='Done', exact=True)
-                    if done.is_visible():
-                        done.click()
-                        done.wait_for(state='hidden', timeout=10000)
                     page.goto(home + '#list', wait_until='domcontentloaded')
                     page.get_by_role('table', name='Book catalog', exact=True).wait_for(timeout=15000)
                     page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
+                    require_account(page.url, task['account'])
                     provider_id = urlsplit(result['draft_url']).fragment.split('/', 2)[1].split(';', 1)[0]
                     row = page.get_by_role('table', name='Book catalog', exact=True).get_by_role('row').filter(has_text=provider_id)
                     if row.count() != 1 or task['title'] not in row.inner_text():
                         raise ValueError('Exact Google catalogue title and identifier could not be reconciled')
                     cells = row.get_by_role('cell').all_text_contents()
                     result['provider_status'] = cells[5].strip()
-                    if row.get_by_role('link', name='Pending account review', exact=True).count() == 1:
-                        result['provider_status'] = 'Pending account review'
+                    for label in ('Pending account review', 'Live on Google Play'):
+                        if row.get_by_role('link', name=label, exact=True).count() == 1:
+                            result['provider_status'] = label
                     result['google_identifier'] = provider_id
                     result['exact_title_verified'] = True
                     result['form_snapshot'] = page.locator('body').aria_snapshot()
                     result['provider_form_text'] = page.locator('body').inner_text()[:12000]
                     result.update(status='awaiting_publication_verification', reason='Publish requested; reconcile exact Google catalogue receipt without resubmitting')
                     if result['provider_status'] == 'Pending account review':
-                        result.update(status='awaiting_account_review', reason='Book submitted; Google preliminary publisher-account review is pending')
+                        result.update(status='awaiting_account_review', account_ready=False,
+                                      reason='Book submitted; Google preliminary publisher-account review is pending')
+                    verify_live_listing(page, row, result)
                     return
                 if result.get("draft_url"):
                     page.goto(draft_url(result.get('content_url') or result["draft_url"], task["account"]), wait_until="domcontentloaded")
@@ -514,7 +542,7 @@ def run(job, task, data_dir, *, browser_authorized):
     write_checkpoint(path, result)
     return {**result, "checkpoint": str(path),
             "_await_login": result["status"] == "awaiting_login",
-            "_blocked": result["status"] != "awaiting_login"}
+            "_blocked": result["status"] not in {"awaiting_login", "live"}}
 
 
 def reserve_resume(job_id):

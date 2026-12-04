@@ -5051,11 +5051,14 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
         agent = registry.agent("imprimatur") if registry else {}
         result = run(job, payload, _db_path().parent,
                      browser_authorized=browser_allowed(agent))
+        mission_status = "completed" if result["status"] == "live" else (
+            "waiting" if result.get("_await_login") else "blocked"
+        )
         _publishing_event(
             job, agent="IMPRIMATUR", event_type="google_play_preflight",
             stage=result["status"], summary=result["reason"],
             details={"checkpoint": result["checkpoint"], "account": result["account"]},
-            status="waiting" if result.get("_await_login") else "blocked",
+            status=mission_status,
         )
         return result
     from openjarvis.tools.approval_store import ApprovalStore, STATUS_APPROVED
