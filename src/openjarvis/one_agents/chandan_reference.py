@@ -72,20 +72,20 @@ def reference_prompt(manifest, brief):
     adult_stages=[stage for stage in stages if int(stage['age']) >= 18]
     if len(adult_stages) < 2:
         raise ValueError('At least two sourced adult reference stages required')
-    if subject_id in {'yuvraj-singh', 'rahul-dravid'}:
-        # This commissioned subject is absent from the legacy sport profiles.
-        # Preserve the actual brief instead of silently generating a generic athlete.
+    if subject_id in {'yuvraj-singh', 'rahul-dravid', 'katie-ledecky'}:
+        sport = 'swimmer' if subject_id == 'katie-ledecky' else 'cricketer'
+        excluded_gear = 'sports equipment' if sport == 'swimmer' else 'bats, balls'
         era_rows = ' '.join(
             f"Age {int(stage['age'])}, year {stage['year']}: {stage['appearance']}; "
             f"context: {stage['place']}; period equipment: {stage['equipment']}."
             for stage in adult_stages
         )
         return (
-            f"Generate one cinematic CGI editorial character-design sheet for the cricketer {manifest['subject']}. "
+            f"Generate one cinematic CGI editorial character-design sheet for the {sport} {manifest['subject']}. "
             "Show a recognisable, age-appropriate editorial interpretation, clearly CGI artwork rather than "
             "a photograph or archival record. Use one row per sourced adult era, each with front, "
             "three-quarter and true side-profile head-and-shoulders views of the same subject. "
-            "Portrait grid only: exactly three columns per era row. No action panels, bats, balls, "
+            f"Portrait grid only: exactly three columns per era row. No action panels, {excluded_gear}, "
             "hands or full-body poses. Treat equipment as period context, not a request for action. "
             "Preserve each era's sourced hair, headwear and facial-hair differences; do not repeat "
             "one contemporary hairstyle across every row. "
