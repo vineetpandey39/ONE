@@ -133,6 +133,19 @@ def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) 
             raise RuntimeError(f"KDP did not retain the paperback AI {kind} disclosure")
 
 
+def wait_for_reviewed_preview(page, preview: dict) -> None:
+    # Preview assets can keep the load event pending after the UI is visible.
+    page.wait_for_url(preview["url"], wait_until="domcontentloaded", timeout=60000)
+    _refuse_if_challenged(page)
+    page.get_by_text("Print Previewer", exact=True).first.wait_for(
+        state="visible", timeout=60000
+    )
+    for notice in preview["required_notices"]:
+        page.get_by_text(notice, exact=False).first.wait_for(
+            state="visible", timeout=15000
+        )
+
+
 def submit_reviewed_paperback(packet, approved: dict) -> dict:
     """Resume at pricing after KDP preview and disclosure review were saved."""
     base = Path(packet.run_dir) / "paperback"
@@ -171,13 +184,7 @@ def submit_reviewed_paperback(packet, approved: dict) -> dict:
             if digest(preview["evidence_path"]) != preview["sha256"]:
                 raise ValueError("Reviewed proof evidence changed")
             page.get_by_role("button", name="Launch Previewer", exact=True).click(timeout=15000)
-            page.wait_for_url(preview["url"], timeout=60000)
-            _refuse_if_challenged(page)
-            if "Print Previewer" not in page.locator("body").inner_text():
-                raise RuntimeError("KDP did not reopen the reviewed preview")
-            for notice in preview["required_notices"]:
-                if not page.get_by_text(notice, exact=False).first.is_visible():
-                    raise RuntimeError("KDP preview review notice changed")
+            wait_for_reviewed_preview(page, preview)
             page.get_by_role("button", name="Approve", exact=True).click(timeout=15000)
             page.wait_for_url(f"{page_root}/content**", timeout=60000)
             require_step(page, draft_id, packet.title, "content")
