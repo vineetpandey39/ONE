@@ -272,6 +272,28 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
             page = active or browser.contexts[0].new_page()
             try:
                 home = f"https://play.google.com/books/publish/a/{task['account']}"
+                if result.get('submission_intent'):
+                    done = page.get_by_role('button', name='Done', exact=True)
+                    if done.is_visible():
+                        done.click()
+                        done.wait_for(state='hidden', timeout=10000)
+                    page.goto(home + '#list', wait_until='domcontentloaded')
+                    page.get_by_role('table', name='Book catalog', exact=True).wait_for(timeout=15000)
+                    page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
+                    provider_id = urlsplit(result['draft_url']).fragment.split('/', 2)[1].split(';', 1)[0]
+                    row = page.get_by_role('table', name='Book catalog', exact=True).get_by_role('row').filter(has_text=provider_id)
+                    if row.count() != 1 or task['title'] not in row.inner_text():
+                        raise ValueError('Exact Google catalogue title and identifier could not be reconciled')
+                    cells = row.get_by_role('cell').all_text_contents()
+                    result['provider_status'] = cells[5].strip()
+                    result['google_identifier'] = provider_id
+                    result['exact_title_verified'] = True
+                    result['form_snapshot'] = page.locator('body').aria_snapshot()
+                    result['provider_form_text'] = page.locator('body').inner_text()[:12000]
+                    result.update(status='awaiting_publication_verification', reason='Publish requested; reconcile exact Google catalogue receipt without resubmitting')
+                    if result['provider_status'] == 'Pending account review':
+                        result.update(status='awaiting_account_review', reason='Book submitted; Google preliminary publisher-account review is pending')
+                    return
                 if result.get("draft_url"):
                     page.goto(draft_url(result.get('content_url') or result["draft_url"], task["account"]), wait_until="domcontentloaded")
                 else:
