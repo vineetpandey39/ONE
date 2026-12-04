@@ -226,6 +226,12 @@ def require_same_draft(saved, candidate, account):
     return candidate
 
 
+def uploaded_file_pattern(url, filename):
+    identifier = urlsplit(url).fragment.split('/', 2)[1].split(';', 1)[0]
+    renamed = identifier + Path(filename).suffix
+    return re.compile(r'^(?:' + re.escape(filename) + '|' + re.escape(renamed) + r')$')
+
+
 def prepare_google_draft(task, result, path, approval, lease_dir):
     from playwright.sync_api import sync_playwright
     from openjarvis.one_agents.youtube_production import resource_lease
@@ -245,7 +251,6 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
             browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
             if len(browser.contexts) != 1:
                 raise PermissionError("Expected one dedicated Google context")
-            pending = result.get('pending_upload')
             active = next((p for p in browser.contexts[0].pages if p.url == result.get('content_url')), None)
             if active:
                 uploading = 'Upload content and cover' in active.locator('body').inner_text()
@@ -336,7 +341,8 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                 page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
                 for artifact in result['artifacts']:
                     filename = Path(artifact['path']).name
-                    if filename in page.locator('body').inner_text():
+                    file_link = page.get_by_role('link', name=uploaded_file_pattern(result['draft_url'], filename)).first
+                    if file_link.count():
                         if result.get('pending_upload', {}).get('sha256') == artifact['sha256']:
                             result.pop('pending_upload', None)
                         continue
@@ -353,11 +359,15 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     write_checkpoint(path, result)
                     chooser.value.set_files(artifact['path'])
                     page.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=180000)
-                    page.get_by_text(filename, exact=True).first.wait_for(timeout=60000)
+                    file_link.wait_for(timeout=60000)
                     result.pop('pending_upload', None)
                     write_checkpoint(path, result)
+                pricing_url = page.get_by_role('link', name='Pricing', exact=True).get_attribute('href')
+                page.goto(require_same_draft(result['draft_url'], urljoin(page.url, pricing_url), task['account']), wait_until='domcontentloaded')
+                page.get_by_role('link', name=re.compile('^Pricing')).wait_for(timeout=15000)
+                page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
                 result['form_snapshot'] = page.locator('body').aria_snapshot()
-                result.update(status="metadata_saved", reason="Google title and description saved; genre, contributor and content pending")
+                result.update(status="content_uploaded", reason="Metadata and files uploaded; provider processing, pricing and release pending")
                 result['provider_form_text'] = page.locator('body').inner_text()[:12000]
                 page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
             except Exception:
