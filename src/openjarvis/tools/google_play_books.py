@@ -21,6 +21,12 @@ class LoginRequired(Exception):
     pass
 
 
+def browser_allowed(agent):
+    capabilities = (agent or {}).get("capabilities") or {}
+    return ("play.google.com" in capabilities.get("allowed_hosts", ())
+            and WORKFLOW in capabilities.get("tools", ()))
+
+
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -114,6 +120,10 @@ def payment_profile_present(rows):
     return any(len(row) >= 5 and all(str(cell).strip() for cell in row[:5]) for row in rows)
 
 
+def worldwide_territory_linked(rows):
+    return any(len(row) == 3 and row[0].strip() == "WORLD" and row[1].strip() for row in rows)
+
+
 def preflight_status(catalogue, payment_profile_row, account_ready, approved):
     if not account_ready:
         reason = ("Google Payment Center has no payment profile" if payment_profile_row is False
@@ -165,14 +175,15 @@ def probe(task, lease_dir):
                 require_account(page.url, account)
                 catalog = catalogue_status(page.locator("body").inner_text(), task["title"])
                 page.get_by_text("Payment center", exact=True).click(timeout=8000)
-                page.get_by_text("PAYMENT PROFILES", exact=True).first.wait_for(timeout=10000)
+                page.get_by_role("heading", name=re.compile(r"^Payment Profiles$", re.IGNORECASE)).wait_for(timeout=10000)
                 require_account(page.url, account)
                 page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
                 payment_rows = [row.get_by_role("cell").all_text_contents()
                                 for row in page.get_by_role("row").all()]
                 has_profile = payment_profile_present(payment_rows)
+                worldwide_linked = worldwide_territory_linked(payment_rows)
                 return {"account": account, "catalogue": catalog, "payment_profile_row": has_profile,
-                        "account_ready": False}
+                        "worldwide_territory_linked": worldwide_linked, "account_ready": False}
             finally:
                 page.close()
 
@@ -199,6 +210,8 @@ def run(job, task, data_dir, *, browser_authorized):
 
     if not re.fullmatch(r"[0-9]{19}", str(task.get("account", ""))):
         raise PermissionError("Task names another Google Partner Center account")
+    if task["business_date"] != datetime.now(IST).date().isoformat():
+        raise ValueError("Google Play Books pilot belongs to a different IST business day")
     result = {key: task[key] for key in ("run_dir", "title", "ebook_asin", "business_date", "account")}
     result.update(job_id=job["id"], phase=PHASE, observed_at=datetime.now(timezone.utc).isoformat())
     path = checkpoint_path(data_dir, job["id"])

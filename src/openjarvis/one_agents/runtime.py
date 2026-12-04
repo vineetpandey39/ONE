@@ -5041,7 +5041,7 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
     """Prepare, submit, and monitor one KDP listing as resumable phases."""
     payload = _json_task(job)
     if payload.get("workflow") == "google_play_books":
-        from openjarvis.tools.google_play_books import PHASE, run
+        from openjarvis.tools.google_play_books import PHASE, browser_allowed, run
 
         if payload.get("phase") != PHASE:
             raise ValueError("Unknown Google Play Books phase")
@@ -5049,9 +5049,8 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
             return {"_blocked": True, "reason": "Store listing read capability could not be verified"}
         registry = floors_bridge.registry()
         agent = registry.agent("imprimatur") if registry else {}
-        access = agent.get("capabilities", {}).get("network_access", {})
         result = run(job, payload, _db_path().parent,
-                     browser_authorized="play.google.com" in access.get("allowed_hosts", ()))
+                     browser_authorized=browser_allowed(agent))
         _publishing_event(
             job, agent="IMPRIMATUR", event_type="google_play_preflight",
             stage=result["status"], summary=result["reason"],
