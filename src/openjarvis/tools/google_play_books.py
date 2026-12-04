@@ -208,6 +208,14 @@ def draft_url(url, account):
     return url
 
 
+def primary_genre(metadata):
+    """Match the category label, never trust legacy generated BISAC codes."""
+    category = metadata['categories_bisac'][0].split(' - ', 1)[-1].strip()
+    aliases = {'Computers / System Administration / Windows':
+               'Computers / System Administration / Windows Administration'}
+    return aliases.get(category, category)
+
+
 def prepare_google_draft(task, result, path, approval, lease_dir):
     from playwright.sync_api import sync_playwright
     from openjarvis.one_agents.youtube_production import resource_lease
@@ -271,20 +279,47 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                 page.wait_for_url(urljoin(page.url, genre_url), timeout=15000)
                 genre = page.get_by_placeholder('Enter a genre name or code').first
                 genre.wait_for(timeout=15000)
-                genre.fill('System Administration')
-                page.get_by_role('option').filter(has_text='System Administration').first.wait_for(timeout=10000)
-                result['genre_options'] = page.get_by_role('option').all_text_contents()
-                page.get_by_role('option', name='(COM088020) Computers / System Administration / Windows Administration', exact=True).click()
                 contributor_url = page.get_by_role('tab', name='Contributors', exact=True).get_attribute('href')
-                page.get_by_role('button', name='Save', exact=True).click()
                 from playwright.sync_api import expect
-                expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
-                page.wait_for_timeout(1500)
-                page.reload(wait_until='domcontentloaded')
-                expect(page.get_by_placeholder('Enter a genre name or code').first).to_have_value(
-                    'Computers / System Administration / Windows Administration', timeout=15000)
+                expected_genre = primary_genre(metadata)
+                if genre.input_value() != expected_genre:
+                    genre.fill(expected_genre.rsplit(' / ', 1)[-1])
+                    option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + re.escape(expected_genre) + r'$'))
+                    option.wait_for(timeout=10000)
+                    option.click()
+                    page.get_by_role('button', name='Save', exact=True).click()
+                    expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
+                    page.wait_for_timeout(1500)
+                    page.reload(wait_until='domcontentloaded')
+                    expect(page.get_by_placeholder('Enter a genre name or code').first).to_have_value(expected_genre, timeout=15000)
                 page.goto(urljoin(page.url, contributor_url), wait_until='domcontentloaded')
-                page.get_by_role('tab', name='Contributors', exact=True).wait_for(timeout=15000)
+                author = page.get_by_role('textbox', name='Name', exact=True)
+                author.wait_for(timeout=15000)
+                if author.input_value() not in ('', metadata['author']):
+                    raise ValueError('Existing Google contributor differs from approved author')
+                if not author.input_value():
+                    author.fill(metadata['author'])
+                    page.get_by_role('button', name='Save', exact=True).click()
+                    expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
+                    page.wait_for_timeout(1500)
+                    page.reload(wait_until='domcontentloaded')
+                    expect(page.get_by_role('textbox', name='Name', exact=True)).to_have_value(metadata['author'], timeout=15000)
+                content_url = page.get_by_role('link', name='Content', exact=True).get_attribute('href')
+                page.goto(urljoin(page.url, content_url), wait_until='domcontentloaded')
+                page.get_by_role('link', name=re.compile('^Content')).wait_for(timeout=15000)
+                page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
+                for artifact in result['artifacts']:
+                    filename = Path(artifact['path']).name
+                    if filename in page.locator('body').inner_text():
+                        continue
+                    if digest(Path(artifact['path'])) != artifact['sha256']:
+                        raise ValueError('Upload artifact changed since preflight')
+                    page.get_by_role('button', name='Upload a file', exact=True).click()
+                    with page.expect_file_chooser() as chooser:
+                        page.get_by_role('button', name='Browse', exact=True).click()
+                    chooser.value.set_files(artifact['path'])
+                    page.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=60000)
+                    page.get_by_text(filename, exact=True).first.wait_for(timeout=60000)
                 result['form_snapshot'] = page.locator('body').aria_snapshot()
                 result.update(status="metadata_saved", reason="Google title and description saved; genre, contributor and content pending")
                 result['provider_form_text'] = page.locator('body').inner_text()[:12000]
@@ -294,6 +329,7 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                 if urlsplit(page.url).hostname == "play.google.com":
                     page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
                     result["provider_form_text"] = page.locator("body").inner_text()[:12000]
+                    result['form_snapshot'] = page.locator('body').aria_snapshot()
                 raise
             finally:
                 page.close()
