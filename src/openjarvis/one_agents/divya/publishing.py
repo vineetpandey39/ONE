@@ -4,6 +4,30 @@ from pathlib import Path
 from .core import read,write,digest,fingerprint,selected_music,require_review,Blocked
 from .floor12 import CHANNEL
 
+
+def require_subscribe_cta(master):
+    """Block a long-form upload unless card, pointer click and bell audio are sealed.
+
+    The CTA renderer writes the report beside the final master after replacing
+    it in place. Hash binding prevents ECHO from uploading a pre-CTA export.
+    Shorts deliberately do not pass through this gate.
+    """
+    master=Path(master)
+    report_path=master.parent/'subscribe-overlay-report.json'
+    if not report_path.is_file():
+        raise Blocked('Long-form upload requires the subscribe card, mouse click and bell-sound report')
+    report=read(report_path)
+    placements=report.get('placements') or []
+    if (report.get('policy')!='shloka-three-bell-click-v1' or len(placements)!=3
+            or report.get('sound')!='bell-click-wobble-v1'
+            or float(report.get('bell_click_offset_seconds') or 0)<=0
+            or report.get('master_sha256')!=digest(master)):
+        raise Blocked('Subscribe CTA report is stale or missing its three card/click/bell requirements')
+    if any((p.get('asset') or {}).get('id')!='original-bell-click-animation' for p in placements):
+        raise Blocked('Subscribe CTA mouse-hover/click animation is not the approved original asset')
+    return {'policy':report['policy'],'count':3,'mouse_click':True,'bell_sound':True,
+            'master_sha256':report['master_sha256']}
+
 def client(root):
     config=read(root/'config.json')
     if config.get('channel_id')!=CHANNEL:
@@ -98,6 +122,7 @@ def upload_private(root, *, private_upload_authorized=False):
             'thumbnail':root/f'publishing/thumbnails/short-{index}-thumbnail-golden-blue-v2.jpg',
             'caption':None,'title':short['title'],'description':short['description'],
             'tags':short['tags'],'content_format':'short_form'})
+    require_subscribe_cta(items[0]['master'])
     reports=[];long_id=''
     for item in items:
         if long_id:
