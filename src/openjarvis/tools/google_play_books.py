@@ -100,11 +100,18 @@ def preflight_files(task):
 
 
 def catalogue_status(text, title):
+    if "Loading\u2026" in text or "Loading..." in text:
+        return "unreconciled"
     if re.search(r"Showing 0 of 0 matching books", text) and "No books match these filters" in text:
         return "empty"
     if any(line.strip().casefold() == title.casefold() for line in text.splitlines()):
         return "existing_title_requires_identifier"
     return "unreconciled"
+
+
+def payment_profile_present(rows):
+    """Google renders header and body in separate tables; inspect data cells."""
+    return any(len(row) >= 5 and all(str(cell).strip() for cell in row[:5]) for row in rows)
 
 
 def preflight_status(catalogue, payment_profile_row, account_ready, approved):
@@ -153,15 +160,17 @@ def probe(task, lease_dir):
                 page.goto(home + "#list", wait_until="domcontentloaded", timeout=12000)
                 require_account(page.url, account)
                 page.get_by_text("Add book", exact=True).wait_for(timeout=10000)
+                page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
+                page.get_by_role("table", name="Book catalog", exact=True).wait_for(timeout=10000)
                 require_account(page.url, account)
                 catalog = catalogue_status(page.locator("body").inner_text(), task["title"])
                 page.get_by_text("Payment center", exact=True).click(timeout=8000)
                 page.get_by_text("PAYMENT PROFILES", exact=True).first.wait_for(timeout=10000)
                 require_account(page.url, account)
-                payment = page.get_by_role("table").filter(has_text="PAYMENTS PROFILE ID")
-                payment_rows = payment.get_by_role("row").all() if payment.count() == 1 else []
-                has_profile = (any(row.get_by_role("cell").count() >= 5 for row in payment_rows)
-                               if payment_rows else None)
+                page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
+                payment_rows = [row.get_by_role("cell").all_text_contents()
+                                for row in page.get_by_role("row").all()]
+                has_profile = payment_profile_present(payment_rows)
                 return {"account": account, "catalogue": catalog, "payment_profile_row": has_profile,
                         "account_ready": False}
             finally:
@@ -186,6 +195,7 @@ def require_resume_checkpoint(checkpoint, job_id, task, business_date):
 
 def run(job, task, data_dir, *, browser_authorized):
     from openjarvis.tools.approval_store import ApprovalStore
+    from playwright.sync_api import Error as BrowserError
 
     if not re.fullmatch(r"[0-9]{19}", str(task.get("account", ""))):
         raise PermissionError("Task names another Google Partner Center account")
@@ -220,6 +230,10 @@ def run(job, task, data_dir, *, browser_authorized):
         result.update(status="awaiting_login", reason=str(exc))
     except (PermissionError, ValueError) as exc:
         result.update(status="blocked_preflight", reason=str(exc))
+    except BrowserError as exc:
+        result.update(status="awaiting_browser_recovery",
+                      reason="Google browser preflight failed; resume the same job after recovery",
+                      browser_error_type=type(exc).__name__)
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, path)
