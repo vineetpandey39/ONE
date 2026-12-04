@@ -359,7 +359,7 @@ class ProductionServices:
         final = normalize_canvas(source, folder / "final.jpg")
         return verify_rendered(final, hook, side=side)
 
-    def thumbnail_experiment(self, package: dict, *, generate: Adapter) -> dict:
+    def thumbnail_experiment(self, package: dict, *, generate: Adapter, review: Adapter | None = None) -> dict:
         """Three original candidates; reuse ARES's measured pre-upload scoring."""
         import hashlib
         import shutil
@@ -415,9 +415,15 @@ class ProductionServices:
                 receipt = self.thumbnail(package, generate=generate, variant=index)
                 receipt.update(variant=variant["name"], text=variant["text"], creative=variant,
                     preupload_score=score_thumbnail(Path(receipt["path"]), receipt["qc"], variant, portrait=False))
+                if authored and review is not None:
+                    receipt['semantic_review'] = review(Path(receipt['path']), package, variant)
                 if authored:
                     receipt['preupload_score'].update(scale='internal_design_readiness_0_100',score_purpose='design_readiness_only',not_actual_ctr=True)
                 folder.mkdir(parents=True, exist_ok=True)
+                checkpoint.write_text(json.dumps({"request_hash": request, "result": receipt,
+                    "sha256": hashlib.sha256(Path(receipt["path"]).read_bytes()).hexdigest()}, indent=2), encoding="utf-8")
+            if authored and review is not None and not receipt.get('semantic_review'):
+                receipt['semantic_review'] = review(Path(receipt['path']), package, variant)
                 checkpoint.write_text(json.dumps({"request_hash": request, "result": receipt,
                     "sha256": hashlib.sha256(Path(receipt["path"]).read_bytes()).hexdigest()}, indent=2), encoding="utf-8")
             results.append(receipt)
@@ -434,13 +440,17 @@ class ProductionServices:
         # proxy for audience CTR, so it must not silently rewrite that choice.
         if authored:
             from openjarvis.one_agents.planexium_thumbnail_bible import hook_strength, usable_hook
-            acceptable = [row for row in results if usable_hook(row.get("text", ""))]
+            acceptable = [row for row in results if usable_hook(row.get("text", ""))
+                          and (review is None or row.get('semantic_review', {}).get('accepted') is True)]
             if not acceptable:
-                raise RuntimeError("No thumbnail carries a natural grounded curiosity promise")
+                raise RuntimeError("No thumbnail carries a ChatGPT-verified grounded visual curiosity promise")
             first = results[0]
             winner = (first if first in acceptable and hook_strength(first.get("text", "")) >= 3
                       else max(acceptable, key=lambda row: (
-                          hook_strength(row.get("text", "")), row["preupload_score"]["score"])))
+                          hook_strength(row.get("text", "")),
+                          row.get('semantic_review', {}).get('curiosity_score', 0),
+                          row.get('semantic_review', {}).get('story_score', 0),
+                          row["preupload_score"]["score"])))
         else:
             winner = max(results, key=lambda row: row["preupload_score"]["score"])
         final = self.context.artifact("thumbnail/final" + Path(winner["path"]).suffix)

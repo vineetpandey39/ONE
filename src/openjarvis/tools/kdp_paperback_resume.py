@@ -1,5 +1,6 @@
 """Fail-closed browser gates for resuming a saved KDP paperback."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
@@ -32,12 +33,45 @@ def approved_recovery(approval_id: str, task: dict) -> dict:
     return payload
 
 
+def reserve_failed_submission(job_id: str) -> dict:
+    """Reserve the same failed child once an offline repair has been tested."""
+    from openjarvis.one_agents import runtime
+    from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+
+    job = runtime.get_job(job_id)
+    if not job or job["agent_id"] != "imprimatur" or job["status"] != "failed":
+        raise ValueError("Expected the exact failed IMPRIMATUR submission job")
+    task = json.loads(job["task"])
+    if task.get("phase") != "resume_paperback_submission":
+        raise ValueError("Job is outside paperback submission recovery")
+    approved = approved_recovery(task["approval_id"], task)
+    base = Path(task["run_dir"]) / "paperback"
+    draft = approved["draft_id"]
+    if any((base / f"{prefix}-{draft}.json").exists()
+           for prefix in ("kdp-submission", "kdp-submission-attempt")):
+        raise RuntimeError("An earlier publish click requires remote reconciliation")
+    with external_repair_guard(runtime._connect, job), closing(runtime._connect()) as db, db:
+        updated = db.execute(
+            "UPDATE jobs SET status='reserved', error='', updated_at=?, "
+            "resume_count=COALESCE(resume_count,0)+1 WHERE id=? AND status='failed'",
+            (runtime._now(), job_id),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("The previous job changed during reservation")
+    runtime._publishing_event(
+        job, agent="IMPRIMATUR", event_type="paperback_retry_reserved", stage="print_format",
+        summary="Same paperback job reserved after browser checkpoint repair",
+        details={"previous_error": job["error"], "approval_id": task["approval_id"]}, status="waiting",
+    )
+    return runtime.get_job(job_id)
+
+
 def require_step(page, draft_id: str, title: str, step: str) -> None:
     current = urlsplit(page.url)
     if (current.scheme != "https" or current.netloc != "kdp.amazon.com"
-            or current.path != f"/en_US/print-setup/paperback/{draft_id}/{step}"
-            or not page.get_by_text(title, exact=True).first.is_visible()):
+            or current.path != f"/en_US/print-setup/paperback/{draft_id}/{step}"):
         raise RuntimeError(f"Could not verify the expected KDP paperback {step} page")
+    page.get_by_text(title, exact=True).first.wait_for(state="visible", timeout=15000)
 
 
 def require_us_price(page, approved_usd: Decimal) -> tuple[Decimal, Decimal]:
@@ -89,7 +123,9 @@ def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) 
     for kind, control in controls.items():
         value = control.locator("[mdn-select-value]")
         if value.inner_text().strip() != labels[kind]:
-            control.click()
+            control.press("ArrowDown", timeout=5000)
+            if control.get_attribute("aria-expanded") != "true":
+                control.click(timeout=5000)
             page.locator("[role=option]").filter(
                 has_text=re.compile(f"^{re.escape(labels[kind])}$")
             ).click()
@@ -129,8 +165,24 @@ def submit_reviewed_paperback(packet, approved: dict) -> dict:
         _refuse_if_challenged(page)
         require_step(page, draft_id, packet.title, "content")
         require_saved_uploads(page, approved["isbn"], *print_files)
-        if page.get_by_text("Please preview and approve these changes", exact=False).count():
-            raise RuntimeError("KDP still requires print preview approval")
+        preview_pending = page.get_by_text("Please preview and approve these changes", exact=False)
+        if preview_pending.count():
+            preview = approved["preview"]
+            if digest(preview["evidence_path"]) != preview["sha256"]:
+                raise ValueError("Reviewed proof evidence changed")
+            page.get_by_role("button", name="Launch Previewer", exact=True).click(timeout=15000)
+            page.wait_for_url(preview["url"], timeout=60000)
+            _refuse_if_challenged(page)
+            if "Print Previewer" not in page.locator("body").inner_text():
+                raise RuntimeError("KDP did not reopen the reviewed preview")
+            for notice in preview["required_notices"]:
+                if not page.get_by_text(notice, exact=False).first.is_visible():
+                    raise RuntimeError("KDP preview review notice changed")
+            page.get_by_role("button", name="Approve", exact=True).click(timeout=15000)
+            page.wait_for_url(f"{page_root}/content**", timeout=60000)
+            require_step(page, draft_id, packet.title, "content")
+            if preview_pending.count():
+                raise RuntimeError("KDP did not retain print preview approval")
         set_disclosure_levels(page, approved["disclosure_levels"], approved["disclosure_labels"])
 
         page.get_by_role("button", name="Save and Continue", exact=True).click(timeout=15000)

@@ -360,11 +360,12 @@ def _stamp(seconds: float, *, srt=False) -> str:
 
 class Pipeline:
     def __init__(self, context: ProductionContext, config: dict, *, writer=None, image=None,
-                 stock=None, capture=None, source_reader=space_research.read_public,
+                 image_review=None, stock=None, capture=None, source_reader=space_research.read_public,
                  narrator=None, renderer=None, on_stage=None, director=None, editorial=None):
         self.context, self.config = context, config
         self.services = ProductionServices(context)
-        self.writer, self.image, self.stock, self.capture = writer, image, stock, capture
+        self.writer, self.image, self.image_review = writer, image, image_review
+        self.stock, self.capture = stock, capture
         self.source_reader, self.narrator, self.renderer = source_reader, narrator, renderer
         self.on_stage, self.director = on_stage, director
         self.editorial = editorial
@@ -707,7 +708,7 @@ class Pipeline:
         def thumbnail():
             if self.image is None:
                 raise RuntimeError("Portrait-free ChatGPT image binding required")
-            result = self.services.thumbnail_experiment(package, generate=self.image)
+            result = self.services.thumbnail_experiment(package, generate=self.image, review=self.image_review)
             return result, [Path(result["path"]), self.context.artifact("thumbnail/thumbnail-experiment.json"),
                             *[Path(row["path"]) for row in result["variants"]]]
         from openjarvis.one_agents.planexium_completed_thumbnail import selection_request
@@ -1040,8 +1041,8 @@ def bound_pipeline(context: ProductionContext, config: dict) -> Pipeline:
               "narration": "Synthesizing local Windows narration", "media": "Acquiring licensed footage and official imagery",
               "direction": "Authoring narration-aligned kinetic motion copy",
               "render": "Rendering the kinetic director and running technical QC", "thumbnail": "Generating and scoring three original thumbnails"}
-    return Pipeline(context, config, writer=chat.write, image=chat.image, stock=stock, capture=capture, director=chat.direct,
-                    editorial=chat.editorial,
+    return Pipeline(context, config, writer=chat.write, image=chat.image, image_review=chat.review_thumbnail,
+                    stock=stock, capture=capture, director=chat.direct, editorial=chat.editorial,
                     on_stage=lambda name: stages.set_stage("planexium", stages.EXECUTING, labels.get(name, name)))
 
 

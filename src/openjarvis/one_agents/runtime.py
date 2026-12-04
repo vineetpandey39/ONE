@@ -3746,7 +3746,7 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
                 **original, "phase": "resume_paperback_submission", "approval_id": approval_id,
                 "mission_id": portfolio_payload["mission_id"], "replaces_job_id": previous["id"],
             }, sort_keys=True), mode="execute", tier="fast",
-                dedupe_key=f"kdp-paperback-submission:{approved['draft_id']}")
+                dedupe_key=f"kdp-paperback-submission:{approved['draft_id']}", reserved=True)
         return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]}}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_print":
         from openjarvis.tools.kdp_browser_publisher import validate_packet
