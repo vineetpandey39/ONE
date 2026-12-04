@@ -5054,6 +5054,11 @@ def _run_platform_publisher(job: dict[str, Any]) -> dict[str, Any]:
     authorized = (floors_bridge.needs_approval(job['agent_id'], 'read_store_listing_state') is False
                   and browser_allowed(agent))
     result = run(job, _json_task(job), _db_path().parent, get_job, authorized)
+    if result.get('_await_provider') and _json_task(job).get('phase') != 'observe_submission':
+        observer_task = {**_json_task(job), 'phase': 'observe_submission', 'source_job_id': job['id']}
+        with _connect() as db:
+            db.execute("UPDATE jobs SET task=? WHERE id=? AND status='running'",
+                       (json.dumps(observer_task), job['id']))
     source_id = result.get('source_job_id')
     if source_id and result.get('exact_title_verified'):
         with _connect() as db:

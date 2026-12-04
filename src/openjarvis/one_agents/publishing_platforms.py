@@ -46,7 +46,13 @@ def run(job, payload, data_dir, get_job, authorized):
                 "owner": job["agent_id"], "platform": platform}
     from openjarvis.tools import google_play_books as google
     if payload.get("phase") != "observe_submission":
-        return google.run(job, payload, data_dir, browser_authorized=authorized)
+        result = google.run(job, payload, data_dir, browser_authorized=authorized)
+        if result.get('submission_intent') and result.get('exact_title_verified') and result['status'] != 'live':
+            result.pop('_blocked', None)
+            result.pop('_await_login', None)
+            result['_await_provider'] = True
+            result['next_check_epoch'] = datetime.now(timezone.utc).timestamp() + 1800
+        return result
     previous = get_job(payload["source_job_id"])
     if not previous or previous["agent_id"] not in {"imprimatur", "googlebooks"}:
         raise PermissionError("Unknown predecessor")
