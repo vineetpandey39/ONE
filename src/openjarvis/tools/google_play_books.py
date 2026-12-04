@@ -286,6 +286,8 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                         raise ValueError('Exact Google catalogue title and identifier could not be reconciled')
                     cells = row.get_by_role('cell').all_text_contents()
                     result['provider_status'] = cells[5].strip()
+                    if row.get_by_role('link', name='Pending account review', exact=True).count() == 1:
+                        result['provider_status'] = 'Pending account review'
                     result['google_identifier'] = provider_id
                     result['exact_title_verified'] = True
                     result['form_snapshot'] = page.locator('body').aria_snapshot()
