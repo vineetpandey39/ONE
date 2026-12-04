@@ -260,7 +260,7 @@ class ProductionServices:
                        "factual science visual, clean cinematic contrast, and no boxed label, collage, random "
                        "typography, logo imitation or generic cosmic wallpaper. Let the phenomenon set the "
                        "palette (warm gold, amber, magenta, red, green or neutral); do not default to a "
-                       "blue/cyan grade. Exact lettering is added later by the compositor.")
+                       "blue/cyan grade. The exact hook lettering is added once after generation.")
         rendered_fallback = None
         if (channel.brand == "planexium" and spec.get("render_text_in_image", True)
                 and os.environ.get("ONE_PLANEXIUM_RENDERED_THUMBNAILS", "1") != "0"):

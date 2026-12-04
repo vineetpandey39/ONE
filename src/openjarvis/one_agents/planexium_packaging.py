@@ -48,12 +48,15 @@ def _grounded_number_hook(concept, title, science):
         concept.get('composition'), science.get('video_title'),
     ))
     numbers = re.findall(r'(?<![A-Za-z])\d+(?:\.\d+)?', evidence)
-    consequences = re.findall(
+    found = {word.casefold() for word in re.findall(
         r'\b(hidden|missing|found|lost|gone|first|last|closest|farthest|oldest|largest|biggest|fastest)\b',
         evidence, re.IGNORECASE,
-    )
-    if numbers and consequences:
-        return f'{numbers[0]} {consequences[0].upper()}'
+    )}
+    priority = ('hidden', 'missing', 'lost', 'gone', 'closest', 'farthest',
+                'oldest', 'largest', 'biggest', 'fastest', 'first', 'last', 'found')
+    consequence = next((word for word in priority if word in found), '')
+    if numbers and consequence:
+        return f'{numbers[0]} {consequence.upper()}'
     return ''
 
 
@@ -218,10 +221,14 @@ def validate_packaging(value, science):
             raise ValueError('Thumbnail concept must depict one episode-specific story moment')
         if re.search(r'\b(collage|contact sheet|grid of|mosaic|many tiny|small tiles)\b', visual_contract):
             raise ValueError('Thumbnail needs one phone-readable visual sentence, not an evidence grid or collage')
-        hook_promise = _promise_words(concept['text'])
-        title_promise = _promise_words(titles[index])
-        if hook_promise and hook_promise <= title_promise:
-            raise ValueError('Thumbnail hook must complement its title instead of repeating the same promise')
+        # ARES later requires title and thumbnail to share the same concrete
+        # promise. Reject only a verbatim headline duplicate here; rejecting
+        # all shared promise words forced the model into awkward synonyms and
+        # pseudo-questions merely to pass two contradictory gates.
+        hook_line = re.sub(r'[^a-z0-9]+', ' ', concept['text'].casefold()).strip()
+        title_line = re.sub(r'[^a-z0-9]+', ' ', titles[index].casefold()).strip()
+        if hook_line and hook_line == title_line:
+            raise ValueError('Thumbnail hook must not duplicate the full title')
     for field in ['name', 'composition', 'visual_direction', 'text']:
         if len({c[field].casefold().strip() for c in concepts}) != 3:
             raise ValueError('Color/style-only thumbnail variants are insufficient')
