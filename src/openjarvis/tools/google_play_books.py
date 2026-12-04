@@ -286,7 +286,8 @@ def observe_submission(receipt, data_dir, *, authorized):
     from openjarvis.tools.kdp_browser_publisher import _cdp_profile_owner
     if not authorized:
         raise PermissionError("Google owner lacks its browser capability")
-    result = {k: v for k, v in receipt.items() if not k.startswith('_')}
+    lifecycle = {'transferred_to', 'handoff_completed', 'next_check_epoch', 'source_job_id', 'checkpoint'}
+    result = {k: v for k, v in receipt.items() if not k.startswith('_') and k not in lifecycle}
     result.update(status="awaiting_publication_verification", exact_title_verified=False,
                   storefront_title_verified=False, observed_at=datetime.now(timezone.utc).isoformat(),
                   reason="Existing Google submission is not verified live")
