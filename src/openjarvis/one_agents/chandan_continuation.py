@@ -122,6 +122,9 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
     elif checkpoint == PREPRODUCTION:
         _, reference, review_path = validate_reference(path)
         evidence = [reference, review_path, path / 'research/commission-brief.json']
+        source_addendum = path / 'research/preproduction-source-addendum.json'
+        if source_addendum.is_file():
+            evidence.append(source_addendum)
     elif checkpoint == REGENERATE:
         if not reason.strip():
             raise ValueError('Explicit rejection reason required')
@@ -174,6 +177,9 @@ def run_checkpoint(path, job, payload):
                 'upload_authorized': False}
     if payload['checkpoint'] == PREPRODUCTION:
         validate_reference(path)
+        source_addendum = path / 'research/preproduction-source-addendum.json'
+        if source_addendum.is_file() and payload['evidence'].get(str(source_addendum)) != pipeline.digest(source_addendum):
+            raise ValueError('Preproduction source addendum must be bound to the continuation')
         from .chandan_preproduction import generate
         result = generate(path)
         validate_pack(path)

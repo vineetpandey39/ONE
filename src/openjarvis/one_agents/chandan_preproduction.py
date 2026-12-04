@@ -145,6 +145,8 @@ def _sport_profile(manifest: dict, brief: dict) -> dict:
     """Return commission-specific language; never silently turn another sport into football."""
     subject = str(manifest.get("subject_id") or "")
     explicit = str((brief.get("direction_requirements") or {}).get("sport") or "").strip().casefold()
+    if explicit == "competitive freestyle swimming":
+        explicit = "swimming"
     if explicit:
         if explicit not in {"swimming", "tennis", "badminton", "cricket", "basketball", "athletics", "football"}:
             raise ValueError("Unsupported commissioned sport")
@@ -273,6 +275,7 @@ Allowed shot types: {json.dumps(SHOT_TYPES)}. Use recognisable front, three-quar
 Commissioned hook: {brief.get('opening_hook')}
 Central question: {brief.get('central_dramatic_question')}
 Prime facts: {json.dumps((brief.get('direction_requirements') or {}).get('prime_kinetic_facts', []))}
+Sourced editorial notes: {json.dumps(brief.get('source_notes', []), ensure_ascii=False)}
 Close chapter {end} so the next numbered chapter follows naturally. End with {finish}."""
     return prompt, begin, finish
 
@@ -298,6 +301,15 @@ def _pack_chunk(text, begin, finish):
 def generate(path: Path) -> dict:
     manifest = pipeline.read(path / "mission.json")
     brief = pipeline.read(path / "research/commission-brief.json")
+    addendum_path = path / "research/preproduction-source-addendum.json"
+    if addendum_path.is_file():
+        addendum = pipeline.read(addendum_path)
+        if (addendum.get("commission_brief_sha256") != pipeline.digest(path / "research/commission-brief.json")
+                or addendum["sources"].keys() & brief["sources"].keys()
+                or not all(url.startswith("https://") for url in addendum["sources"].values())):
+            raise ValueError("Preproduction source addendum does not match the commission")
+        brief["sources"].update(addendum["sources"])
+        brief["source_notes"] = addendum["notes"]
     profile = _sport_profile(manifest, brief)
     reference = Path(manifest["character_reference"])
     review = pipeline.read(path / "runtime/reference-review.json")
