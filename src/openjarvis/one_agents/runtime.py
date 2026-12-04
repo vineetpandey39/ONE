@@ -807,7 +807,9 @@ def mark_awaiting_login(job_id: str, result: dict[str, Any]) -> None:
 def _resume_kdp_login_jobs() -> None:
     with _connect() as db:
         waiting = db.execute(
-            "SELECT id FROM jobs WHERE agent_id='imprimatur' AND status='awaiting_login'"
+            "SELECT id FROM jobs WHERE agent_id='imprimatur' AND status='awaiting_login' "
+            "AND CASE WHEN json_valid(task) THEN COALESCE(json_extract(task,'$.workflow'),'') "
+            "ELSE '' END != 'google_play_books'"
         ).fetchall()
     if not waiting:
         return
@@ -3728,6 +3730,18 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         portfolio_payload = json.loads(task)
     except (json.JSONDecodeError, TypeError):
         portfolio_payload = {}
+    if portfolio_payload.get("workflow") == "google_play_books":
+        from openjarvis.tools.google_play_books import ACCOUNT, IST, PHASE
+
+        if (portfolio_payload.get("phase") != PHASE or portfolio_payload.get("account") != ACCOUNT
+                or portfolio_payload.get("business_date") != datetime.now(IST).date().isoformat()):
+            raise ValueError("Expected today's exact Google Play Books pilot")
+        child_payload = {**portfolio_payload, "parent_job_id": job["id"]}
+        child = enqueue_job(
+            "imprimatur", json.dumps(child_payload, sort_keys=True), mode="execute", reserved=True,
+            dedupe_key=f"google-play-books:{ACCOUNT}:{portfolio_payload['ebook_asin']}:preflight",
+        )
+        return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]}}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "commission":
         return _hermes_commission(job, portfolio_payload)
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_paperback_submission":
@@ -5025,13 +5039,28 @@ def _content_safety_gate(job: dict[str, Any], run_dir: str, packet: Any) -> dict
 
 def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
     """Prepare, submit, and monitor one KDP listing as resumable phases."""
+    payload = _json_task(job)
+    if payload.get("workflow") == "google_play_books":
+        from openjarvis.tools.google_play_books import PHASE, run
+
+        if payload.get("phase") != PHASE:
+            raise ValueError("Unknown Google Play Books phase")
+        if floors_bridge.needs_approval("imprimatur", "read_store_listing_state") is not False:
+            return {"_blocked": True, "reason": "Store listing read capability could not be verified"}
+        result = run(job, payload, _db_path().parent / "resource-leases")
+        _publishing_event(
+            job, agent="IMPRIMATUR", event_type="google_play_preflight",
+            stage=result["status"], summary=result["reason"],
+            details={"checkpoint": result["checkpoint"], "account": result["account"]},
+            status="waiting" if result.get("_await_login") else "blocked",
+        )
+        return result
     from openjarvis.tools.approval_store import ApprovalStore, STATUS_APPROVED
     from openjarvis.tools.kdp_browser_publisher import (
         TitleCreationLimitReached, poll_asin, prepare_draft, prepare_print_draft,
         submit_approved, validate_packet, write_state,
     )
 
-    payload = _json_task(job)
     mode = str(payload.get("phase") or "prepare").strip().lower()
     run_dir = str(payload.get("run_dir") or "")
     scribe_job_id = str(payload.get("scribe_job_id") or "")

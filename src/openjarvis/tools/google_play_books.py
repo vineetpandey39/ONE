@@ -1,0 +1,234 @@
+﻿"""Account-bound Google Play Books pilot checkpoints and preflight."""
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import json
+import os
+import re
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+from openjarvis.tools.kdp_print_checkpoint import digest
+
+ACCOUNT = "1047521092152152000"
+CDP = "http://127.0.0.1:9332"
+HOME = f"https://play.google.com/books/publish/a/{ACCOUNT}"
+WORKFLOW = "google_play_books"
+PHASE = "pilot_preflight"
+IST = timezone(timedelta(hours=5, minutes=30))
+PROFILE = Path(r"C:\Users\pc\.lao\browser-sessions\google-play-books")
+
+
+class LoginRequired(Exception):
+    pass
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def require_account(url):
+    parsed = urlsplit(url)
+    if parsed.hostname == "accounts.google.com":
+        raise LoginRequired("Sign into the dedicated Google Play Books profile")
+    if (parsed.scheme, parsed.netloc, parsed.path.rstrip("/")) != (
+        "https", "play.google.com", f"/books/publish/a/{ACCOUNT}"
+    ):
+        raise PermissionError("Expected the exact Google Partner Center account")
+
+
+def require_profile(owner):
+    if not owner or Path(owner).resolve() != PROFILE.resolve():
+        raise PermissionError("Port 9332 Chrome ownership could not be bound to the Google Play Books profile")
+
+
+def select_status(groups, asin):
+    rows = [row for group in groups for row in group if row.get("asins") == [asin]
+            and row.get("cardBound") is True and asin in row.get("text", "")]
+    if len(rows) != 1:
+        return None
+    return {"Enroll in KDP Select": False, "Manage KDP Select": True}.get(rows[0].get("control"))
+
+
+def require_nonexclusive(groups, asin):
+    status = select_status(groups, asin)
+    if status is not False:
+        raise PermissionError("KDP Select is active" if status else "Exact KDP Select status is unknown")
+
+
+def require_approval(action, task):
+    fields = ("account", "ebook_asin", "title", "run_dir")
+    if (not action or action.status != "approved" or action.action_type != "google_play_ebook_release"
+            or datetime.fromisoformat(action.expires_at) <= datetime.now(timezone.utc)
+            or any(action.payload.get(key) != task[key] for key in fields)
+            or action.payload.get("distribution_rights_confirmed") is not True
+            or not re.fullmatch(r"[A-Z]{3}", str(action.payload.get("currency") or ""))
+            or not re.fullmatch(r"[A-Z]{2}(?:,[A-Z]{2})*", str(action.payload.get("territories") or ""))
+            or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.[0-9]{2}", str(action.payload.get("price") or ""))
+            or action.payload["price"] == "0.00"):
+        raise PermissionError("Exact Google ebook release, rights, price and territories require owner approval")
+
+
+def preflight_files(task):
+    from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
+
+    root = Path(task["run_dir"]).resolve()
+    state = read(root / "kdp_publish_state.json")
+    if (state.get("asin"), state.get("title")) != (task["ebook_asin"], task["title"]):
+        raise ValueError("The saved KDP listing belongs to another title")
+    evidence = Path(task["select_evidence"])
+    if (datetime.fromtimestamp(evidence.stat().st_mtime, IST).date().isoformat() != task["business_date"]
+            or digest(evidence) != task["select_sha256"]):
+        raise ValueError("Expected unchanged, current-day KDP Select evidence")
+    groups = read(evidence)
+    require_nonexclusive(groups, task["ebook_asin"])
+    if not any(re.search(r"(?m)^Live\s*$", row["text"]) for group in groups for row in group
+               if row.get("asins") == [task["ebook_asin"]] and row.get("cardBound") is True):
+        raise ValueError("Exact KDP ebook has no verified Live listing")
+    repair = read(root / "format-repair" / "repair-evidence.json")
+    if repair.get("asin") != task["ebook_asin"]:
+        raise ValueError("Repair evidence belongs to another ebook")
+    files = [root / "KDP_Book_Professional.epub", root / "format-repair" / "cover.jpg"]
+    for path in files:
+        if digest(path) != repair["sha256"].get(path.name):
+            raise ValueError(f"Approved production artifact changed: {path.name}")
+    with ZipFile(files[0]) as epub:
+        if (epub.testzip() or epub.read("mimetype") != b"application/epub+zip"
+                or not epub.read("META-INF/container.xml").strip()
+                or not any(name.endswith(".opf") for name in epub.namelist())):
+            raise ValueError("Invalid EPUB package")
+    assert_clean_manuscript(files[0])
+    return [{"path": str(path), "sha256": digest(path)} for path in files]
+
+
+def catalogue_status(text, title):
+    if re.search(r"Showing 0 of 0 matching books", text) and "No books match these filters" in text:
+        return "empty"
+    if any(line.strip().casefold() == title.casefold() for line in text.splitlines()):
+        return "existing_title_requires_identifier"
+    return "unreconciled"
+
+
+def preflight_status(catalogue, payment_profile_row, account_ready, approved):
+    if not account_ready:
+        reason = ("Google Payment Center has no payment profile" if payment_profile_row is False
+                  else "Google payment, bank, tax and territory readiness is unverified")
+        return "awaiting_account_setup", reason
+    if catalogue != "empty":
+        return "awaiting_catalogue_reconciliation", "Reconcile the existing Google identifier"
+    if not approved:
+        return "awaiting_approval", "Exact Google ebook approval is missing"
+    return "awaiting_upload_adapter", "Google write path requires provider UI validation"
+
+
+def store_url(google_id, url):
+    parsed = urlsplit(url)
+    from urllib.parse import parse_qs
+    return bool(google_id and parsed.scheme == "https" and parsed.netloc == "play.google.com"
+                and parsed.path == "/store/books/details"
+                and parse_qs(parsed.query).get("id") == [google_id])
+
+
+def publication_status(provider_status, google_id, url, exact_title_verified):
+    if provider_status == "Live on Google Play" and exact_title_verified and store_url(google_id, url):
+        return "live"
+    if provider_status in {"Published", "In review", "Submitted", "Live on Google Play"}:
+        return "review"
+    return "unknown"
+
+
+def probe(task, lease_dir):
+    from playwright.sync_api import sync_playwright
+    from openjarvis.one_agents.youtube_production import resource_lease
+    from openjarvis.tools.kdp_browser_publisher import _cdp_profile_owner
+
+    with resource_lease(lease_dir, f"google-play-books-{ACCOUNT}"):
+        require_profile(_cdp_profile_owner(CDP))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
+            if len(browser.contexts) != 1:
+                raise PermissionError("The dedicated CDP session does not have exactly one context")
+            page = browser.contexts[0].new_page()
+            try:
+                page.goto(HOME + "#list", wait_until="domcontentloaded", timeout=12000)
+                require_account(page.url)
+                page.get_by_text("Add book", exact=True).wait_for(timeout=10000)
+                require_account(page.url)
+                catalog = catalogue_status(page.locator("body").inner_text(), task["title"])
+                page.get_by_text("Payment center", exact=True).click(timeout=8000)
+                page.get_by_text("PAYMENT PROFILES", exact=True).first.wait_for(timeout=10000)
+                require_account(page.url)
+                payment = page.get_by_role("table").filter(has_text="PAYMENTS PROFILE ID")
+                payment_rows = payment.get_by_role("row").all() if payment.count() == 1 else []
+                has_profile = (any(row.get_by_role("cell").count() >= 5 for row in payment_rows)
+                               if payment_rows else None)
+                return {"account": ACCOUNT, "catalogue": catalog, "payment_profile_row": has_profile,
+                        "account_ready": False}
+            finally:
+                page.close()
+
+
+def checkpoint_path(task):
+    return Path(task["run_dir"]) / "google-play-books-preflight.json"
+
+
+def run(job, task, lease_dir):
+    from openjarvis.tools.approval_store import ApprovalStore
+
+    if task.get("account") != ACCOUNT:
+        raise PermissionError("Task names another Google Partner Center account")
+    result = {key: task[key] for key in ("run_dir", "title", "ebook_asin", "business_date", "account")}
+    result.update(job_id=job["id"], phase=PHASE, observed_at=datetime.now(timezone.utc).isoformat())
+    path = checkpoint_path(task)
+    if path.exists() and read(path).get("job_id") != job["id"]:
+        raise ValueError("A different Google job already owns the title checkpoint")
+    try:
+        result["artifacts"] = preflight_files(task)
+        result.update(probe(task, lease_dir))
+        with closing(ApprovalStore()) as approvals:
+            for approval in approvals.list_approved():
+                try:
+                    require_approval(approval, task)
+                except PermissionError:
+                    continue
+                result["approval_id"] = approval.id
+                break
+        if "approval_id" not in result:
+            result["approval_blocker"] = "Exact Google ebook release, rights, price and territories require owner approval"
+        result["status"], result["reason"] = preflight_status(
+            result["catalogue"], result["payment_profile_row"], result["account_ready"], "approval_id" in result
+        )
+    except LoginRequired as exc:
+        result.update(status="awaiting_login", reason=str(exc))
+    except (PermissionError, ValueError) as exc:
+        result.update(status="blocked_preflight", reason=str(exc))
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+    return {**result, "checkpoint": str(path),
+            "_await_login": result["status"] == "awaiting_login",
+            "_blocked": result["status"] != "awaiting_login"}
+
+
+def reserve_resume(job_id):
+    """Reinspect the existing pilot after an operator resolves a prerequisite."""
+    from openjarvis.one_agents import runtime
+    from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+
+    job = runtime.get_job(job_id)
+    if not job or job["agent_id"] != "imprimatur" or job["status"] not in {"blocked", "awaiting_login"}:
+        raise ValueError("Expected the existing blocked or login-held IMPRIMATUR pilot")
+    task = json.loads(job["task"])
+    if task.get("workflow") != WORKFLOW or task.get("phase") != PHASE:
+        raise ValueError("The job does not belong to the Google Play Books pilot")
+    if read(checkpoint_path(task)).get("job_id") != job_id:
+        raise ValueError("The checkpoint does not belong to the requested job")
+    with external_repair_guard(runtime._connect, job), closing(runtime._connect()) as db, db:
+        changed = db.execute(
+            "UPDATE jobs SET status='reserved', error='', updated_at=?, resume_count=COALESCE(resume_count,0)+1 "
+            "WHERE id=? AND status=? AND resume_count=?",
+            (runtime._now(), job_id, job["status"], job["resume_count"]),
+        )
+        if changed.rowcount != 1:
+            raise RuntimeError("The pilot changed during reservation")
+    return runtime.get_job(job_id)
