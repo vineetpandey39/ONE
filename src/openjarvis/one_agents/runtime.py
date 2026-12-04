@@ -515,7 +515,9 @@ def list_agent_jobs(agent_id: str, limit: int = 20) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def resume_yatra_visual_job(job_id: str, *, reserved: bool = False) -> dict[str, Any]:
+def resume_yatra_visual_job(
+    job_id: str, *, reserved: bool = False, director_revision: Path | None = None,
+) -> dict[str, Any]:
     """Safely retry a failed YATRA visual/render or OCULUS capture checkpoint.
 
     This intentionally refuses discovery/script/narration jobs: those stages
@@ -540,6 +542,8 @@ def resume_yatra_visual_job(job_id: str, *, reserved: bool = False) -> dict[str,
     allowed_stages = {"visuals", "render"} if agent_id == "yatra" else {"capture"}
     if stage not in allowed_stages:
         raise ValueError("Only the saved visual/capture/render stage can be resumed; narration is not retried")
+    if director_revision is not None and stage != "render":
+        raise ValueError("A revised director checkpoint requires a failed render")
     checkpoint = str(payload.get("preproduction_job") or payload.get("checkpoint") or "").strip()
     receipt_value = str(payload.get("narration_receipt") or "").strip()
     if not checkpoint or not receipt_value:
@@ -615,6 +619,23 @@ def resume_yatra_visual_job(job_id: str, *, reserved: bool = False) -> dict[str,
         yatra_obs.validate_capture_receipt(
             oculus_path, checkpoint=checkpoint, asset_root=saved_asset_root,
             visuals_receipt=visuals_path)
+        if director_revision is not None:
+            director_revision = director_revision.resolve()
+            director_revision.relative_to(saved_asset_root)
+            revision = json.loads(director_revision.read_text(encoding="utf-8"))
+            revision_hash = yatra_obs.sha256_file(director_revision)
+            plan_hash = yatra_obs.sha256_file(plan)
+            old_director = payload.get("director_checkpoint") or {}
+            if (revision.get("video_id") != saved_asset_root.name
+                    or revision_hash == old_director.get("sha256")
+                    or plan_hash != old_director.get("plan_sha256")
+                    or revision.get("repair_of") != job_id):
+                raise ValueError("Director revision must bind this failed render and its unchanged plan")
+            payload["director_checkpoint"] = {
+                "path": str(director_revision), "sha256": revision_hash, "plan_sha256": plan_hash,
+            }
+            payload["hold_for_editorial_qc"] = True
+            payload["resume_of"] = job_id
 
     active = [item for item in list_agent_jobs(agent_id, 100)
               if item.get("id") != job_id and item.get("status") in {"queued", "running"}]
@@ -623,9 +644,11 @@ def resume_yatra_visual_job(job_id: str, *, reserved: bool = False) -> dict[str,
     resume_kind = ("yatra-render" if agent_id == "yatra" and stage == "render"
                    else "yatra-visual" if agent_id == "yatra"
                    else "oculus-capture")
-    return enqueue_job(agent_id, str(previous["task"]), mode="execute",
+    return enqueue_job(agent_id, json.dumps(payload) if director_revision is not None
+                       else str(previous["task"]), mode="execute",
                        tier=str(previous.get("tier") or "fast"),
-                       dedupe_key=f"{resume_kind}-resume:{job_id}",
+                       dedupe_key=(f"{resume_kind}-resume:{job_id}:{revision_hash}"
+                                   if director_revision is not None else f"{resume_kind}-resume:{job_id}"),
                        **({"reserved": True} if reserved else {}))
 
 
