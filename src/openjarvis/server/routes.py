@@ -110,6 +110,7 @@ async def one_status():
 
 
 def _one_status_sync() -> dict[str, Any]:
+    from openjarvis.server.agent_roster import status_agents
     from openjarvis.one_agents.obsidian import obsidian_status, recent_memories
     from openjarvis.one_agents.runtime import AGENTS, latest_jobs_by_agent, list_jobs
     from openjarvis.one_agents.stages import get_stages
@@ -123,10 +124,7 @@ def _one_status_sync() -> dict[str, Any]:
         "online": True,
         "model": model_status["router_model"],
         "model_status": model_status,
-        "agents": [
-            {"id": key, **value, **(live_stages.get(key) or {})}
-            for key, value in AGENTS.items()
-        ],
+        "agents": status_agents(AGENTS, live_stages),
         "jobs": list_jobs(12),
         # The 12 above are a system-wide window and drop an agent the
         # moment anything busier happens. Panels that track a mission
