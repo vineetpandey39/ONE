@@ -216,6 +216,16 @@ def primary_genre(metadata):
     return aliases.get(category, category)
 
 
+def require_same_draft(saved, candidate, account):
+    draft_url(saved, account)
+    draft_url(candidate, account)
+    def identifier(url):
+        return urlsplit(url).fragment.split('/', 2)[1].split(';', 1)[0]
+    if identifier(saved) != identifier(candidate):
+        raise ValueError('Resume navigation points to a different Google draft')
+    return candidate
+
+
 def prepare_google_draft(task, result, path, approval, lease_dir):
     from playwright.sync_api import sync_playwright
     from openjarvis.one_agents.youtube_production import resource_lease
@@ -227,17 +237,27 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
     state = read(Path(task['run_dir']) / 'kdp_publish_state.json')
     if metadata.get('title') != task['title'] or digest(metadata_path) != state['checksums']['metadata']:
         raise ValueError('Google metadata must match the existing approved KDP packet')
+    if result.get('content_url'):
+        require_same_draft(result['draft_url'], result['content_url'], task['account'])
     with resource_lease(lease_dir, f"google-play-books-{task['account']}"):
         require_profile(_cdp_profile_owner(CDP))
         with sync_playwright() as playwright:
             browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
             if len(browser.contexts) != 1:
                 raise PermissionError("Expected one dedicated Google context")
-            page = browser.contexts[0].new_page()
+            pending = result.get('pending_upload')
+            active = next((p for p in browser.contexts[0].pages if p.url == result.get('content_url')), None)
+            if active:
+                uploading = 'Upload content and cover' in active.locator('body').inner_text()
+                if uploading and not active.get_by_role('button', name='Upload a file', exact=True).is_visible():
+                    result.update(status='awaiting_content_processing', reason='Google upload is still processing; existing tab retained, no duplicate upload')
+                    result['form_snapshot'] = active.locator('body').aria_snapshot()
+                    return
+            page = active or browser.contexts[0].new_page()
             try:
                 home = f"https://play.google.com/books/publish/a/{task['account']}"
                 if result.get("draft_url"):
-                    page.goto(draft_url(result["draft_url"], task["account"]), wait_until="domcontentloaded")
+                    page.goto(draft_url(result.get('content_url') or result["draft_url"], task["account"]), wait_until="domcontentloaded")
                 else:
                     page.goto(home + "#list", wait_until="domcontentloaded")
                     page.get_by_text("No books match these filters", exact=True).wait_for(timeout=15000)
@@ -259,67 +279,83 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     result["draft_url"] = draft_url(page.url, task["account"])
                     write_checkpoint(path, result)
                 require_account(page.url, task["account"])
-                title = page.get_by_role('textbox', name='Title', exact=True)
-                title.wait_for(timeout=15000)
-                if title.input_value() not in ('', task['title']):
-                    raise ValueError('Checkpoint Google draft belongs to another title')
-                title.fill(metadata['title'])
-                if metadata.get('subtitle'):
-                    subtitle = page.get_by_role('textbox', name='Subtitle', exact=True)
-                    if not subtitle.count():
-                        page.get_by_role('button', name='Add a subtitle', exact=True).click()
-                    subtitle.fill(metadata['subtitle'])
-                page.get_by_role('textbox', name='Description', exact=True).fill(metadata['description'])
-                page.get_by_role('radio', name='No', exact=True).click()
-                genre_url = page.get_by_role('tab', name='Genres', exact=True).get_attribute('href')
-                page.get_by_role('button', name='Save & Continue', exact=True).click()
-                if not genre_url:
-                    raise ValueError('Provider genre navigation is missing')
                 from urllib.parse import urljoin
-                page.wait_for_url(urljoin(page.url, genre_url), timeout=15000)
-                genre = page.get_by_placeholder('Enter a genre name or code').first
-                genre.wait_for(timeout=15000)
-                contributor_url = page.get_by_role('tab', name='Contributors', exact=True).get_attribute('href')
-                from playwright.sync_api import expect
-                expected_genre = primary_genre(metadata)
-                if genre.input_value() != expected_genre:
-                    genre.fill(expected_genre.rsplit(' / ', 1)[-1])
-                    option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + re.escape(expected_genre) + r'$'))
-                    option.wait_for(timeout=10000)
-                    option.click()
-                    page.get_by_role('button', name='Save', exact=True).click()
-                    expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
-                    page.wait_for_timeout(1500)
-                    page.reload(wait_until='domcontentloaded')
-                    expect(page.get_by_placeholder('Enter a genre name or code').first).to_have_value(expected_genre, timeout=15000)
-                page.goto(urljoin(page.url, contributor_url), wait_until='domcontentloaded')
-                author = page.get_by_role('textbox', name='Name', exact=True)
-                author.wait_for(timeout=15000)
-                if author.input_value() not in ('', metadata['author']):
-                    raise ValueError('Existing Google contributor differs from approved author')
-                if not author.input_value():
-                    author.fill(metadata['author'])
-                    page.get_by_role('button', name='Save', exact=True).click()
-                    expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
-                    page.wait_for_timeout(1500)
-                    page.reload(wait_until='domcontentloaded')
-                    expect(page.get_by_role('textbox', name='Name', exact=True)).to_have_value(metadata['author'], timeout=15000)
-                content_url = page.get_by_role('link', name='Content', exact=True).get_attribute('href')
-                page.goto(urljoin(page.url, content_url), wait_until='domcontentloaded')
+                if not result.get('content_url'):
+                    title = page.get_by_role('textbox', name='Title', exact=True)
+                    title.wait_for(timeout=15000)
+                    if title.input_value() not in ('', task['title']):
+                        raise ValueError('Checkpoint Google draft belongs to another title')
+                    title.fill(metadata['title'])
+                    if metadata.get('subtitle'):
+                        subtitle = page.get_by_role('textbox', name='Subtitle', exact=True)
+                        if not subtitle.count():
+                            page.get_by_role('button', name='Add a subtitle', exact=True).click()
+                        subtitle.fill(metadata['subtitle'])
+                    page.get_by_role('textbox', name='Description', exact=True).fill(metadata['description'])
+                    page.get_by_role('radio', name='No', exact=True).click()
+                    genre_url = page.get_by_role('tab', name='Genres', exact=True).get_attribute('href')
+                    page.get_by_role('button', name='Save & Continue', exact=True).click()
+                    if not genre_url:
+                        raise ValueError('Provider genre navigation is missing')
+                    from urllib.parse import urljoin
+                    page.wait_for_url(urljoin(page.url, genre_url), timeout=15000)
+                    genre = page.get_by_placeholder('Enter a genre name or code').first
+                    genre.wait_for(timeout=15000)
+                    contributor_url = page.get_by_role('tab', name='Contributors', exact=True).get_attribute('href')
+                    from playwright.sync_api import expect
+                    expected_genre = primary_genre(metadata)
+                    if genre.input_value() != expected_genre:
+                        genre.fill(expected_genre.rsplit(' / ', 1)[-1])
+                        option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + re.escape(expected_genre) + r'$'))
+                        option.wait_for(timeout=10000)
+                        option.click()
+                        page.get_by_role('button', name='Save', exact=True).click()
+                        expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
+                        page.wait_for_timeout(1500)
+                        page.reload(wait_until='domcontentloaded')
+                        expect(page.get_by_placeholder('Enter a genre name or code').first).to_have_value(expected_genre, timeout=15000)
+                    page.goto(urljoin(page.url, contributor_url), wait_until='domcontentloaded')
+                    author = page.get_by_role('textbox', name='Name', exact=True)
+                    author.wait_for(timeout=15000)
+                    if author.input_value() not in ('', metadata['author']):
+                        raise ValueError('Existing Google contributor differs from approved author')
+                    if not author.input_value():
+                        author.fill(metadata['author'])
+                        page.get_by_role('button', name='Save', exact=True).click()
+                        expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
+                        page.wait_for_timeout(1500)
+                        page.reload(wait_until='domcontentloaded')
+                        expect(page.get_by_role('textbox', name='Name', exact=True)).to_have_value(metadata['author'], timeout=15000)
+                    content_url = page.get_by_role('link', name='Content', exact=True).get_attribute('href')
+                    page.goto(urljoin(page.url, content_url), wait_until='domcontentloaded')
+                    result['content_url'] = draft_url(page.url, task['account'])
+                    write_checkpoint(path, result)
+                else:
+                    page.goto(draft_url(result['content_url'], task['account']), wait_until='domcontentloaded')
                 page.get_by_role('link', name=re.compile('^Content')).wait_for(timeout=15000)
                 page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
                 for artifact in result['artifacts']:
                     filename = Path(artifact['path']).name
                     if filename in page.locator('body').inner_text():
+                        if result.get('pending_upload', {}).get('sha256') == artifact['sha256']:
+                            result.pop('pending_upload', None)
                         continue
+                    if result.get('pending_upload'):
+                        result.update(status='awaiting_content_reconciliation', reason='Prior upload has no confirmed provider receipt; hold instead of uploading a duplicate')
+                        return
                     if digest(Path(artifact['path'])) != artifact['sha256']:
                         raise ValueError('Upload artifact changed since preflight')
                     page.get_by_role('button', name='Upload a file', exact=True).click()
                     with page.expect_file_chooser() as chooser:
                         page.get_by_role('button', name='Browse', exact=True).click()
+                    result['pending_upload'] = artifact
+                    result.update(status='awaiting_content_processing', reason='Google is processing the existing book upload')
+                    write_checkpoint(path, result)
                     chooser.value.set_files(artifact['path'])
-                    page.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=60000)
+                    page.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=180000)
                     page.get_by_text(filename, exact=True).first.wait_for(timeout=60000)
+                    result.pop('pending_upload', None)
+                    write_checkpoint(path, result)
                 result['form_snapshot'] = page.locator('body').aria_snapshot()
                 result.update(status="metadata_saved", reason="Google title and description saved; genre, contributor and content pending")
                 result['provider_form_text'] = page.locator('body').inner_text()[:12000]
@@ -332,7 +368,8 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     result['form_snapshot'] = page.locator('body').aria_snapshot()
                 raise
             finally:
-                page.close()
+                # Keep this title-bound tab open so an unfinished upload is not cancelled.
+                result['active_page_url'] = page.url
 
 
 def require_resume_checkpoint(checkpoint, job_id, task, business_date):
@@ -362,7 +399,7 @@ def run(job, task, data_dir, *, browser_authorized):
     if path.exists():
         previous = read(path)
         require_resume_checkpoint(previous, job["id"], task, task["business_date"])
-        result.update({key: previous[key] for key in ("draft_url", "creation_intent") if key in previous})
+        result.update({key: previous[key] for key in ("draft_url", "creation_intent", "content_url", "pending_upload") if key in previous})
     try:
         result["artifacts"] = preflight_files(task)
         if browser_authorized:
@@ -393,8 +430,9 @@ def run(job, task, data_dir, *, browser_authorized):
     except (PermissionError, ValueError) as exc:
         result.update(status="blocked_preflight", reason=str(exc))
     except BrowserError as exc:
-        result.update(status="awaiting_browser_recovery",
-                      reason="Google browser preflight failed; resume the same job after recovery",
+        uploading = bool(result.get('pending_upload'))
+        result.update(status="awaiting_content_processing" if uploading else "awaiting_browser_recovery",
+                      reason="Google upload has not completed; keep its tab open" if uploading else "Google browser preflight failed; resume the same job after recovery",
                       browser_error_type=type(exc).__name__, browser_error=str(exc)[:2000])
     write_checkpoint(path, result)
     return {**result, "checkpoint": str(path),
