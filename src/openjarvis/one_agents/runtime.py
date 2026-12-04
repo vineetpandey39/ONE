@@ -7906,7 +7906,8 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
             stages.set_stage("vista", stages.EXECUTING,
                              "Producing with VISTA's isolated browser and Envato lane")
             runner_payload = {**payload, "publish_authorized": True, "trigger_id": trigger_id,
-                              "_writer": _vista_chatgpt}
+                              "_writer": _vista_chatgpt,
+                              "_assert_active": lambda: _require_active_job(job, "continue VISTA production")}
             if job.get("external_kind") == "vista_checkpoint" and not payload.get("rebuild_run_dir"):
                 from .vista_recovery import saved_script_run
 
