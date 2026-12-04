@@ -214,6 +214,11 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
     from openjarvis.tools.kdp_browser_publisher import _cdp_profile_owner
 
     require_approval(approval, task)
+    metadata_path = Path(task['run_dir']) / 'kdp_metadata.json'
+    metadata = read(metadata_path)
+    state = read(Path(task['run_dir']) / 'kdp_publish_state.json')
+    if metadata.get('title') != task['title'] or digest(metadata_path) != state['checksums']['metadata']:
+        raise ValueError('Google metadata must match the existing approved KDP packet')
     with resource_lease(lease_dir, f"google-play-books-{task['account']}"):
         require_profile(_cdp_profile_owner(CDP))
         with sync_playwright() as playwright:
@@ -246,7 +251,30 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     result["draft_url"] = draft_url(page.url, task["account"])
                     write_checkpoint(path, result)
                 require_account(page.url, task["account"])
-                result.update(status="draft_created", reason="Google draft identifier recorded; metadata and content are pending")
+                title = page.get_by_role('textbox', name='Title', exact=True)
+                title.wait_for(timeout=15000)
+                if title.input_value() not in ('', task['title']):
+                    raise ValueError('Checkpoint Google draft belongs to another title')
+                title.fill(metadata['title'])
+                if metadata.get('subtitle'):
+                    subtitle = page.get_by_role('textbox', name='Subtitle', exact=True)
+                    if not subtitle.count():
+                        page.get_by_role('button', name='Add a subtitle', exact=True).click()
+                    subtitle.fill(metadata['subtitle'])
+                page.get_by_role('textbox', name='Description', exact=True).fill(metadata['description'])
+                page.get_by_role('radio', name='No', exact=True).click()
+                genre_url = page.get_by_role('tab', name='Genres', exact=True).get_attribute('href')
+                page.get_by_role('button', name='Save & Continue', exact=True).click()
+                if not genre_url:
+                    raise ValueError('Provider genre navigation is missing')
+                from urllib.parse import urljoin
+                page.wait_for_url(urljoin(page.url, genre_url), timeout=15000)
+                genre = page.get_by_placeholder('Enter a genre name or code').first
+                genre.wait_for(timeout=15000)
+                genre.fill(metadata['categories_bisac'][0].split(' - ', 1)[0])
+                page.get_by_role('option').first.wait_for(timeout=10000)
+                result.update(status="metadata_saved", reason="Google title and description saved; genre, contributor and content pending")
+                result['provider_form_text'] = page.locator('body').inner_text()[:12000]
                 page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
             except Exception:
                 result["last_provider_url"] = page.url
