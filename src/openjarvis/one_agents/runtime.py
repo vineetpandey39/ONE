@@ -13310,7 +13310,7 @@ def run_worker(poll_seconds: float = 2.0) -> None:
             try:
                 _resume_kdp_login_jobs()
                 from openjarvis.one_agents.publishing_platforms import resume_due
-                resume_due(_connect)
+                resume_due(_connect, enqueue=enqueue_job)
             except Exception as exc:
                 print(f"[one-agents] KDP login probe deferred: {type(exc).__name__}", flush=True)
             _enqueue_due_recurring_jobs()

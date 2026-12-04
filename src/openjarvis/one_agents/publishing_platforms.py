@@ -19,8 +19,23 @@ def handoff(job, payload, get_job, enqueue):
         raise ValueError("Source job is missing or still active")
     task = json.loads(previous["task"])
     result = json.loads(previous["result"])
-    if platform != "google_play_books" or task.get("workflow") != platform:
-        raise ValueError("This migration accepts only the existing Google pilot")
+    if platform != "google_play_books":
+        order = list(OWNERS)
+        predecessor = order[order.index(platform) - 1]
+        if (previous['agent_id'] != OWNERS[predecessor] or previous['status'] != 'completed'
+                or result.get('status') != 'live' or task.get('workflow') != predecessor):
+            raise ValueError('Previous platform must be verified live before the next handoff')
+        for field in ('run_dir', 'title', 'ebook_asin'):
+            if not task.get(field) or result.get(field) != task[field]:
+                raise ValueError('Predecessor book identity mismatch')
+        child_task = {key: task[key] for key in ('run_dir', 'title', 'ebook_asin')}
+        child_task.update(workflow=platform, phase='publish_existing',
+                          parent_job_id=job['id'], source_job_id=previous['id'])
+        child = enqueue(owner, json.dumps(child_task), mode='execute',
+                        dedupe_key=f"platform-handoff:{platform}:{task['ebook_asin']}:{previous['id']}")
+        return {'agent': 'HERMES', 'handed_to': {'agent': owner.upper(), 'job_id': child['id']}}
+    if task.get("workflow") != platform:
+        raise ValueError("Google migration requires its existing pilot")
     if previous["agent_id"] not in {"imprimatur", owner}:
         raise PermissionError("Source is not the platform owner or legacy pilot")
     if not result.get("submission_intent") or not result.get("draft_url"):
@@ -74,7 +89,7 @@ def run(job, payload, data_dir, get_job, authorized):
     return result
 
 
-def resume_due(connect, now=None):
+def resume_due(connect, now=None, enqueue=None):
     now = now or datetime.now(timezone.utc).timestamp()
     with closing(connect()) as db:
         rows = db.execute("SELECT id,result FROM jobs WHERE agent_id='googlebooks' "
@@ -86,6 +101,22 @@ def resume_due(connect, now=None):
             db.execute("UPDATE jobs SET status='queued',resume_count=COALESCE(resume_count,0)+1 "
                        "WHERE id=? AND status='awaiting_provider'", (row["id"],))
         db.commit()
+        if enqueue is not None:
+            completed = db.execute("SELECT id,agent_id,result FROM jobs WHERE status='completed' "
+                                   "AND agent_id IN (" + ','.join('?' for _ in OWNERS) + ')',
+                                   tuple(OWNERS.values())).fetchall()
+            order = list(OWNERS)
+            for row in completed:
+                platform = next((key for key, value in OWNERS.items() if value == row['agent_id']), None)
+                if platform is None or platform == order[-1]:
+                    continue
+                result = json.loads(row['result'] or '{}')
+                if result.get('status') != 'live':
+                    continue
+                next_platform = order[order.index(platform) + 1]
+                enqueue('hermes', json.dumps({'workflow': 'publishing_platform_handoff',
+                        'platform': next_platform, 'source_job_id': row['id']}), mode='execute',
+                        dedupe_key=f"platform-head-handoff:{row['id']}:{next_platform}")
 
 
 def reserve_observer(job_id):
