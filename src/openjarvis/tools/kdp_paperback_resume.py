@@ -97,6 +97,9 @@ def require_us_price(page, approved_usd: Decimal) -> tuple[Decimal, Decimal]:
 
 
 def require_saved_uploads(page, isbn: str, interior_name: str, cover_name: str) -> None:
+    page.get_by_text(f"ISBN: {isbn}", exact=False).first.wait_for(
+        state="visible", timeout=15000
+    )
     if _read_assigned_isbn(page, require_free_confirmation=True) != isbn:
         raise RuntimeError("The saved paperback ISBN does not match the checkpoint")
     text = page.locator("body").inner_text()
@@ -137,9 +140,12 @@ def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) 
             control.press("ArrowDown", timeout=5000)
             # React opens the menu asynchronously; a second click hits its overlay.
             expect(control).to_have_attribute("aria-expanded", "true", timeout=10000)
-            page.locator("[role=option]").filter(
-                has_text=re.compile(f"^{re.escape(labels[kind])}$")
-            ).click()
+            listbox_id = control.get_attribute("aria-controls")
+            if not listbox_id or not re.fullmatch(r"[\w-]+", listbox_id):
+                raise RuntimeError(f"KDP did not expose the paperback AI {kind} option list")
+            page.locator(f"[role=listbox][id='{listbox_id}']").get_by_role(
+                "option", name=labels[kind], exact=True
+            ).click(timeout=10000)
         if value.inner_text().strip() != labels[kind]:
             raise RuntimeError(f"KDP did not retain the paperback AI {kind} disclosure")
 
