@@ -230,12 +230,19 @@ def resume_pending_sweep(job_id: str, *, checkpoint_revision: str = "", localiza
                         or any(isinstance(row.get(field), str) and row[field].strip()
                                for field in ("posted", "existing"))
                     )}
+        planexium_reviewed = {row["video_id"] for row in result.get("planexium", [])
+                              if row.get("video_id") and row.get("channel") == "planexium"
+                              and (row.get("waiting") == "private"
+                                   or any(isinstance(row.get(field), str) and row[field].strip()
+                                          for field in ("posted", "existing")))}
+        planexium_targets = task.get("planexium", [])
         inherited_scope = (not result.get("results") and result.get("languages")
                            and localization_only_recovery(job_id))
         if (not checkpoint_revision or previous["status"] != "completed"
-                or not task.get("languages") or task.get("planexium")
+                or not task.get("languages") or not isinstance(planexium_targets, list)
                 or not isinstance(task.get("videos"), list)
-                or (set(task["videos"]) != reviewed and not inherited_scope)):
+                or (not inherited_scope and (set(task["videos"]) != reviewed
+                                             or set(planexium_targets) != planexium_reviewed))):
             raise ValueError("Localization-only recovery requires a revised checkpoint and verified comment coverage")
         dedupe_key = f"{LOCALIZATION_RECOVERY_PREFIX}{day}:{identity}"
     if checkpoint_revision:

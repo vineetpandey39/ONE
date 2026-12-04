@@ -194,6 +194,70 @@ def checkpoint_path(data_dir, job_id):
     return Path(data_dir) / "google-play-books" / (job_id + ".json")
 
 
+def write_checkpoint(path, result):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def draft_url(url, account):
+    require_account(url, account)
+    fragment = urlsplit(url).fragment
+    if not re.fullmatch(r"book/[^/?#]+(?:/[^?#]*)?(?:\?.*)?", fragment) or fragment.startswith("book/create"):
+        raise ValueError("Google has not returned a persistent book identifier")
+    return url
+
+
+def prepare_google_draft(task, result, path, approval, lease_dir):
+    from playwright.sync_api import sync_playwright
+    from openjarvis.one_agents.youtube_production import resource_lease
+    from openjarvis.tools.kdp_browser_publisher import _cdp_profile_owner
+
+    require_approval(approval, task)
+    with resource_lease(lease_dir, f"google-play-books-{task['account']}"):
+        require_profile(_cdp_profile_owner(CDP))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
+            if len(browser.contexts) != 1:
+                raise PermissionError("Expected one dedicated Google context")
+            page = browser.contexts[0].new_page()
+            try:
+                home = f"https://play.google.com/books/publish/a/{task['account']}"
+                if result.get("draft_url"):
+                    page.goto(draft_url(result["draft_url"], task["account"]), wait_until="domcontentloaded")
+                else:
+                    page.goto(home + "#list", wait_until="domcontentloaded")
+                    page.get_by_text("No books match these filters", exact=True).wait_for(timeout=15000)
+                    page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
+                    require_account(page.url, task["account"])
+                    if catalogue_status(page.locator("body").inner_text(), task["title"]) != "empty":
+                        raise ValueError("Catalogue changed before creation")
+                    if result.get("creation_intent"):
+                        result["empty_catalogue_reconciled_at"] = datetime.now(timezone.utc).isoformat()
+                    page.get_by_role("link", name="Add book", exact=True).click()
+                    page.get_by_role("combobox", name="Select a sell option", exact=True).click()
+                    page.get_by_role("option", name="Sell ebook on Google Play", exact=True).click()
+                    page.get_by_role("combobox", name="Select a book ID", exact=True).click()
+                    page.get_by_role("option", name="Get a Google book ID (GGKEY)", exact=True).click()
+                    result["creation_intent"] = datetime.now(timezone.utc).isoformat()
+                    write_checkpoint(path, result)
+                    page.get_by_role("button", name="Save & Continue", exact=True).click()
+                    page.wait_for_url(lambda url: "#book/" in str(url) and "#book/create" not in str(url), timeout=20000)
+                    result["draft_url"] = draft_url(page.url, task["account"])
+                    write_checkpoint(path, result)
+                require_account(page.url, task["account"])
+                result.update(status="draft_created", reason="Google draft identifier recorded; metadata and content are pending")
+                page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
+            except Exception:
+                result["last_provider_url"] = page.url
+                if urlsplit(page.url).hostname == "play.google.com":
+                    page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
+                    result["provider_form_text"] = page.locator("body").inner_text()[:12000]
+                raise
+            finally:
+                page.close()
+
+
 def require_resume_checkpoint(checkpoint, job_id, task, business_date):
     if task["business_date"] != business_date:
         raise ValueError("Google Play Books pilot belongs to a different IST business day")
@@ -218,17 +282,23 @@ def run(job, task, data_dir, *, browser_authorized):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and read(path).get("job_id") != job["id"]:
         raise ValueError("A different Google job already owns the title checkpoint")
+    if path.exists():
+        previous = read(path)
+        require_resume_checkpoint(previous, job["id"], task, task["business_date"])
+        result.update({key: previous[key] for key in ("draft_url", "creation_intent") if key in previous})
     try:
         result["artifacts"] = preflight_files(task)
         if browser_authorized:
             result.update(probe(task, Path(data_dir) / "resource-leases"))
         with closing(ApprovalStore()) as approvals:
+            release_approval = None
             for approval in approvals.list_approved():
                 try:
                     require_approval(approval, task)
                 except PermissionError:
                     continue
                 result["approval_id"] = approval.id
+                release_approval = approval
                 break
         if "approval_id" not in result:
             result["approval_blocker"] = "Exact Google ebook release, rights, price and territories require owner approval"
@@ -236,6 +306,8 @@ def run(job, task, data_dir, *, browser_authorized):
             result["status"], result["reason"] = preflight_status(
                 result["catalogue"], result["payment_profile_row"], result["account_ready"], "approval_id" in result
             )
+            if release_approval and result.get("payment_profile_row") and result.get("worldwide_territory_linked"):
+                prepare_google_draft(task, result, path, release_approval, Path(data_dir) / "resource-leases")
         else:
             result.update(status="awaiting_capability_approval",
                           reason="IMPRIMATUR is not authorized for play.google.com")
@@ -247,9 +319,7 @@ def run(job, task, data_dir, *, browser_authorized):
         result.update(status="awaiting_browser_recovery",
                       reason="Google browser preflight failed; resume the same job after recovery",
                       browser_error_type=type(exc).__name__)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    write_checkpoint(path, result)
     return {**result, "checkpoint": str(path),
             "_await_login": result["status"] == "awaiting_login",
             "_blocked": result["status"] != "awaiting_login"}
