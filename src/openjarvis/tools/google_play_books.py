@@ -61,7 +61,7 @@ def require_approval(action, task):
             or any(action.payload.get(key) != task[key] for key in fields)
             or action.payload.get("distribution_rights_confirmed") is not True
             or not re.fullmatch(r"[A-Z]{3}", str(action.payload.get("currency") or ""))
-            or not re.fullmatch(r"[A-Z]{2}(?:,[A-Z]{2})*", str(action.payload.get("territories") or ""))
+            or not re.fullmatch(r"WORLD|[A-Z]{2}(?:,[A-Z]{2})*", str(action.payload.get("territories") or ""))
             or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.[0-9]{2}", str(action.payload.get("price") or ""))
             or action.payload["price"] == "0.00"):
         raise PermissionError("Exact Google ebook release, rights, price and territories require owner approval")
