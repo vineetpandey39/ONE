@@ -17,6 +17,7 @@ STYLE = {
     'palette': {'blue': '#043c79', 'cyan': '#23c9f5', 'gold': '#ffd65c'},
     'rules': ['Original deity artwork for each topic', 'Two to four Hindi title words',
               'Correct Nirmala UI shaping; no AI lettering',
+              'No opaque hook card or divider stripe; preserve the artwork copy lane',
               'No invented view counts, scripture claims or duration badges',
               'Inspect at 320x180 before upload; retain title safe space',
               'Shorts use portrait crop and a truthful curiosity hook, never PART labels',
@@ -52,16 +53,15 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     html = f'''<html lang="hi"><meta charset="utf-8"><style>{common}
     html,body{{width:1280px;height:720px}}
     .art{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
-    .shade{{position:absolute;left:650px;right:0;top:0;bottom:0;
-      background:linear-gradient(90deg,transparent 0%,#01152ea8 18%,#010d20e8 100%)}}
-    .copy{{position:absolute;left:735px;right:38px;top:142px;text-align:left}}
-    .hook-card{{position:relative;padding:24px 28px 28px 30px;border-left:12px solid #ff3b30;
-      background:linear-gradient(105deg,#020914e8,#071a36c7 70%,#071a3633);
-      box-shadow:0 18px 32px #0008}}
-    .title{{font-size:104px;line-height:1.06;margin:0;letter-spacing:-2px}}
+    .shade{{position:absolute;left:620px;right:0;top:0;bottom:0;
+      background:linear-gradient(90deg,transparent 0%,#031c3a55 42%,#02142caa 100%)}}
+    .copy{{position:absolute;left:700px;right:38px;top:166px;text-align:center}}
+    .hook-card{{position:relative;padding:0;background:transparent}}
+    .title{{font-size:91px;line-height:1.08;margin:0;letter-spacing:-2px;
+      -webkit-text-stroke:5px #06142b;text-shadow:0 7px 0 #091126,0 13px 24px #000c}}
     .hook-a{{color:#fff}}.hook-b{{color:#ffd84f}}
     .sub{{display:inline-block;font:900 27px 'Nirmala UI';color:#06111f;margin-top:24px;
-      padding:9px 17px;background:#ffd84f;box-shadow:5px 5px 0 #ff3b30;text-shadow:none}}
+      padding:8px 17px;background:#ffd84f;border-radius:8px;box-shadow:0 5px 14px #0008;text-shadow:none}}
     .brand{{position:absolute;right:60px;top:43px}}
     </style><img class="art" src="{art}"><div class="shade"></div>
     <div class="brand">SHLOKA BY SHLOKA</div><div class="copy"><div class="hook-card"><div class="title">{hook_markup}</div></div>
