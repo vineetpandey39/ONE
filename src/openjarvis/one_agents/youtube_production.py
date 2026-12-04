@@ -238,9 +238,13 @@ class ProductionServices:
             left_usp=story_visual, thumbnail_text=chosen["text"],
         )
         if chosen.get("visual_direction"):
-            prompt += "\nCreative direction: " + chosen["visual_direction"]
+            direction = (planexium_thumbnail_bible.clean_visual_contract(chosen["visual_direction"])
+                         if channel.brand == "planexium" else chosen["visual_direction"])
+            prompt += "\nCreative direction: " + direction
         if chosen.get("composition"):
-            prompt += "\nComposition: " + chosen["composition"]
+            composition = (planexium_thumbnail_bible.clean_visual_contract(chosen["composition"])
+                           if channel.brand == "planexium" else chosen["composition"])
+            prompt += "\nComposition: " + composition
         if channel.brand == "planexium":
             prompt += planexium_thumbnail_bible.IMAGE_DIRECTION
             prompt += ("\nCONCEPT ARCHETYPE: " + str(chosen.get("archetype") or chosen.get("name") or "phenomenon")
@@ -428,7 +432,17 @@ class ProductionServices:
         # For authored PLANEXIUM concepts, the editorial first choice carries
         # the story promise.  A layout/readability score is a QC signal, not a
         # proxy for audience CTR, so it must not silently rewrite that choice.
-        winner = results[0] if authored else max(results, key=lambda row: row["preupload_score"]["score"])
+        if authored:
+            from openjarvis.one_agents.planexium_thumbnail_bible import hook_strength, usable_hook
+            acceptable = [row for row in results if usable_hook(row.get("text", ""))]
+            if not acceptable:
+                raise RuntimeError("No thumbnail carries a natural grounded curiosity promise")
+            first = results[0]
+            winner = (first if first in acceptable and hook_strength(first.get("text", "")) >= 3
+                      else max(acceptable, key=lambda row: (
+                          hook_strength(row.get("text", "")), row["preupload_score"]["score"])))
+        else:
+            winner = max(results, key=lambda row: row["preupload_score"]["score"])
         final = self.context.artifact("thumbnail/final" + Path(winner["path"]).suffix)
         shutil.copy2(winner["path"], final)
         result = {"ok": True, "path": str(final), "brand": self.context.channel.brand,
@@ -436,7 +450,7 @@ class ProductionServices:
                   "portrait_used": False, "generator": "chatgpt_image_generation",
                   "selection": "highest QC-passed transparent pre-upload score; stable variant-order tie-break; not actual CTR"}
         if authored:
-            result.update(selection='editorial first choice among QC-passed distinct concepts; provisional, not an audience winner',
+            result.update(selection='strong editorial first choice, otherwise strongest grounded curiosity promise; provisional, not an audience winner',
                           winner_status='provisional_editorial_default', audience_winner=None,
                           internal_score_role='design_readiness_only', image_diversity=diversity,
                           measurement_plan=package['thumbnail_strategy']['measurement_plan'])

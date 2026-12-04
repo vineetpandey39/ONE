@@ -41,6 +41,22 @@ def _hook_key(text):
     return str(text).casefold().strip('?!. ')
 
 
+def _grounded_number_hook(concept, title, science):
+    """Prefer the episode's own number + consequence over a pseudo-question."""
+    evidence = ' '.join(str(value or '') for value in (
+        title, concept.get('left_usp'), concept.get('visual_direction'),
+        concept.get('composition'), science.get('video_title'),
+    ))
+    numbers = re.findall(r'(?<![A-Za-z])\d+(?:\.\d+)?', evidence)
+    consequences = re.findall(
+        r'\b(hidden|missing|found|lost|gone|first|last|closest|farthest|oldest|largest|biggest|fastest)\b',
+        evidence, re.IGNORECASE,
+    )
+    if numbers and consequences:
+        return f'{numbers[0]} {consequences[0].upper()}'
+    return ''
+
+
 def repair_thumbnail_hooks(value, science):
     """Repair generic or title-repeating hooks with literal episode words.
 
@@ -108,11 +124,17 @@ def repair_thumbnail_hooks(value, science):
         used_hooks.add(_hook_key(repaired))
     for concept in value.get('concepts') or []:
         current = str(concept.get('text') or '')
-        punched = planexium_thumbnail_bible.add_story_punch(current)
+        if planexium_thumbnail_bible.usable_hook(current):
+            continue
+        index = (value.get('concepts') or []).index(concept)
+        title = titles[index] if index < len(titles) else science.get('video_title', '')
+        grounded = _grounded_number_hook(concept, title, science)
+        punched = grounded or planexium_thumbnail_bible.add_story_punch(current)
         if current and punched != current:
             concept['text'] = punched
             prior = concept.get('text_repair') or {}
-            policy = 'caption-like hook converted to a curiosity question'
+            policy = ('grounded number plus episode consequence'
+                      if grounded else 'caption-like hook converted to a curiosity question')
             concept['text_repair'] = {'from': prior.get('from', current), 'to': punched,
                                       'policy': (prior['policy'] + '; ' + policy) if prior.get('policy') else policy}
     return value
@@ -221,7 +243,7 @@ def apply_packaging(package, strategy, science):
     package['thumbnail']['variants'] = [{**base, **c} for c in strategy['concepts']]
     package['thumbnail_strategy'] = {
         **strategy, 'mode': 'episode_specific_concepts',
-        'creative_system': 'planexium_story_first_v3',
+        'creative_system': 'planexium_story_first_v4',
         'creative_bible': planexium_thumbnail_bible.VERSION,
         'channel_family': {
             'system': 'planexium_story_palette_family_v2',
