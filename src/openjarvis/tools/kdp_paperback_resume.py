@@ -8,6 +8,9 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from playwright.sync_api import expect
+from playwright.sync_api import expect
+
 from openjarvis.tools.kdp_browser_publisher import (
     _AI_VALUES, _read_assigned_isbn, _refuse_if_challenged, close_session, open_session,
 )
@@ -113,6 +116,13 @@ def require_disclosure(levels: dict[str, str], labels: dict[str, str]) -> None:
 def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) -> None:
     """Require explicit title-specific answers and verify every control."""
     require_disclosure(levels, labels)
+    uses_ai = any(level != "NONE" for level in levels.values())
+    answer = "yes" if uses_ai else "no"
+    radio = page.locator(f'input[name="has-ai-content"][value="{answer}"]')
+    radio.check(timeout=10000)
+    expect(radio).to_be_checked()
+    if not uses_ai:
+        return
     controls = {
         kind: page.locator("p[mdn-text]").filter(has_text=re.compile(f"^{field}$"))
         .locator("xpath=..").locator("[role=combobox]")
@@ -121,11 +131,12 @@ def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) 
     if any(control.count() != 1 for control in controls.values()):
         raise RuntimeError("Could not identify all three paperback AI disclosure controls")
     for kind, control in controls.items():
+        expect(control).to_be_visible()
         value = control.locator("[mdn-select-value]")
         if value.inner_text().strip() != labels[kind]:
             control.press("ArrowDown", timeout=5000)
-            if control.get_attribute("aria-expanded") != "true":
-                control.click(timeout=5000)
+            # React opens the menu asynchronously; a second click hits its overlay.
+            expect(control).to_have_attribute("aria-expanded", "true", timeout=10000)
             page.locator("[role=option]").filter(
                 has_text=re.compile(f"^{re.escape(labels[kind])}$")
             ).click()
@@ -135,7 +146,17 @@ def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) 
 
 def wait_for_reviewed_preview(page, preview: dict) -> None:
     # Preview assets can keep the load event pending after the UI is visible.
-    page.wait_for_url(preview["url"], wait_until="domcontentloaded", timeout=60000)
+    expected = urlsplit(preview["url"])
+
+    def matches_reviewed_proof(url: str) -> bool:
+        current = urlsplit(url)
+        return (
+            current.scheme == expected.scheme == "https"
+            and current.netloc == expected.netloc == "kdp.amazon.com"
+            and current.path == expected.path
+        )
+
+    page.wait_for_url(matches_reviewed_proof, wait_until="domcontentloaded", timeout=60000)
     _refuse_if_challenged(page)
     page.get_by_text("Print Previewer", exact=True).first.wait_for(
         state="visible", timeout=60000
