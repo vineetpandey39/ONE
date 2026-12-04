@@ -192,8 +192,8 @@ def probe(task, lease_dir):
 
 
 def checkpoint_path(data_dir, job_id):
-    if not re.fullmatch(r"imprimatur-[a-f0-9]{12}", job_id):
-        raise ValueError("Expected an IMPRIMATUR job ID")
+    if not re.fullmatch(r"(?:imprimatur|googlebooks)-[a-f0-9]{12}", job_id):
+        raise ValueError("Expected a Google publishing job ID")
     return Path(data_dir) / "google-play-books" / (job_id + ".json")
 
 
@@ -243,24 +243,88 @@ def verify_live_listing(page, row, result):
         return
     from urllib.parse import urljoin
 
-    identifier = result["google_identifier"]
-    links = {urljoin(page.url, link.get_attribute("href") or "") for link in row.get_by_role("link").all()}
-    matching = {url for url in links if store_url(identifier, url)}
+    from urllib.parse import parse_qs
+
+    # GGKEY identifies the partner draft, not its public storefront edition.
+    content = require_same_draft(result["draft_url"], result["content_url"], result["account"])
+    page.goto(content, wait_until="domcontentloaded", timeout=15000)
+    require_same_draft(result["draft_url"], page.url, result["account"])
+    page.get_by_role("link", name=re.compile("Google Play", re.I)).first.wait_for(timeout=10000)
+    links = {urljoin(page.url, link.get_attribute("href") or "") for link in page.get_by_role("link").all()}
+    matching = {url for url in links if public_store_id(url)}
     if len(matching) != 1:
         return
+    target = matching.pop()
+    identifier = parse_qs(urlsplit(target).query)["id"][0]
     public = page.context.new_page()
     try:
-        response = public.goto(matching.pop(), wait_until="domcontentloaded", timeout=15000)
+        response = public.goto(target, wait_until="domcontentloaded", timeout=15000)
         if not response or not response.ok or not store_url(identifier, public.url):
             return
         title = re.compile(r"^" + re.escape(result["title"]) + r"(?:$|: )")
         if public.get_by_role("heading", name=title, level=1).count() != 1:
             return
         result.update(status="live", account_ready=True, storefront_url=public.url,
+                      storefront_id=identifier, storefront_source_url=content,
                       storefront_title_verified=True,
                       reason="Exact Google Partner Center listing and storefront title verified live")
     finally:
         public.close()
+
+
+def public_store_id(url):
+    from urllib.parse import parse_qs
+    values = parse_qs(urlsplit(url).query).get("id", [])
+    return (values[0] if len(values) == 1 and re.fullmatch(r"[A-Za-z0-9_-]+", values[0])
+            and store_url(values[0], url) else None)
+
+
+def observe_submission(receipt, data_dir, *, authorized):
+    """Read an existing submission across days; never invoke upload or publish."""
+    from playwright.sync_api import sync_playwright
+    from openjarvis.one_agents.youtube_production import resource_lease
+    from openjarvis.tools.kdp_browser_publisher import _cdp_profile_owner
+    if not authorized:
+        raise PermissionError("Google owner lacks its browser capability")
+    result = {k: v for k, v in receipt.items() if not k.startswith('_')}
+    result.update(status="awaiting_publication_verification", exact_title_verified=False,
+                  storefront_title_verified=False, observed_at=datetime.now(timezone.utc).isoformat(),
+                  reason="Existing Google submission is not verified live")
+    account = result['account']
+    draft_url(result['draft_url'], account)
+    identifier = urlsplit(result['draft_url']).fragment.split('/', 2)[1].split(';', 1)[0]
+    with resource_lease(Path(data_dir) / 'resource-leases', f'google-play-books-{account}'):
+        require_profile(_cdp_profile_owner(CDP))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
+            if len(browser.contexts) != 1:
+                raise PermissionError('Expected one dedicated Google context')
+            page = browser.contexts[0].new_page()
+            try:
+                page.goto(f'https://play.google.com/books/publish/a/{account}#list', wait_until='domcontentloaded')
+                require_account(page.url, account)
+                table = page.get_by_role('table', name='Book catalog', exact=True)
+                table.wait_for(timeout=15000)
+                page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
+                require_account(page.url, account)
+                row = table.get_by_role('row').filter(has_text=identifier)
+                if row.count() != 1 or result['title'] not in row.inner_text():
+                    raise ValueError('Exact submitted title is not in the Google catalogue')
+                result.update(google_identifier=identifier, exact_title_verified=True)
+                result['provider_status'] = row.get_by_role('cell').all_text_contents()[5].strip()
+                for label in ('Pending account review', 'Live on Google Play'):
+                    if row.get_by_role('link', name=label, exact=True).count() == 1:
+                        result['provider_status'] = label
+                if result['provider_status'] == 'Pending account review':
+                    result.update(status='awaiting_account_review', account_ready=False,
+                                  reason='Book submitted; Google preliminary publisher-account review is pending')
+                verify_live_listing(page, row, result)
+                return result
+            except LoginRequired:
+                result.update(status='awaiting_login', reason='Google session requires owner login; submission preserved')
+                return result
+            finally:
+                page.close()
 
 
 def prepare_google_draft(task, result, path, approval, lease_dir):

@@ -30,6 +30,12 @@ from openjarvis.one_agents import (
 
 
 AGENTS: dict[str, dict[str, str]] = {
+    "googlebooks": {"name": "GOOGLEBOOKS", "role": "Google Play Books publication and verification", "floor_id": "5", "floor_name": "Book Publishing (KDP)", "division": "publishing", "seat": "worker", "reports_to": "hermes"},
+    "applebooks": {"name": "APPLEBOOKS", "role": "Apple Books distribution", "floor_id": "5", "floor_name": "Book Publishing (KDP)", "division": "publishing", "seat": "worker", "reports_to": "hermes"},
+    "kobobooks": {"name": "KOBOBOOKS", "role": "Kobo distribution", "floor_id": "5", "floor_name": "Book Publishing (KDP)", "division": "publishing", "seat": "worker", "reports_to": "hermes"},
+    "directbooks": {"name": "DIRECTBOOKS", "role": "Direct bookstore distribution", "floor_id": "5", "floor_name": "Book Publishing (KDP)", "division": "publishing", "seat": "worker", "reports_to": "hermes"},
+    "nookbooks": {"name": "NOOKBOOKS", "role": "Barnes and Noble distribution", "floor_id": "5", "floor_name": "Book Publishing (KDP)", "division": "publishing", "seat": "worker", "reports_to": "hermes"},
+    "librarybooks": {"name": "LIBRARYBOOKS", "role": "Library distribution", "floor_id": "5", "floor_name": "Book Publishing (KDP)", "division": "publishing", "seat": "worker", "reports_to": "hermes"},
     "naad": {'name': 'NAAD', 'role': 'Devotional production coordination and package QA', 'floor_id': '12', 'floor_name': 'YouTube Studio', 'division': 'youtube_studio', 'seat': 'worker', 'reports_to': 'helios'},
     "raag": {'name': 'RAAG', 'role': 'Devotional lyrics, source review, music direction and audio audit', 'floor_id': '12', 'floor_name': 'YouTube Studio', 'division': 'youtube_studio', 'seat': 'worker', 'reports_to': 'helios'},
     "alankaar": {'name': 'ALANKAAR', 'role': 'Devotional imagery, local animation, complex-script captions and beat-aligned Shorts', 'floor_id': '12', 'floor_name': 'YouTube Studio', 'division': 'youtube_studio', 'seat': 'worker', 'reports_to': 'helios'},
@@ -3730,6 +3736,9 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         portfolio_payload = json.loads(task)
     except (json.JSONDecodeError, TypeError):
         portfolio_payload = {}
+    if portfolio_payload.get("workflow") == "publishing_platform_handoff":
+        from openjarvis.one_agents.publishing_platforms import handoff
+        return handoff(job, portfolio_payload, get_job, enqueue_job)
     if portfolio_payload.get("workflow") == "google_play_books":
         from openjarvis.tools.google_play_books import IST, PHASE
 
@@ -3738,10 +3747,10 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Expected today's exact Google Play Books pilot")
         child_payload = {**portfolio_payload, "parent_job_id": job["id"]}
         child = enqueue_job(
-            "imprimatur", json.dumps(child_payload, sort_keys=True), mode="execute", reserved=True,
+            "googlebooks", json.dumps(child_payload, sort_keys=True), mode="execute", reserved=True,
             dedupe_key=f"google-play-books:{portfolio_payload['account']}:{portfolio_payload['ebook_asin']}:preflight",
         )
-        return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]}}
+        return {"agent": "HERMES", "handed_to": {"agent": "GOOGLEBOOKS", "job_id": child["id"]}}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "commission":
         return _hermes_commission(job, portfolio_payload)
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_paperback_submission":
@@ -5037,30 +5046,27 @@ def _content_safety_gate(job: dict[str, Any], run_dir: str, packet: Any) -> dict
                         "approval if this is a false positive.")}
 
 
+def _run_platform_publisher(job: dict[str, Any]) -> dict[str, Any]:
+    from openjarvis.one_agents.publishing_platforms import run
+    from openjarvis.tools.google_play_books import browser_allowed
+    registry = floors_bridge.registry()
+    agent = registry.agent(job['agent_id']) if registry else {}
+    authorized = (floors_bridge.needs_approval(job['agent_id'], 'read_store_listing_state') is False
+                  and browser_allowed(agent))
+    result = run(job, _json_task(job), _db_path().parent, get_job, authorized)
+    _publishing_event(job, agent=job['agent_id'].upper(), event_type='platform_checkpoint',
+                      stage=result['status'], summary=result['reason'],
+                      details={'owner': job['agent_id'], 'checkpoint': result.get('checkpoint')},
+                      status='completed' if result['status'] == 'live' else 'waiting')
+    return result
+
+
 def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
     """Prepare, submit, and monitor one KDP listing as resumable phases."""
     payload = _json_task(job)
     if payload.get("workflow") == "google_play_books":
-        from openjarvis.tools.google_play_books import PHASE, browser_allowed, run
-
-        if payload.get("phase") != PHASE:
-            raise ValueError("Unknown Google Play Books phase")
-        if floors_bridge.needs_approval("imprimatur", "read_store_listing_state") is not False:
-            return {"_blocked": True, "reason": "Store listing read capability could not be verified"}
-        registry = floors_bridge.registry()
-        agent = registry.agent("imprimatur") if registry else {}
-        result = run(job, payload, _db_path().parent,
-                     browser_authorized=browser_allowed(agent))
-        mission_status = "completed" if result["status"] == "live" else (
-            "waiting" if result.get("_await_login") else "blocked"
-        )
-        _publishing_event(
-            job, agent="IMPRIMATUR", event_type="google_play_preflight",
-            stage=result["status"], summary=result["reason"],
-            details={"checkpoint": result["checkpoint"], "account": result["account"]},
-            status=mission_status,
-        )
-        return result
+        return {"_blocked": True, "status": "handoff_required",
+                "reason": "Google publishing belongs to GOOGLEBOOKS; HERMES must hand off the existing checkpoint"}
     from openjarvis.tools.approval_store import ApprovalStore, STATUS_APPROVED
     from openjarvis.tools.kdp_browser_publisher import (
         TitleCreationLimitReached, poll_asin, prepare_draft, prepare_print_draft,
@@ -12783,7 +12789,7 @@ def _govern(job: dict[str, Any]) -> dict[str, Any] | None:
         from openjarvis.one_agents.hermes_recovery import is_discovery_resume
 
         discovery_resume = is_discovery_resume(job)
-    if resume_count > 0 and (agent_id == "imprimatur"
+    if resume_count > 0 and (agent_id in {"imprimatur", "googlebooks"}
                              or discovery_resume
                              or bool(job_recovery.resume_target(job))):
         attempt_key += f":resume:{resume_count}"
@@ -12850,6 +12856,12 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
     correlation_id = str(publishing_payload.get("mission_id") or
                          publishing_payload.get("origin_job") or job.get("id", ""))
     handlers = {
+        "googlebooks": _run_platform_publisher,
+        "applebooks": _run_platform_publisher,
+        "kobobooks": _run_platform_publisher,
+        "directbooks": _run_platform_publisher,
+        "nookbooks": _run_platform_publisher,
+        "librarybooks": _run_platform_publisher,
         "helios": _run_helios,
         "zeus": _run_zeus,
         "athena": _run_athena,
@@ -13081,7 +13093,11 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     #
     # None means the registry could not answer - tree absent, index
     # stale - and None is not permission. Hold, and let a person look.
-    if result.pop("_await_login", False):
+    if result.pop("_await_provider", False):
+        with _connect() as db:
+            db.execute("UPDATE jobs SET status='awaiting_provider',result=?,error='',updated_at=? WHERE id=?",
+                       (json.dumps(result), datetime.now(timezone.utc).isoformat(), job['id']))
+    elif result.pop("_await_login", False):
         mark_awaiting_login(job["id"], result)
     elif result.pop("_blocked", False):
         mark_blocked(job["id"], result)
@@ -13277,6 +13293,8 @@ def run_worker(poll_seconds: float = 2.0) -> None:
                 print(f"[publishing-continuations] deferred: {exc}", flush=True)
             try:
                 _resume_kdp_login_jobs()
+                from openjarvis.one_agents.publishing_platforms import resume_due
+                resume_due(_connect)
             except Exception as exc:
                 print(f"[one-agents] KDP login probe deferred: {type(exc).__name__}", flush=True)
             _enqueue_due_recurring_jobs()

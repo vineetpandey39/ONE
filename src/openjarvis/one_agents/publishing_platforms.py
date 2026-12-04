@@ -1,0 +1,82 @@
+"""Platform-owned publishing checkpoints, coordinated exclusively by HERMES."""
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+OWNERS = {"google_play_books": "googlebooks", "apple_books": "applebooks",
+          "kobo": "kobobooks", "direct_storefront": "directbooks",
+          "barnes_noble": "nookbooks", "libraries": "librarybooks"}
+
+
+def handoff(job, payload, get_job, enqueue):
+    if job["agent_id"] != "hermes":
+        raise PermissionError("Platform handoffs belong to HERMES")
+    platform = payload["platform"]
+    owner = OWNERS[platform]
+    previous = get_job(payload["source_job_id"])
+    if not previous or previous["status"] in {"queued", "reserved", "running"}:
+        raise ValueError("Source job is missing or still active")
+    task = json.loads(previous["task"])
+    result = json.loads(previous["result"])
+    if platform != "google_play_books" or task.get("workflow") != platform:
+        raise ValueError("This migration accepts only the existing Google pilot")
+    if previous["agent_id"] not in {"imprimatur", owner}:
+        raise PermissionError("Source is not the platform owner or legacy pilot")
+    if not result.get("submission_intent") or not result.get("draft_url"):
+        raise ValueError("Only an already-submitted draft can enter observation")
+    for field in ("account", "ebook_asin", "run_dir", "title"):
+        if not task.get(field) or result.get(field) != task[field]:
+            raise ValueError("Source receipt identity mismatch: " + field)
+    child = enqueue(owner, json.dumps({**task, "phase": "observe_submission",
+                    "source_job_id": previous["id"], "parent_job_id": job["id"]}),
+                    mode="execute", reserved=True,
+                    dedupe_key=f"platform-observer:{platform}:{task['account']}:{result['draft_url']}")
+    return {"agent": "HERMES", "handed_to": {"agent": owner.upper(), "job_id": child["id"]},
+            "source_job_id": previous["id"], "draft_url": result["draft_url"]}
+
+
+def run(job, payload, data_dir, get_job, authorized):
+    platform = payload.get("workflow")
+    if OWNERS.get(platform) != job["agent_id"]:
+        raise PermissionError("Platform task routed to the wrong owner")
+    if platform != "google_play_books":
+        return {"_blocked": True, "status": "awaiting_platform_connection",
+                "reason": "Platform account and verified adapter are not configured",
+                "owner": job["agent_id"], "platform": platform}
+    from openjarvis.tools import google_play_books as google
+    if payload.get("phase") != "observe_submission":
+        return google.run(job, payload, data_dir, browser_authorized=authorized)
+    previous = get_job(payload["source_job_id"])
+    if not previous or previous["agent_id"] not in {"imprimatur", "googlebooks"}:
+        raise PermissionError("Unknown predecessor")
+    receipt = json.loads(previous["result"])
+    for field in ("account", "ebook_asin", "run_dir", "title"):
+        if receipt.get(field) != payload.get(field):
+            raise ValueError("Observer receipt identity mismatch")
+    if not receipt.get("submission_intent"):
+        raise ValueError("Observer cannot submit or upload a book")
+    result = google.observe_submission(receipt, data_dir, authorized=authorized)
+    result.update(job_id=job["id"], source_job_id=previous["id"], phase="observe_submission")
+    path = google.checkpoint_path(data_dir, job["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    google.write_checkpoint(path, result)
+    result["checkpoint"] = str(path)
+    if result["status"] != "live":
+        result["_await_provider"] = True
+        result["next_check_epoch"] = datetime.now(timezone.utc).timestamp() + 1800
+    return result
+
+
+def resume_due(connect, now=None):
+    now = now or datetime.now(timezone.utc).timestamp()
+    with closing(connect()) as db:
+        rows = db.execute("SELECT id,result FROM jobs WHERE agent_id='googlebooks' "
+                          "AND status='awaiting_provider'").fetchall()
+        for row in rows:
+            result = json.loads(row["result"])
+            if float(result.get("next_check_epoch", now + 1800)) > now:
+                continue
+            db.execute("UPDATE jobs SET status='queued',resume_count=COALESCE(resume_count,0)+1 "
+                       "WHERE id=? AND status='awaiting_provider'", (row["id"],))
+        db.commit()
