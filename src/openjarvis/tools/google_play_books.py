@@ -271,8 +271,21 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                 page.wait_for_url(urljoin(page.url, genre_url), timeout=15000)
                 genre = page.get_by_placeholder('Enter a genre name or code').first
                 genre.wait_for(timeout=15000)
-                genre.fill(metadata['categories_bisac'][0].split(' - ', 1)[0])
-                page.get_by_role('option').first.wait_for(timeout=10000)
+                genre.fill('System Administration')
+                page.get_by_role('option').filter(has_text='System Administration').first.wait_for(timeout=10000)
+                result['genre_options'] = page.get_by_role('option').all_text_contents()
+                page.get_by_role('option', name='(COM088020) Computers / System Administration / Windows Administration', exact=True).click()
+                contributor_url = page.get_by_role('tab', name='Contributors', exact=True).get_attribute('href')
+                page.get_by_role('button', name='Save', exact=True).click()
+                from playwright.sync_api import expect
+                expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)
+                page.wait_for_timeout(1500)
+                page.reload(wait_until='domcontentloaded')
+                expect(page.get_by_placeholder('Enter a genre name or code').first).to_have_value(
+                    'Computers / System Administration / Windows Administration', timeout=15000)
+                page.goto(urljoin(page.url, contributor_url), wait_until='domcontentloaded')
+                page.get_by_role('tab', name='Contributors', exact=True).wait_for(timeout=15000)
+                result['form_snapshot'] = page.locator('body').aria_snapshot()
                 result.update(status="metadata_saved", reason="Google title and description saved; genre, contributor and content pending")
                 result['provider_form_text'] = page.locator('body').inner_text()[:12000]
                 page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
@@ -346,7 +359,7 @@ def run(job, task, data_dir, *, browser_authorized):
     except BrowserError as exc:
         result.update(status="awaiting_browser_recovery",
                       reason="Google browser preflight failed; resume the same job after recovery",
-                      browser_error_type=type(exc).__name__)
+                      browser_error_type=type(exc).__name__, browser_error=str(exc)[:2000])
     write_checkpoint(path, result)
     return {**result, "checkpoint": str(path),
             "_await_login": result["status"] == "awaiting_login",
