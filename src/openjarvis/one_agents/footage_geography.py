@@ -167,6 +167,8 @@ def provider_evidence(path, requirement, receipt_dir):
         if Path(str(receipt.get('downloaded_asset') or '')).resolve() != Path(path).resolve():
             continue
         title = receipt.get('selected_asset_title') or ''
+        from .vista_provider_metadata import verified_text
+        title += ' ' + verified_text(receipt)
         scope = claim_scope(requirement)
         matches = (place_matches(title, requirement.get('place')) and subject_matches(title, requirement['subject'])
                    if scope == LOCATION_PROOF else subject_matches(title, requirement['subject']))

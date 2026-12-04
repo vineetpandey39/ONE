@@ -30,7 +30,7 @@ def title(video):
 
 
 def matches(video, requirement):
-    text = title(video)
+    text = title(video) + " " + (video.get("_page_metadata") or {}).get("text", "")
     if geo.claim_scope(requirement) == geo.CONTEXTUAL:
         return geo.subject_matches(text, requirement["subject"])
     if not (geo.place_matches(text, requirement["place"]) and geo.subject_matches(text, requirement["subject"])):
@@ -169,7 +169,15 @@ def acquire(spec, run_dir, *, review=True, replace_rejected=False, replacement_s
                 result = json.load(response)
             candidates = [result] if explicit else result.get("videos", [])
             for video in candidates:
-                if video.get("id") in used or not matches(video, requirement):
+                if video.get("id") in used:
+                    continue
+                if not matches(video, requirement) and geo.claim_scope(requirement) == geo.LOCATION_PROOF:
+                    from .vista_provider_metadata import fetch
+                    try:
+                        video["_page_metadata"] = fetch(video, receipts / "pages")
+                    except (OSError, ValueError):
+                        continue
+                if not matches(video, requirement):
                     continue
                 if replacement_subject and not geo.contains(title(video), replacement_subject):
                     continue
@@ -208,6 +216,7 @@ def acquire(spec, run_dir, *, review=True, replace_rejected=False, replacement_s
         receipt_path.write_text(json.dumps({"provider": "pexels", "source_page": video["url"],
             "license_url": "https://www.pexels.com/license/", "author": video.get("user"),
             "selected_asset_title": title(video), "downloaded_asset": str(portrait),
+            "provider_metadata": video.get("_page_metadata"),
             "acquisition_receipt": {"video_id": video["id"], "file_id": file["id"],
                 "source_sha256": geo.sha(original), "source_path": str(original),
                 "checked_at": datetime.now(timezone.utc).isoformat(), "transform": "full-frame portrait with blurred fill"}},
