@@ -3730,6 +3730,24 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         portfolio_payload = {}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "commission":
         return _hermes_commission(job, portfolio_payload)
+    if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_paperback_submission":
+        from openjarvis.tools.kdp_paperback_resume import approved_recovery
+
+        previous = get_job(str(portfolio_payload["previous_job_id"]))
+        if previous is None or previous["agent_id"] != "imprimatur" or previous["status"] not in {"blocked", "failed"}:
+            raise ValueError("Paperback recovery requires the blocked IMPRIMATUR print job")
+        original = _json_task(previous)
+        approval_id = str(portfolio_payload["approval_id"])
+        approved = approved_recovery(approval_id, original)
+        from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+
+        with external_repair_guard(_connect, previous):
+            child = enqueue_job("imprimatur", json.dumps({
+                **original, "phase": "resume_paperback_submission", "approval_id": approval_id,
+                "mission_id": portfolio_payload["mission_id"], "replaces_job_id": previous["id"],
+            }, sort_keys=True), mode="execute", tier="fast",
+                dedupe_key=f"kdp-paperback-submission:{approved['draft_id']}")
+        return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]}}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_print":
         from openjarvis.tools.kdp_browser_publisher import validate_packet
         run_dir = str(portfolio_payload["run_dir"])
@@ -5113,6 +5131,25 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
         plan = _queue_print_formats(job, packet, run_dir, scribe_job_id, str(payload["ebook_asin"]))
         return {"agent": "IMPRIMATUR", "phase": "print_packet", "print_formats": plan,
                 "content": "Print preflight passed; eligible editions handed to upload workers."}
+
+    if mode == "resume_paperback_submission":
+        from openjarvis.tools.kdp_paperback_resume import approved_recovery, submit_reviewed_paperback
+
+        if floors_bridge.needs_approval("imprimatur", "publish_to_store") is not False:
+            raise PermissionError("IMPRIMATUR has no verified standing KDP publishing permission")
+        approved = approved_recovery(str(payload["approval_id"]), payload)
+        submission = submit_reviewed_paperback(packet, approved)
+        recorded = _record_edition_isbn(packet.title, "paperback", {
+            "isbn": submission["isbn"], "isbn_source": "kdp_free",
+        })
+        _publishing_event(
+            job, agent="IMPRIMATUR", event_type="paperback_submitted", stage="print_format",
+            summary="Amazon acknowledged the paperback submission",
+            details={"submission": submission, "isbn": recorded, "replaces_job_id": payload["replaces_job_id"]},
+            status="waiting",
+        )
+        return {"agent": "IMPRIMATUR", "phase": "paperback_submitted", "format": "paperback",
+                "submission": submission, "isbn": recorded}
 
     if mode == "print":
         fmt = str(payload.get("format") or "paperback")

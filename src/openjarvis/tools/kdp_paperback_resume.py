@@ -1,12 +1,35 @@
 """Fail-closed browser gates for resuming a saved KDP paperback."""
 
+from datetime import datetime, timezone
 from decimal import Decimal
+import json
+from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from openjarvis.tools.kdp_browser_publisher import _AI_VALUES, _read_assigned_isbn
+from openjarvis.tools.kdp_browser_publisher import (
+    _AI_VALUES, _read_assigned_isbn, _refuse_if_challenged, close_session, open_session,
+)
+from openjarvis.tools.kdp_print_checkpoint import digest
 
 _DISCLOSURE_FIELDS = {"text": "Texts", "images": "Images", "translations": "Translations"}
+
+
+def approved_recovery(approval_id: str, task: dict) -> dict:
+    from openjarvis.tools.approval_store import ApprovalStore, STATUS_APPROVED
+
+    action = ApprovalStore().get_action(approval_id)
+    if (action is None or action.status != STATUS_APPROVED
+            or action.action_type != "kdp_paperback_submission"
+            or datetime.fromisoformat(action.expires_at) <= datetime.now(timezone.utc)):
+        raise PermissionError("Expected an approved current KDP paperback submission")
+    payload = action.payload
+    if (payload.get("format") != "paperback" or task.get("format") != "paperback"
+            or any(payload.get(field) != task.get(field) or not task.get(field)
+                   for field in ("run_dir", "scribe_job_id", "ebook_asin"))):
+        raise PermissionError("Paperback approval does not cover the existing print task")
+    require_disclosure(payload.get("disclosure_levels", {}), payload.get("disclosure_labels", {}))
+    return payload
 
 
 def require_step(page, draft_id: str, title: str, step: str) -> None:
@@ -45,12 +68,17 @@ def require_saved_uploads(page, isbn: str, interior_name: str, cover_name: str) 
         raise RuntimeError("KDP does not show both checkpoint PDF uploads")
 
 
-def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) -> None:
-    """Require explicit title-specific answers and verify every control."""
+def require_disclosure(levels: dict[str, str], labels: dict[str, str]) -> None:
     if labels.keys() != levels.keys() or levels.keys() != _AI_VALUES.keys() or any(
-        levels[kind] not in values for kind, values in _AI_VALUES.items()
+        levels[kind] not in values or not labels[kind] or labels[kind] == "Select"
+        for kind, values in _AI_VALUES.items()
     ):
         raise ValueError("The paperback requires all three title-specific AI disclosures")
+
+
+def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) -> None:
+    """Require explicit title-specific answers and verify every control."""
+    require_disclosure(levels, labels)
     controls = {
         kind: page.locator("p[mdn-text]").filter(has_text=re.compile(f"^{field}$"))
         .locator("xpath=..").locator("[role=combobox]")
@@ -67,3 +95,67 @@ def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) 
             ).click()
         if value.inner_text().strip() != labels[kind]:
             raise RuntimeError(f"KDP did not retain the paperback AI {kind} disclosure")
+
+
+def submit_reviewed_paperback(packet, approved: dict) -> dict:
+    """Resume at pricing after KDP preview and disclosure review were saved."""
+    base = Path(packet.run_dir) / "paperback"
+    draft_id = approved["draft_id"]
+    if not re.fullmatch(r"[A-Z0-9]+", draft_id):
+        raise ValueError("Invalid KDP paperback draft ID")
+    print_files = {name: digest(base / name) for name in ("interior_print.pdf", "cover_wrap_print.pdf")}
+    if print_files != approved["print_files"]:
+        raise ValueError("Approved paperback PDFs changed")
+    checkpoint = json.loads((base / "print_checkpoint.json").read_text(encoding="utf-8"))
+    preflight = json.loads((base / "preflight.json").read_text(encoding="utf-8"))
+    if (checkpoint["outputs"] != {str(base / name): hash_ for name, hash_ in print_files.items()}
+            or any(digest(path) != hash_ for path, hash_ in checkpoint["inputs"].items())
+            or preflight["ready"] is not True or preflight["errors"]):
+        raise ValueError("The existing print checkpoint no longer passes preflight")
+    price = Decimal(str(approved["price_usd"]))
+    if price != price.quantize(Decimal("0.01")):
+        raise ValueError("Approved paperback price requires exact cents")
+    receipt = base / f"kdp-submission-{draft_id}.json"
+    marker = base / f"kdp-submission-attempt-{draft_id}.json"
+    if marker.exists() or receipt.exists():
+        raise RuntimeError("An earlier paperback submission attempt needs KDP reconciliation")
+    require_disclosure(approved["disclosure_levels"], approved["disclosure_labels"])
+
+    page_root = f"https://kdp.amazon.com/en_US/print-setup/paperback/{draft_id}"
+    context = open_session()
+    page = context.new_page()
+    try:
+        page.goto(f"{page_root}/content", wait_until="domcontentloaded")
+        _refuse_if_challenged(page)
+        require_step(page, draft_id, packet.title, "content")
+        require_saved_uploads(page, approved["isbn"], *print_files)
+        if page.get_by_text("Please preview and approve these changes", exact=False).count():
+            raise RuntimeError("KDP still requires print preview approval")
+        set_disclosure_levels(page, approved["disclosure_levels"], approved["disclosure_labels"])
+
+        page.get_by_role("button", name="Save and Continue", exact=True).click(timeout=15000)
+        page.wait_for_url(f"{page_root}/pricing**", timeout=60000)
+        _refuse_if_challenged(page)
+        require_step(page, draft_id, packet.title, "pricing")
+        minimum, cost = require_us_price(page, price)
+        field = page.get_by_label("Price for Amazon.com in USD", exact=True)
+        field.fill(f"{price:.2f}")
+        field.press("Tab")
+        if Decimal(field.input_value()) != price:
+            raise RuntimeError("KDP did not retain the approved Amazon.com paperback price")
+        publish = page.get_by_role("button", name="Publish Your Paperback Book", exact=True)
+        publish.click(trial=True, timeout=15000)
+        evidence = {"draft_id": draft_id, "isbn": approved["isbn"], "price_usd": str(price),
+                    "minimum_usd": str(minimum), "print_cost_usd": str(cost), "print_files": print_files}
+        with marker.open("x", encoding="utf-8") as stream:
+            json.dump(evidence, stream)
+        publish.click(timeout=15000)
+        acknowledgement = page.get_by_text(re.compile(r"your paperback (book )?has been submitted", re.I))
+        acknowledgement.first.wait_for(timeout=30000)
+        evidence["acknowledgement"] = acknowledgement.first.inner_text()
+        with receipt.open("x", encoding="utf-8") as stream:
+            json.dump(evidence, stream, indent=2)
+        return {**evidence, "receipt": str(receipt)}
+    finally:
+        page.close()
+        close_session(context)
