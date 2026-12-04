@@ -229,7 +229,10 @@ def require_same_draft(saved, candidate, account):
 def uploaded_file_pattern(url, filename):
     identifier = urlsplit(url).fragment.split('/', 2)[1].split(';', 1)[0]
     renamed = identifier + Path(filename).suffix
-    return re.compile(r'^(?:' + re.escape(filename) + '|' + re.escape(renamed) + r')$')
+    names = [filename, renamed]
+    if Path(filename).suffix.lower() in {'.jpg', '.jpeg', '.png', '.tiff'}:
+        names.append(identifier + '_frontcover' + Path(filename).suffix)
+    return re.compile(r'^(?:' + '|'.join(map(re.escape, names)) + r')$')
 
 
 def prepare_google_draft(task, result, path, approval, lease_dir):
@@ -251,13 +254,21 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
             browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
             if len(browser.contexts) != 1:
                 raise PermissionError("Expected one dedicated Google context")
-            active = next((p for p in browser.contexts[0].pages if p.url == result.get('content_url')), None)
+            prefix = (result.get('draft_url') or '').split('/info/', 1)[0]
+            active = next((p for p in reversed(browser.contexts[0].pages) if prefix and p.url.startswith(prefix + '/')), None)
             if active:
                 uploading = 'Upload content and cover' in active.locator('body').inner_text()
                 if uploading and not active.get_by_role('button', name='Upload a file', exact=True).is_visible():
-                    result.update(status='awaiting_content_processing', reason='Google upload is still processing; existing tab retained, no duplicate upload')
-                    result['form_snapshot'] = active.locator('body').aria_snapshot()
-                    return
+                    pending = result.get('pending_upload')
+                    receipt = active.get_by_role('link', name=uploaded_file_pattern(result['draft_url'], Path(pending['path']).name), include_hidden=True) if pending else None
+                    if receipt is not None and receipt.count():
+                        active.get_by_role('button', name='Close', exact=True).click()
+                        active.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=10000)
+                        result.pop('pending_upload', None)
+                    else:
+                        result.update(status='awaiting_content_processing', reason='Google upload is still processing; existing tab retained, no duplicate upload')
+                        result['form_snapshot'] = active.locator('body').aria_snapshot()
+                        return
             page = active or browser.contexts[0].new_page()
             try:
                 home = f"https://play.google.com/books/publish/a/{task['account']}"
@@ -341,7 +352,7 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                 page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
                 for artifact in result['artifacts']:
                     filename = Path(artifact['path']).name
-                    file_link = page.get_by_role('link', name=uploaded_file_pattern(result['draft_url'], filename)).first
+                    file_link = page.get_by_role('link', name=uploaded_file_pattern(result['draft_url'], filename), include_hidden=True).first
                     if file_link.count():
                         if result.get('pending_upload', {}).get('sha256') == artifact['sha256']:
                             result.pop('pending_upload', None)
@@ -358,16 +369,48 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     result.update(status='awaiting_content_processing', reason='Google is processing the existing book upload')
                     write_checkpoint(path, result)
                     chooser.value.set_files(artifact['path'])
-                    page.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=180000)
-                    file_link.wait_for(timeout=60000)
+                    file_link.wait_for(state='attached', timeout=180000)
+                    if not page.get_by_role('button', name='Upload a file', exact=True).is_visible():
+                        page.get_by_role('button', name='Close', exact=True).click()
+                    page.get_by_role('button', name='Upload a file', exact=True).wait_for(timeout=10000)
                     result.pop('pending_upload', None)
                     write_checkpoint(path, result)
-                pricing_url = page.get_by_role('link', name='Pricing', exact=True).get_attribute('href')
+                pricing_url = page.get_by_role('link', name=re.compile(r'^Pricing(?: \(.*\))?$')).get_attribute('href')
                 page.goto(require_same_draft(result['draft_url'], urljoin(page.url, pricing_url), task['account']), wait_until='domcontentloaded')
                 page.get_by_role('link', name=re.compile('^Pricing')).wait_for(timeout=15000)
                 page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
+                page.get_by_role('combobox', name='Currency', exact=True).click()
+                page.get_by_role('option', name=approval.payload['currency'], exact=True).click()
+                page.get_by_role('textbox', name='Amount', exact=True).fill(approval.payload['price'])
+                from playwright.sync_api import expect
+                expect(page.get_by_role('combobox', name='Territories', exact=True)).to_contain_text(approval.payload['territories'])
+                save = page.get_by_role('button', name='Save', exact=True)
+                if save.is_enabled():
+                    save.click()
+                    expect(save).to_be_disabled(timeout=15000)
+                    page.wait_for_timeout(1500)
+                page.reload(wait_until='domcontentloaded')
+                expect(page.get_by_role('textbox', name='Amount', exact=True)).to_have_value(approval.payload['price'], timeout=15000)
+                expect(page.get_by_role('combobox', name='Currency', exact=True)).to_contain_text(approval.payload['currency'])
+                review_url = page.get_by_role('link', name=re.compile(r'^Review(?: \(.*\))?$')).get_attribute('href')
+                page.goto(require_same_draft(result['draft_url'], urljoin(page.url, review_url), task['account']), wait_until='domcontentloaded')
+                page.get_by_role('link', name=re.compile('^Review')).wait_for(timeout=15000)
+                page.get_by_role('progressbar').wait_for(state='hidden', timeout=15000)
+                require_approval(approval, task)
+                for label in ('title ' + task['title'], 'author ' + metadata['author'],
+                              'genres ' + primary_genre(metadata),
+                              'content ' + urlsplit(result['draft_url']).fragment.split('/', 2)[1].split(';', 1)[0] + '.epub'):
+                    page.get_by_role('link', name=label, exact=True).wait_for(timeout=10000)
+                if approval.payload['currency'] != 'USD' or approval.payload['territories'] != 'WORLD':
+                    raise ValueError('Final review adapter currently requires USD and WORLD approval')
+                page.get_by_role('link', name=re.compile(r'^USD \$' + re.escape(approval.payload['price']) + r' Worldwide \([0-9]+ countries\)$')).wait_for(timeout=10000)
+                if not result.get('submission_intent'):
+                    result['submission_intent'] = datetime.now(timezone.utc).isoformat()
+                    write_checkpoint(path, result)
+                    page.get_by_role('button', name='Publish', exact=True).click()
+                    page.get_by_role('button', name='Publish', exact=True).wait_for(state='hidden', timeout=20000)
                 result['form_snapshot'] = page.locator('body').aria_snapshot()
-                result.update(status="content_uploaded", reason="Metadata and files uploaded; provider processing, pricing and release pending")
+                result.update(status="awaiting_publication_verification", reason="Google Publish requested; provider publication receipt must be verified")
                 result['provider_form_text'] = page.locator('body').inner_text()[:12000]
                 page.screenshot(path=str(path.with_suffix(".png")), full_page=True)
             except Exception:
@@ -409,7 +452,7 @@ def run(job, task, data_dir, *, browser_authorized):
     if path.exists():
         previous = read(path)
         require_resume_checkpoint(previous, job["id"], task, task["business_date"])
-        result.update({key: previous[key] for key in ("draft_url", "creation_intent", "content_url", "pending_upload") if key in previous})
+        result.update({key: previous[key] for key in ("draft_url", "creation_intent", "content_url", "pending_upload", "submission_intent") if key in previous})
     try:
         result["artifacts"] = preflight_files(task)
         if browser_authorized:
