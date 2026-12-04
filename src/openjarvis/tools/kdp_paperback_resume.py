@@ -17,6 +17,7 @@ from openjarvis.tools.kdp_browser_publisher import (
 from openjarvis.tools.kdp_print_checkpoint import digest
 
 _DISCLOSURE_FIELDS = {"text": "Texts", "images": "Images", "translations": "Translations"}
+_TOOL_PROMPTS = {"text": "ChatGPT", "images": "DALL-E", "translations": "Google Translate"}
 
 
 def approved_recovery(approval_id: str, task: dict) -> dict:
@@ -173,6 +174,16 @@ def wait_for_reviewed_preview(page, preview: dict) -> None:
         )
 
 
+def set_disclosure_tools(page, levels: dict, tools: dict) -> None:
+    required = {kind for kind, level in levels.items() if level != "NONE"}
+    if tools.keys() != required or any(not isinstance(tool, str) or not tool.strip() for tool in tools.values()):
+        raise ValueError("Title-specific generation tools are required for every AI-generated category")
+    for kind, tool in tools.items():
+        field = page.get_by_placeholder(f"e.g. {_TOOL_PROMPTS[kind]}", exact=True)
+        field.fill(tool, timeout=10000)
+        expect(field).to_have_value(tool)
+
+
 def submit_reviewed_paperback(packet, approved: dict) -> dict:
     """Resume at pricing after KDP preview and disclosure review were saved."""
     base = Path(packet.run_dir) / "paperback"
@@ -196,6 +207,11 @@ def submit_reviewed_paperback(packet, approved: dict) -> dict:
     if marker.exists() or receipt.exists():
         raise RuntimeError("An earlier paperback submission attempt needs KDP reconciliation")
     require_disclosure(approved["disclosure_levels"], approved["disclosure_labels"])
+    provenance_path = base / "kdp-disclosure-provenance.json"
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    if (provenance["draft_id"] != draft_id or provenance["print_files"] != print_files
+            or not provenance["sources"]):
+        raise ValueError("Generation tool provenance does not cover this paperback checkpoint")
 
     page_root = f"https://kdp.amazon.com/en_US/print-setup/paperback/{draft_id}"
     context = open_session()
@@ -218,6 +234,7 @@ def submit_reviewed_paperback(packet, approved: dict) -> dict:
             if preview_pending.count():
                 raise RuntimeError("KDP did not retain print preview approval")
         set_disclosure_levels(page, approved["disclosure_levels"], approved["disclosure_labels"])
+        set_disclosure_tools(page, approved["disclosure_levels"], provenance["tools"])
 
         page.get_by_role("button", name="Save and Continue", exact=True).click(timeout=15000)
         page.wait_for_url(f"{page_root}/pricing**", timeout=60000)
@@ -232,7 +249,8 @@ def submit_reviewed_paperback(packet, approved: dict) -> dict:
         publish = page.get_by_role("button", name="Publish Your Paperback Book", exact=True)
         publish.click(trial=True, timeout=15000)
         evidence = {"draft_id": draft_id, "isbn": approved["isbn"], "price_usd": str(price),
-                    "minimum_usd": str(minimum), "print_cost_usd": str(cost), "print_files": print_files}
+                    "minimum_usd": str(minimum), "print_cost_usd": str(cost), "print_files": print_files,
+                    "disclosure_provenance_sha256": digest(provenance_path)}
         with marker.open("x", encoding="utf-8") as stream:
             json.dump(evidence, stream)
         publish.click(timeout=15000)
