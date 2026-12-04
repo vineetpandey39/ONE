@@ -80,3 +80,21 @@ def resume_due(connect, now=None):
             db.execute("UPDATE jobs SET status='queued',resume_count=COALESCE(resume_count,0)+1 "
                        "WHERE id=? AND status='awaiting_provider'", (row["id"],))
         db.commit()
+
+
+def reserve_observer(job_id):
+    from openjarvis.one_agents import runtime
+    from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+    job = runtime.get_job(job_id)
+    if not job or job['agent_id'] != 'googlebooks' or job['status'] not in {'failed', 'blocked'}:
+        raise ValueError('Expected a stopped Google observer')
+    task = json.loads(job['task'])
+    if task.get('phase') != 'observe_submission' or not task.get('source_job_id'):
+        raise ValueError('Only read-only observation can be resumed here')
+    with external_repair_guard(runtime._connect, job), closing(runtime._connect()) as db, db:
+        changed = db.execute("UPDATE jobs SET status='reserved',error='',resume_count=resume_count+1 "
+                             "WHERE id=? AND status=? AND resume_count=?",
+                             (job_id, job['status'], job['resume_count']))
+        if changed.rowcount != 1:
+            raise RuntimeError('Observer changed during reservation')
+    return job_id

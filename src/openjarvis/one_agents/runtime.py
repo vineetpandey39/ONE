@@ -5054,6 +5054,17 @@ def _run_platform_publisher(job: dict[str, Any]) -> dict[str, Any]:
     authorized = (floors_bridge.needs_approval(job['agent_id'], 'read_store_listing_state') is False
                   and browser_allowed(agent))
     result = run(job, _json_task(job), _db_path().parent, get_job, authorized)
+    source_id = result.get('source_job_id')
+    if source_id and result.get('exact_title_verified'):
+        with _connect() as db:
+            source = db.execute("SELECT result FROM jobs WHERE id=? AND agent_id='imprimatur' "
+                                "AND status IN ('blocked','awaiting_login')", (source_id,)).fetchone()
+            if source:
+                receipt = json.loads(source['result'])
+                receipt['transferred_to'] = job['id']
+                receipt['handoff_completed'] = True
+                db.execute("UPDATE jobs SET status='completed',result=?,error='' WHERE id=? "
+                           "AND status IN ('blocked','awaiting_login')", (json.dumps(receipt), source_id))
     _publishing_event(job, agent=job['agent_id'].upper(), event_type='platform_checkpoint',
                       stage=result['status'], summary=result['reason'],
                       details={'owner': job['agent_id'], 'checkpoint': result.get('checkpoint')},
@@ -13068,7 +13079,7 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     if "error" in outcome:
         trace = str(outcome.get("traceback") or "").strip()
         agent_id = str(job.get("agent_id") or "").lower()
-        if agent_id in {"hermes", "biblos", "scribe", "imprimatur", "mercury", "leda", "metron", "peitho"}:
+        if agent_id in {"hermes", "biblos", "scribe", "imprimatur", "mercury", "leda", "metron", "peitho", "googlebooks", "applebooks", "kobobooks", "directbooks", "nookbooks", "librarybooks"}:
             _publishing_event(
                 job, agent=agent_id.upper(), event_type="execution_failed",
                 stage="worker", summary=f"{agent_id.upper()} execution failed",
