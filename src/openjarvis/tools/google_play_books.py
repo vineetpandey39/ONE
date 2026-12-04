@@ -1,4 +1,4 @@
-﻿"""Account-bound Google Play Books pilot checkpoints and preflight."""
+"""Account-bound Google Play Books pilot checkpoints and preflight."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,13 +10,11 @@ from zipfile import ZipFile
 
 from openjarvis.tools.kdp_print_checkpoint import digest
 
-ACCOUNT = "1047521092152152000"
 CDP = "http://127.0.0.1:9332"
-HOME = f"https://play.google.com/books/publish/a/{ACCOUNT}"
 WORKFLOW = "google_play_books"
 PHASE = "pilot_preflight"
 IST = timezone(timedelta(hours=5, minutes=30))
-PROFILE = Path(r"C:\Users\pc\.lao\browser-sessions\google-play-books")
+PROFILE = Path.home() / ".lao" / "browser-sessions" / "google-play-books"
 
 
 class LoginRequired(Exception):
@@ -27,12 +25,12 @@ def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def require_account(url):
+def require_account(url, account):
     parsed = urlsplit(url)
     if parsed.hostname == "accounts.google.com":
         raise LoginRequired("Sign into the dedicated Google Play Books profile")
     if (parsed.scheme, parsed.netloc, parsed.path.rstrip("/")) != (
-        "https", "play.google.com", f"/books/publish/a/{ACCOUNT}"
+        "https", "play.google.com", f"/books/publish/a/{account}"
     ):
         raise PermissionError("Expected the exact Google Partner Center account")
 
@@ -142,7 +140,9 @@ def probe(task, lease_dir):
     from openjarvis.one_agents.youtube_production import resource_lease
     from openjarvis.tools.kdp_browser_publisher import _cdp_profile_owner
 
-    with resource_lease(lease_dir, f"google-play-books-{ACCOUNT}"):
+    account = task["account"]
+    home = f"https://play.google.com/books/publish/a/{account}"
+    with resource_lease(lease_dir, f"google-play-books-{account}"):
         require_profile(_cdp_profile_owner(CDP))
         with sync_playwright() as playwright:
             browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
@@ -150,41 +150,45 @@ def probe(task, lease_dir):
                 raise PermissionError("The dedicated CDP session does not have exactly one context")
             page = browser.contexts[0].new_page()
             try:
-                page.goto(HOME + "#list", wait_until="domcontentloaded", timeout=12000)
-                require_account(page.url)
+                page.goto(home + "#list", wait_until="domcontentloaded", timeout=12000)
+                require_account(page.url, account)
                 page.get_by_text("Add book", exact=True).wait_for(timeout=10000)
-                require_account(page.url)
+                require_account(page.url, account)
                 catalog = catalogue_status(page.locator("body").inner_text(), task["title"])
                 page.get_by_text("Payment center", exact=True).click(timeout=8000)
                 page.get_by_text("PAYMENT PROFILES", exact=True).first.wait_for(timeout=10000)
-                require_account(page.url)
+                require_account(page.url, account)
                 payment = page.get_by_role("table").filter(has_text="PAYMENTS PROFILE ID")
                 payment_rows = payment.get_by_role("row").all() if payment.count() == 1 else []
                 has_profile = (any(row.get_by_role("cell").count() >= 5 for row in payment_rows)
                                if payment_rows else None)
-                return {"account": ACCOUNT, "catalogue": catalog, "payment_profile_row": has_profile,
+                return {"account": account, "catalogue": catalog, "payment_profile_row": has_profile,
                         "account_ready": False}
             finally:
                 page.close()
 
 
-def checkpoint_path(task):
-    return Path(task["run_dir"]) / "google-play-books-preflight.json"
+def checkpoint_path(data_dir, job_id):
+    if not re.fullmatch(r"imprimatur-[a-f0-9]{12}", job_id):
+        raise ValueError("Expected an IMPRIMATUR job ID")
+    return Path(data_dir) / "google-play-books" / (job_id + ".json")
 
 
-def run(job, task, lease_dir):
+def run(job, task, data_dir, *, browser_authorized):
     from openjarvis.tools.approval_store import ApprovalStore
 
-    if task.get("account") != ACCOUNT:
+    if not re.fullmatch(r"[0-9]{19}", str(task.get("account", ""))):
         raise PermissionError("Task names another Google Partner Center account")
     result = {key: task[key] for key in ("run_dir", "title", "ebook_asin", "business_date", "account")}
     result.update(job_id=job["id"], phase=PHASE, observed_at=datetime.now(timezone.utc).isoformat())
-    path = checkpoint_path(task)
+    path = checkpoint_path(data_dir, job["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and read(path).get("job_id") != job["id"]:
         raise ValueError("A different Google job already owns the title checkpoint")
     try:
         result["artifacts"] = preflight_files(task)
-        result.update(probe(task, lease_dir))
+        if browser_authorized:
+            result.update(probe(task, Path(data_dir) / "resource-leases"))
         with closing(ApprovalStore()) as approvals:
             for approval in approvals.list_approved():
                 try:
@@ -195,9 +199,13 @@ def run(job, task, lease_dir):
                 break
         if "approval_id" not in result:
             result["approval_blocker"] = "Exact Google ebook release, rights, price and territories require owner approval"
-        result["status"], result["reason"] = preflight_status(
-            result["catalogue"], result["payment_profile_row"], result["account_ready"], "approval_id" in result
-        )
+        if browser_authorized:
+            result["status"], result["reason"] = preflight_status(
+                result["catalogue"], result["payment_profile_row"], result["account_ready"], "approval_id" in result
+            )
+        else:
+            result.update(status="awaiting_capability_approval",
+                          reason="IMPRIMATUR is not authorized for play.google.com")
     except LoginRequired as exc:
         result.update(status="awaiting_login", reason=str(exc))
     except (PermissionError, ValueError) as exc:
@@ -221,7 +229,7 @@ def reserve_resume(job_id):
     task = json.loads(job["task"])
     if task.get("workflow") != WORKFLOW or task.get("phase") != PHASE:
         raise ValueError("The job does not belong to the Google Play Books pilot")
-    if read(checkpoint_path(task)).get("job_id") != job_id:
+    if read(checkpoint_path(runtime._db_path().parent, job_id)).get("job_id") != job_id:
         raise ValueError("The checkpoint does not belong to the requested job")
     with external_repair_guard(runtime._connect, job), closing(runtime._connect()) as db, db:
         changed = db.execute(

@@ -3731,15 +3731,15 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
     except (json.JSONDecodeError, TypeError):
         portfolio_payload = {}
     if portfolio_payload.get("workflow") == "google_play_books":
-        from openjarvis.tools.google_play_books import ACCOUNT, IST, PHASE
+        from openjarvis.tools.google_play_books import IST, PHASE
 
-        if (portfolio_payload.get("phase") != PHASE or portfolio_payload.get("account") != ACCOUNT
+        if (portfolio_payload.get("phase") != PHASE or not re.fullmatch(r"[0-9]{19}", str(portfolio_payload.get("account", "")))
                 or portfolio_payload.get("business_date") != datetime.now(IST).date().isoformat()):
             raise ValueError("Expected today's exact Google Play Books pilot")
         child_payload = {**portfolio_payload, "parent_job_id": job["id"]}
         child = enqueue_job(
             "imprimatur", json.dumps(child_payload, sort_keys=True), mode="execute", reserved=True,
-            dedupe_key=f"google-play-books:{ACCOUNT}:{portfolio_payload['ebook_asin']}:preflight",
+            dedupe_key=f"google-play-books:{portfolio_payload['account']}:{portfolio_payload['ebook_asin']}:preflight",
         )
         return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]}}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "commission":
@@ -5047,7 +5047,11 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Unknown Google Play Books phase")
         if floors_bridge.needs_approval("imprimatur", "read_store_listing_state") is not False:
             return {"_blocked": True, "reason": "Store listing read capability could not be verified"}
-        result = run(job, payload, _db_path().parent / "resource-leases")
+        registry = floors_bridge.registry()
+        agent = registry.agent("imprimatur") if registry else {}
+        access = agent.get("capabilities", {}).get("network_access", {})
+        result = run(job, payload, _db_path().parent,
+                     browser_authorized="play.google.com" in access.get("allowed_hosts", ()))
         _publishing_event(
             job, agent="IMPRIMATUR", event_type="google_play_preflight",
             stage=result["status"], summary=result["reason"],
