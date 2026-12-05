@@ -40,6 +40,19 @@ def audit_preview(master, reference, capture, target, geometry):
     video.release()
     if not refs:raise ValueError('No visual reference frames')
     refs=np.stack(refs);video=cv2.VideoCapture(str(capture));rows=[]
+    # Container seeks can land on a neighbouring decoded frame. Preserve the
+    # actual decoded frame times, as in the proven pilot checker. Retain only
+    # small crop vectors rather than gigabytes of full phone frames.
+    captured=[];captured_times=[]
+    while True:
+        ok,f=video.read()
+        if not ok:break
+        scale=f.shape[1]/1080;offset=geometry.get('phone_video_top',90)
+        sample=f[round((offset+y1)*scale):round((offset+y2)*scale),round(x1*scale):round(x2*scale)]
+        captured.append(vector(sample));captured_times.append(video.get(cv2.CAP_PROP_POS_MSEC)/1000)
+    video.release()
+    if not captured:return evaluate([],target)
+    captured_times=np.asarray(captured_times)
     sums=np.concatenate(([0.],np.cumsum(x.astype(float))))
     squares=np.concatenate(([0.],np.cumsum(x.astype(float)**2)))
     for at in np.arange(0,max(0,len(y)/sr-1.5),1.):
@@ -50,12 +63,8 @@ def audit_preview(master, reference, capture, target, geometry):
         where=int(np.argmax(scores));audio_score=float(scores[where])
         if audio_score<.8:continue
         timestamp=float(at)+co+.75
-        video.set(cv2.CAP_PROP_POS_MSEC,timestamp*1000);ok,f=video.read()
-        if not ok:continue
-        scale=f.shape[1]/1080;offset=geometry.get('phone_video_top',90)
-        sample=f[round((offset+y1)*scale):round((offset+y2)*scale),round(x1*scale):round(x2*scale)]
-        visual=refs@vector(sample);idx=int(visual.argmax())
+        capture_index=int(np.argmin(np.abs(captured_times-timestamp)))
+        visual=refs@captured[capture_index];idx=int(visual.argmax())
         rows.append({'capture_time':timestamp,'visual_correlation':float(visual[idx]),
                      'audio_correlation':audio_score,'excerpt':where/sr+ro+.75-times[idx]})
-    video.release()
     return evaluate(rows,target)
