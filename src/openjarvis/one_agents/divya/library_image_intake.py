@@ -29,7 +29,7 @@ def scan(root, expected_count=16, planned=()):
                 if image.format!='PNG':raise ValueError('File content is not PNG')
                 width,height=image.size;image.load()
             if width<720 or height<1280:raise ValueError('Portrait resolution below 720x1280')
-            if abs(width/height-9/16)>.035:raise ValueError('Image is not a portrait 9:16 composition')
+            if height<=width:raise ValueError('Image is not a portrait composition')
             if digest(path)!=sha:
                 pending.append({'image':name,'reason':'file changed during intake'});continue
             if sha in hashes:raise ValueError('Duplicate image content is not a distinct scene')
