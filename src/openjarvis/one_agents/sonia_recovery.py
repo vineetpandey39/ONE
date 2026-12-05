@@ -76,3 +76,56 @@ def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str):
                 }), mode=previous["mode"], tier=previous["tier"], reserved=True,
                 dedupe_key=f"sonia-reviewed-research-resume:{job_id}",
             )
+
+
+def release_reviewed_render(job_id: str, review_path: Path, review_sha256: str):
+    """Continue a held scheduled master through the normal HELIOS report."""
+    from . import runtime, travel_editorial, yatra_obs
+
+    held = runtime.get_job(job_id)
+    if not held or (held["agent_id"], held["mode"], held["status"]) != ("yatra", "execute", "completed"):
+        raise ValueError("Expected a completed YATRA render")
+    task, result = json.loads(held["task"]), json.loads(held["result"])
+    if (task.get("stage") != "render" or task.get("hold_for_editorial_qc") is not True
+            or result.get("status") != "awaiting_editorial_qc" or result.get("handed_to")
+            or not result["cut"]["qc"]["ok"] or result.get("published") is not False):
+        raise ValueError("Expected a technically verified master on editorial hold")
+    origin = scheduled_origin(runtime, task["origin_job"])
+    checkpoint = task["checkpoint"]
+    root = (runtime._YATRA_ASSET_ROOT / result["asset_folder"]).resolve()
+    root.relative_to(runtime._YATRA_ASSET_ROOT.resolve())
+    master = root / "edit/master.mp4"
+    raw = review_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != review_sha256:
+        raise ValueError("Editorial review hash changed")
+    review = json.loads(raw)
+    digest = result["master_sha256"]
+    if (review.get("decision") != "release_to_private_packaging"
+            or review.get("render_job") != job_id or review.get("master_sha256") != digest
+            or not review.get("findings") or result["lao_job"] != checkpoint
+            or Path(result["cut"]["master"]).resolve() != master):
+        raise ValueError("Editorial review is not bound to this held master")
+    with helios_repair_coordination.external_repair_guard(runtime._connect, held):
+        if travel_editorial.digest(master) != digest:
+            raise ValueError("Rendered master hash changed")
+        preview = travel_editorial.visual_handoff(root, digest)
+        if travel_editorial.digest(preview["receipt"]) != review["visual_review_sha256"]:
+            raise ValueError("Encoded evidence review hash changed")
+        visuals_path = Path(task["visuals_receipt"])
+        visuals = yatra_obs.validate_visuals_receipt(visuals_path, checkpoint=checkpoint, asset_root=root)
+        capture = yatra_obs.validate_capture_receipt(
+            Path(task["oculus_receipt"]), checkpoint=checkpoint, asset_root=root, visuals_receipt=visuals_path)
+        context = visuals["context"]
+        if context["origin_job"] != origin["id"]:
+            raise ValueError("Visual receipts belong to another commission")
+        payload = {
+            "brand": "sonia_travel_vlogs", "worker": "yatra", "format": "travel_video_production",
+            "title": context["video_title"], "published": False, "output": f"LAO job {checkpoint}",
+            "lao_job": checkpoint, "asset_folder": result["asset_folder"], "master_sha256": digest,
+            "origin_job": origin["id"], "render_job": job_id, "visual_review": preview, "cut": result["cut"],
+            "editorial_review": {"path": str(review_path.resolve()), "sha256": review_sha256},
+            "captures": capture,
+            **{key: context.get(key) for key in ("opening_map", "footage", "obs_plan", "narration", "music")},
+        }
+        return runtime.enqueue_job("helios", json.dumps(payload), mode="report", tier="fast",
+                                   dedupe_key=runtime._travel_handoff_key(payload, "helios-report"))
