@@ -10728,11 +10728,12 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     """
     kairos = floors_bridge.load("floor_04_media", "kairos_agent")
     checkpoint_rows = None
+    recovered_copy = ""
     payload = _json_task(job)
     if payload.get("evidence_checkpoint"):
         from .kairos_recovery import load_reserved_evidence
 
-        job, checkpoint_rows = load_reserved_evidence(job)
+        job, checkpoint_rows, recovered_copy = load_reserved_evidence(job)
     if kairos is None:
         return _local_plan(job)
     media = floors_bridge.load("floor_04_media", "aibyvineet_publish")
@@ -10804,6 +10805,8 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     if checkpoint_rows is not None:
         ports["collect"] = lambda _query: {"eligible": checkpoint_rows}
         ports["require_generated_visuals"] = True
+    if recovered_copy:
+        ports["chatgpt"] = lambda _prompt: (recovered_copy, "Recovered from the completed LAO copy job")
     return kairos.run(job, kairos.Ports(**ports))
 
 

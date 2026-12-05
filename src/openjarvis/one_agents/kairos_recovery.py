@@ -11,6 +11,7 @@ from . import floors_bridge, helios_repair_coordination as coordination, runtime
 
 TRIGGER = "daily-aibyvineet-carousel"
 IST = timezone(timedelta(hours=5, minutes=30))
+ORPHAN = "Orphaned by a restart before it recorded an external job."
 
 
 def _digest(data: bytes) -> str:
@@ -26,9 +27,11 @@ def _original(job_id: str, seen: frozenset[str] = frozenset()) -> tuple[dict, di
     task = json.loads(previous["task"])
     result = json.loads(previous.get("result") or "{}")
     parent_id = task.get("recovery_of")
+    orphan = bool(parent_id and previous["status"] == "failed"
+                  and (previous.get("error") or "").startswith(ORPHAN) and not result)
     expected_error = "no_usable_copy" if parent_id else "evidence_insufficient"
     if (previous["mode"] != "execute" or task["brand"] != "aibyvineet"
-            or result.get("error") != expected_error or result.get("published") is not False
+            or (not orphan and (result.get("error") != expected_error or result.get("published") is not False))
             or previous.get("external_job") or result.get("run_dir")):
         raise ValueError("KAIROS recovery requires a stop before rendering or publication")
     if datetime.fromisoformat(previous["created_at"]).astimezone(IST).date() != datetime.now(IST).date():
@@ -47,6 +50,10 @@ def _original(job_id: str, seen: frozenset[str] = frozenset()) -> tuple[dict, di
             reservation = db.execute("SELECT job_id FROM handoff_keys WHERE key=?", (key,)).fetchone()
         if reservation is None or reservation["job_id"] != job_id:
             raise ValueError("KAIROS copy failure has no bound reservation")
+        if orphan:
+            if any(outputs.glob(f"{job_id}-*")):
+                raise ValueError("Orphaned KAIROS already has local production artifacts")
+            return previous, original
         rejected = outputs / f"{job_id}-rejected" / "copy_candidates.json"
         if (Path(result.get("copy_candidates") or "").resolve() != rejected.resolve()
                 or not rejected.is_file()
@@ -103,6 +110,29 @@ def _checkpoint(previous: dict, path: str, sha256: str) -> tuple[str, list[dict]
     return pillar, rows
 
 
+def _recover_copy(previous: dict, path: str, sha256: str, pillar: str, rows: list[dict]) -> str:
+    if not (previous.get("error") or "").startswith(ORPHAN):
+        return ""
+    raw = Path(path).read_bytes()
+    if _digest(raw) != sha256:
+        raise ValueError("KAIROS checkpoint hash mismatch")
+    saved = json.loads(raw)
+    task = json.loads(previous["task"])
+    parent = runtime.get_job(task["recovery_of"])
+    old_pillar, old_rows = _checkpoint(parent, task["evidence_checkpoint"], task["checkpoint_sha256"])
+    copy = saved.get("completed_copy") or {}
+    if (pillar != old_pillar or rows != old_rows or copy.get("status") != "Successful"
+            or not copy.get("id") or not copy.get("raw")
+            or not datetime.fromisoformat(previous["created_at"]) <= datetime.fromisoformat(copy["created_at"])
+            <= datetime.fromisoformat(copy["finished_at"]) <= datetime.fromisoformat(previous["updated_at"])):
+        raise ValueError("KAIROS orphan recovery requires completed LAO copy against the same evidence")
+    evidence = floors_bridge.load("floor_04_media", "aibyvineet_evidence")
+    carousel = floors_bridge.load("floor_04_media", "aibyvineet_carousel")
+    items = evidence.verify({"eligible": rows}, pillar)["items"]
+    carousel.select({"chatgpt": copy["raw"]}, items, pillar)
+    return copy["raw"]
+
+
 def resume_evidence_job(job_id: str, *, checkpoint: str, sha256: str) -> dict:
     """Reserve the concrete replacement through IRIS and preserve the old row."""
     previous, original = _original(job_id)
@@ -110,7 +140,8 @@ def resume_evidence_job(job_id: str, *, checkpoint: str, sha256: str) -> dict:
     if json.loads(previous["task"]).get("checkpoint_sha256") == sha256:
         raise ValueError("KAIROS copy recovery requires a revised checkpoint")
     with coordination.external_repair_guard(runtime._connect, previous):
-        _checkpoint(previous, checkpoint, sha256)
+        pillar, rows = _checkpoint(previous, checkpoint, sha256)
+        _recover_copy(previous, checkpoint, sha256, pillar, rows)
         with runtime._connect() as db:
             replacement = db.execute(
                 "SELECT job_id FROM handoff_keys WHERE key LIKE ? LIMIT 1",
@@ -142,7 +173,7 @@ def resume_evidence_job(job_id: str, *, checkpoint: str, sha256: str) -> dict:
             )
 
 
-def load_reserved_evidence(job: dict) -> tuple[dict, list[dict]]:
+def load_reserved_evidence(job: dict) -> tuple[dict, list[dict], str]:
     task = json.loads(job["task"])
     reference = {key: task.pop(key) for key in
                  ("recovery_of", "evidence_checkpoint", "checkpoint_sha256")}
@@ -155,9 +186,10 @@ def load_reserved_evidence(job: dict) -> tuple[dict, list[dict]]:
     if reservation is None or reservation["job_id"] != job["id"]:
         raise ValueError("KAIROS recovery has no bound reservation")
     pillar, rows = _checkpoint(previous, reference["evidence_checkpoint"], reference["checkpoint_sha256"])
+    copy = _recover_copy(previous, reference["evidence_checkpoint"], reference["checkpoint_sha256"], pillar, rows)
     # Preserve the stored original brief. Supply its IRIS-approved revision
     # to the worker as a bounded list of the exact verified source URLs.
     task["pillar"] = pillar
     task["angle"] = ("Use ONLY these source-verified items from the last 24 hours.\n"
                      + "\n".join(f"URL: {row['source_url']}" for row in rows))
-    return {**job, "task": json.dumps(task)}, rows
+    return {**job, "task": json.dumps(task)}, rows, copy
