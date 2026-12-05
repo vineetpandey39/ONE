@@ -36,6 +36,7 @@ def _run_local(job):
     allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
     allowed['echo'].add('library_seo_verify')
+    allowed['echo'].update({'meta_crosspost_daily','meta_crosspost_status'})
     allowed['raag'].update({'lyric_audit','songwriting_audit'})
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
@@ -77,6 +78,16 @@ def _run_local(job):
             config=read(root/'config.json')
             result=images(root,config,mission,payload.get('limit'))
             write(root/'runtime/image-preproduction.json',result)
+        elif action in {'meta_crosspost_daily','meta_crosspost_status'}:
+            from . import crosspost
+            home=Path(payload.get('home',crosspost.DEFAULT_HOME)).resolve()
+            if home!=crosspost.DEFAULT_HOME.resolve():
+                raise ValueError('Shloka social outbox must use its dedicated production home')
+            outputs=Path(payload.get('outputs',root.parent)).resolve()
+            if outputs!=root.parent:
+                raise ValueError('Social daily ingestion must remain in this Shloka outputs workspace')
+            result=(crosspost.daily(home,outputs,publish_authorized=payload.get('publish_authorized') is True)
+                    if action=='meta_crosspost_daily' else crosspost.status(home))
         elif action=='library_image_intake':
             from .library_image_intake import intake
             result=intake(root,job=job,max_wait_seconds=payload.get('max_wait_seconds',1200))
@@ -142,7 +153,8 @@ def _run_local(job):
                 if not p.is_relative_to(root) or digest(p)!=item['sha256'] or item['full_decode']!='PASS':
                     raise Blocked('Render missing, changed, outside mission, or QA failed')
             result={'status':'REVIEW_READY','files':[i['path'] for i in qa['outputs']], 'pronunciation_review':qa.get('listening_review'),'qa':str(root/'edit/unbranded/qa.json')}
-        result.update(agent=agent.upper(),brand=BRAND,channel_id=CHANNEL,cost_usd=0,additional_music_credits=0,published=False)
+        did_publish=bool(result.get('published')) if action=='meta_crosspost_daily' else False
+        result.update(agent=agent.upper(),brand=BRAND,channel_id=CHANNEL,cost_usd=0,additional_music_credits=0,published=did_publish)
         write(root/f'runtime/floor12-{agent}-{action}.json',result)
         return result
 
@@ -268,7 +280,7 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
-    seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo',
+    seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'lyric_audit':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
                   'finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',

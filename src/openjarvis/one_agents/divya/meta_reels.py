@@ -73,6 +73,26 @@ class ReelAdapter:
     def _call(self,method,path,**kwargs):
         return self.graph.request(method,self.base+'/'+path,self.account.token,**kwargs)
 
+    def reconcile(self,item,checkpoint,persist):
+        """Read only. Never resend publish while investigating a lost response."""
+        state=dict(checkpoint);remote=state.get('remote_id')
+        if not remote:return {'status':'UNKNOWN','reason':'No remote id; manual creation reconciliation required'}
+        if self.platform=='facebook':
+            response=self._call('GET',remote,params={'fields':'status,permalink_url'})
+            status=response.get('status',{})
+            if status.get('publishing_phase',{}).get('publish_status')=='published':
+                state.update(phase='published',media_id=remote,permalink=response.get('permalink_url'));persist(state)
+                return {'status':'PUBLISHED','checkpoint':state}
+            if state.get('phase')=='upload_sent':
+                state['phase']='upload_pending';persist(state)
+                return {'status':'RETRY','delay':30,'checkpoint':state}
+        else:
+            response=self._call('GET',remote,params={'fields':'status_code,status'})
+            if response.get('status_code')=='PUBLISHED':
+                state['phase']='published';persist(state)
+                return {'status':'PUBLISHED','checkpoint':state}
+        return {'status':'UNKNOWN','checkpoint':state,'reason':'Publication not authoritatively reconciled; no write replayed'}
+
     def step(self,item,checkpoint,persist):
         """One durable phase. Unknown publish outcomes only enter read-back paths."""
         state=dict(checkpoint);phase=state.get('phase','new');account=self.account.account_id
