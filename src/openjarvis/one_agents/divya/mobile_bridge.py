@@ -76,7 +76,21 @@ def connect(endpoint: str | None = None, runner: Runner = _run) -> str:
         output=_ok(runner([str(ADB),'connect',endpoint]),'ADB reconnect')
         if not re.match(r'^(?:already )?connected to\s',output,re.I):
             raise RuntimeError('Paired phone is temporarily unavailable; retain the queued job')
-    model = _ok(runner([str(ADB), "-s", endpoint, "shell", "getprop", "ro.product.model"]), "model read")
+    identity = None
+    for attempt in range(3):
+        result = runner([str(ADB), "-s", endpoint, "shell", "getprop", "ro.product.model"])
+        if result.returncode == 0:
+            identity = (result.stdout or "").strip()
+            break
+        if attempt == 2:
+            raise RuntimeError('Paired Shloka phone is offline; retain queued work')
+        # ADB can report already-connected for a stale/offline transport.
+        # Disconnect only this paired endpoint; never kill the shared server.
+        runner([str(ADB), 'disconnect', endpoint])
+        endpoint = discover(runner)
+        _ok(runner([str(ADB), 'connect', endpoint]), 'ADB reconnect')
+        time.sleep(.3)
+    model = identity or ""
     if model.strip() != EXPECTED_MODEL:
         raise RuntimeError(f"Refusing unexpected Android model: {model.strip()!r}")
     serial=_ok(runner([str(ADB),'-s',endpoint,'shell','getprop','ro.serialno']),'serial read')

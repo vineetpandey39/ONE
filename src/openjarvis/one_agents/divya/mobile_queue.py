@@ -22,6 +22,10 @@ class GateError(RuntimeError):
     pass
 
 
+class HumanRequired(GateError):
+    pass
+
+
 @contextmanager
 def database(home):
     home = Path(home); home.mkdir(parents=True, exist_ok=True)
@@ -87,7 +91,7 @@ def ingest(home, path):
         payload={'root':str(root),'manifest':str(path),'media':str(media),
                  'platform':platform,'source':m['source_video_id'],'media_sha256':sha,
                  'account':binding,'caption':meta['caption'],'plan':plan}
-        state='READY' if plan else 'BLOCKED_PLAN'
+        state='BLOCKED_HUMAN' if p.get('holds',{}).get(platform) else ('READY' if plan else 'BLOCKED_PLAN')
         with database(home) as db:
             old=db.execute('SELECT state,checkpoint FROM deliveries WHERE id=?',(ident,)).fetchone()
             # Ingestion never resets an executed step or an uncertain write.
@@ -97,7 +101,10 @@ def ingest(home, path):
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 payload=excluded.payload,state=excluded.state,updated=excluded.updated''',
                 (ident,platform,m['source_video_id'],sha,json.dumps(payload,ensure_ascii=False),state,time.time()))
-            if not plan:
+            if state=='BLOCKED_HUMAN':
+                db.execute('UPDATE deliveries SET error=? WHERE id=?',
+                           ('Native account needs owner human verification',ident))
+            elif not plan:
                 db.execute('UPDATE deliveries SET error=? WHERE id=?',
                            ('Inspected native app recipe and platform-specific excerpt proof are missing',ident))
         rows.append({'id':ident,'platform':platform,'state':state})
@@ -129,7 +136,7 @@ def verify_plan(payload, plan):
     if not plan.get('steps') or not any(s.get('action')=='sync' for s in plan['steps']):
         raise GateError('Live preview sync stage required')
     # This is a replayable inspected app recipe, not arbitrary Python/shell.
-    allowed={'launch','tap','text','drag','back','sync','assert','publish','copy_link'}
+    allowed={'launch','share_media','tap','text','drag','back','sync','assert','publish','copy_link'}
     if any(s.get('action') not in allowed for s in plan['steps']):
         raise GateError('Unsupported native phone operation')
     if sum(s.get('action')=='publish' for s in plan['steps'])!=1:
@@ -157,6 +164,7 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
     try:
         # Re-read authorization and provenance even for resumed jobs.
         manifest=read(item['manifest'])
+        if p.get('holds',{}).get(item['platform']):raise HumanRequired('Native account needs owner human verification')
         released_source(Path(item['root']),manifest,{'start_date':p['start_date']})
         if (digest(item['media'])!=item['media_sha256'] or manifest.get('approval',{}).get('approved') is not True
                 or manifest['approval'].get('media_sha256')!=item['media_sha256']
@@ -193,8 +201,11 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
         checkpoint(home,row['id'],'PUBLISHED_UI_VERIFIED',cp)
         return {'id':row['id'],'platform':item['platform'],'status':'PUBLISHED_UI_VERIFIED','published':True,'permalink':cp['permalink'],'verification':'native_app_ui_not_graph'}
     except Exception as exc:
-        uncertain=bool(cp.get('publish_sent') or cp.get('operation_pending') in {'tap','drag','text','publish'})
-        state='UNKNOWN' if uncertain else ('BLOCKED' if isinstance(exc,GateError) else 'RETRY')
+        uncertain=bool(cp.get('publish_sent') or cp.get('operation_pending') in {'tap','drag','text','share_media','publish'})
+        state='UNKNOWN' if uncertain else ('BLOCKED_HUMAN' if isinstance(exc,HumanRequired) else ('BLOCKED' if isinstance(exc,GateError) else 'RETRY'))
+        if isinstance(exc,HumanRequired):
+            p.setdefault('holds',{})[item['platform']]='HUMAN_VERIFICATION_REQUIRED'
+            write(Path(home)/'mobile-policy.json',p)
         reason=str(exc) if isinstance(exc,GateError) else type(exc).__name__
         checkpoint(home,row['id'],state,cp,reason,min(3600,30*2**min(row['attempts'],6)))
         return {'id':row['id'],'status':state,'published':False,'reason':reason}
@@ -206,7 +217,7 @@ def status(home):
     p=policy(home)
     with database(home) as db:
         rows=[dict(r) for r in db.execute('SELECT id,platform,source,state,error,attempts,next_attempt FROM deliveries ORDER BY updated')]
-    return {'enabled':p.get('enabled',False),'deliveries':rows,'chat_session_required':False}
+    return {'enabled':p.get('enabled',False),'account_holds':p.get('holds',{}),'deliveries':rows,'chat_session_required':False}
 
 
 def daily(home, outputs, *, publish_authorized=False):

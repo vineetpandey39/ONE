@@ -16,9 +16,15 @@ from .mobile_background import BackgroundControl
 from .mobile_bridge import ADB, SCRCPY, connect
 from .core import write, digest
 from .crosspost import bound_path
-from .mobile_queue import GateError
+from .mobile_queue import GateError, HumanRequired
 
 PACKAGES={'facebook':'com.facebook.katana','instagram':'com.instagram.android'}
+
+
+def human_challenge(nodes):
+    labels=' '.join(n.get('label','') for n in nodes).casefold()
+    return any(s in labels for s in ("confirm that you're human",'enter the code from the image',
+                                    'verify your identity','enter your security code'))
 
 
 def select(nodes, selector):
@@ -68,6 +74,7 @@ class NativePhone:
         for n in ET.fromstring(xml).iter('node'):
             values=n.attrib.copy();values['label']=n.get('text') or n.get('content-desc') or ''
             nodes.append(values)
+        if human_challenge(nodes):raise HumanRequired('Native account needs owner human verification')
         self.sequence+=1
         (self.folder/f'{self.sequence:04d}.xml').write_text(xml,encoding='utf-8')
         (self.folder/f'{self.sequence:04d}.png').write_bytes(self.phone.adb('exec-out','screencap','-p',binary=True))
@@ -84,6 +91,25 @@ class NativePhone:
         data=text.encode('utf-8')
         self.phone.sock.sendall(struct.pack('>BQBI',9,1,0,len(data))+data)
         time.sleep(.2);self.phone.key(25,modifier=1);time.sleep(.5)
+
+    def share_media(self):
+        # Exact hash-derived filename and MediaStore URI avoid selecting a
+        # neighbouring gallery tile. Never transfer diagnostic audio captures.
+        filename='one-meta-'+self.item['media_sha256'][:16]+'.mp4'
+        remote='/sdcard/Movies/ShlokaByShloka/'+filename
+        self.phone.adb('shell','mkdir','-p','/sdcard/Movies/ShlokaByShloka')
+        self.phone.adb('push',self.item['media'],remote)
+        self.phone.adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE',
+                       '-d','file://'+remote)
+        time.sleep(.5)
+        result=self.phone.adb('shell','content','query','--uri','content://media/external/video/media',
+            '--projection','_id:_display_name','--where',f'"_display_name=\'{filename}\'"')
+        ids=re.findall(r'_id=(\d+),',result)
+        if len(ids)!=1:raise GateError('Exact approved media not uniquely indexed on phone')
+        self.phone.adb('shell','am','start','-a','android.intent.action.SEND','-t','video/mp4',
+            '--eu','android.intent.extra.STREAM','content://media/external/video/media/'+ids[0],
+            '--grant-read-uri-permission','-p',self.package)
+        time.sleep(.8)
 
     def clipboard_link(self):
         def exact(size):
@@ -141,6 +167,9 @@ class NativePhone:
                 return {'cross_share_off':True}
             if kind=='visible':select(nodes,step['selector']);return {}
             raise GateError('Unknown assertion')
+        if action=='share_media':
+            if not cp.get('identity_verified'):raise GateError('Verify the bound account before media handoff')
+            self.share_media();return {'phone_media_sha256':self.item['media_sha256']}
         if action in {'tap','publish'}:
             n=select(nodes,step['selector'])
             bounds=list(map(int,re.findall(r'\d+',n['bounds'])))
