@@ -11726,6 +11726,14 @@ def _yatra_cut_video(plan_file: Path, asset_folder: str, run=None, *, director_c
         if not checked.get('ok'):
             return {'ok': False, 'failed_at': 'reviewed_director', 'reviewed_director': checked}
         frozen_data = json.loads(frozen.read_text(encoding='utf-8'))
+        reuse_master = frozen_data.get('reuse_master_sha256')
+        if reuse_master:
+            installed = json.loads((asset_root / 'director-manifest.json').read_text(encoding='utf-8'))
+            revised_timeline = {key: value for key, value in frozen_data.items()
+                                if key not in {'repair_of', 'qc_revision', 'reuse_master_sha256'}}
+            if (not frozen_data.get('repair_of') or installed != revised_timeline
+                    or sha256_file(asset_root / 'edit/master.mp4') != reuse_master):
+                raise ValueError('Existing master or timeline changed before QC-only recovery')
         for scene in frozen_data.get('scenes') or []:
             for beat in scene.get('beats') or []:
                 expected = beat.get('map_sha256') or beat.get('media_sha256')
@@ -11734,7 +11742,10 @@ def _yatra_cut_video(plan_file: Path, asset_folder: str, run=None, *, director_c
         (asset_root / 'director-manifest.json').write_bytes(frozen.read_bytes())
         # The reviewed timeline is the checkpoint. Re-running scene-point
         # synthesis here can change its cuts and invalidate the prior review.
-        steps = [step for step in steps if step[0] in {'director_render', 'assemble', 'qc', 'visual_handoff'}]
+        allowed_steps = {'qc', 'visual_handoff'} if reuse_master else {
+            'director_render', 'assemble', 'qc', 'visual_handoff',
+        }
+        steps = [step for step in steps if step[0] in allowed_steps]
     result: dict[str, Any] = {"ok": True}
     for name, script, args, minutes in steps:
         if name == "director_render":
