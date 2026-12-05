@@ -1,4 +1,4 @@
-"""ALANKAAR's reusable silent bed for official Shorts-library attachment."""
+"""ALANKAAR visual bed and own CTA SFX for official Shorts-library attachment."""
 from pathlib import Path
 import subprocess
 from .core import read, write, artifact, digest, Blocked
@@ -29,8 +29,10 @@ def render(root):
         page.screenshot(path=str(out/'no-sung-word.png'),omit_background=True)
         for i,word in enumerate(words):
             first=i//2*2;phrase=words[first:first+2]
+            # CTA starts at 8s: never leave a rasterized hook underneath it.
+            hook=m.get('display_title','') if i<4 and float(word['end'])<=8 else ''
             page.set_content(marker_html([w['text'] for w in phrase],i-first,
-                hook=m.get('display_title','') if i<4 else ''))
+                hook=hook))
             page.evaluate('document.fonts.ready')
             boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
             try:validate_bounds(boxes)
@@ -38,7 +40,7 @@ def render(root):
                 # Sanskrit compounds can be too wide as a two-word pair. Keep
                 # the exact sung compound intact and show that one word alone.
                 page.set_content(marker_html([word['text']],0,
-                    hook=m.get('display_title','') if i<4 else ''))
+                    hook=hook))
                 page.evaluate('document.fonts.ready')
                 boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
             bounds.append(validate_bounds(boxes))
@@ -65,6 +67,9 @@ def render(root):
             '-frames:v',str(shot['frames']),'-an','-c:v','libx264','-preset','veryfast','-crf','19','-threads','2',str(clip)],check=True)
     (out/'scenes.txt').write_text(''.join("file '"+p.as_posix()+"'\n" for p in clips),encoding='utf-8')
     target=out/'visuals-with-markers.mp4'
+    version=2
+    while target.exists():
+        target=out/f'visuals-with-markers-v{version}.mp4';version+=1
     vfx=m.get('vfx',True);settings=vfx if isinstance(vfx,dict) else {}
     enabled=vfx is not False and settings.get('enabled',True) is not False
     extra=[];graph='[0:v][1:v]overlay=0:0:format=auto,format=yuv420p[v]'
@@ -81,8 +86,13 @@ def render(root):
         graph,'-map','[v]','-t',str(duration),
         '-an','-r','30','-c:v','libx264','-preset','veryfast','-threads','2','-filter_complex_threads','1',
         '-crf','19','-movflags','+faststart',str(target)],check=True)
+    from .subscribe_cta import apply_short
+    cta=apply_short(root,target,seconds=duration)
+    target=Path(cta['file'])
     result={'status':'RENDERED','file':str(target),'sha256':digest(target),'layout_policy':VERSION,
-            'bounds_checked':len(bounds),'silent_for_official_mobile_music':True,
+            'bounds_checked':len(bounds),'silent_for_official_mobile_music':False,
+            'original_audio':'local original click/bell SFX only','official_library_music_embedded':False,
+            'requires_official_mobile_music_attachment':True,'subscribe_cta':cta,
             'sung_timing_human_verified':timing.get('human_verified') is True,
             'unresolved_timing_regions':timing.get('unresolved_regions',[]),
             'shot_count':len(shots),'distinct_images':len({s['image'] for s in shots}),

@@ -5,7 +5,7 @@ artwork (SUBSCRIBE button, cursor click, ringing bell), the original bell
 chime, corner geometry, the clear-corner pixel scan and the FFmpeg overlay
 graph.  Only the schedule is DIVYA's own: exactly three cards in a long
 video, in the upper corners so the lyric captions below are never covered.
-Shorts are not touched.
+The separate portrait path below reuses those same assets for Shorts.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ HOLD = 5.0
 FRACTIONS = (.22, .50, .78)
 MIN_SECONDS = 180.0
 BELL_VOLUME = 0.28
+SHORT_POLICY = 'shloka-short-bell-click-v1'
 
 
 def shared_overlay(root):
@@ -116,3 +117,57 @@ def apply(root, movie, width: int, height: int, audio=None) -> dict:
           {**schedule, 'width': width, 'height': height, 'master_sha256': digest(movie),
            'before_subscribe_sha256': digest(before)})
     return schedule
+
+
+def short_schedule(seconds: float, *, click_at=1.8) -> dict:
+    """One small card after the hook; a second at the end of 45s+ Shorts."""
+    if not math.isfinite(seconds) or seconds<10:
+        raise Blocked('Short subscribe CTA requires at least ten seconds')
+    cues=[min(8.0,seconds-HOLD)]
+    if seconds>=45:cues.append(seconds-HOLD)
+    placements=[{'start':round(at,3),'hold':HOLD,'x':60,'y':1140,'width':420,'height':106,
+                 'evidence':'reserved band below face and above lyric safe lane; clear of right action rail'}
+                for at in cues]
+    return {'policy':SHORT_POLICY,'duration_seconds':seconds,'placements':placements,
+            'sound':'bell-click-wobble-v1','bell_click_offset_seconds':click_at,
+            'local_sfx_only':True,'official_library_music_embedded':False}
+
+
+def apply_short(root, movie, width=1080, height=1920, *, seconds=None) -> dict:
+    """Return a distinct portrait export with shared cursor/bell and own SFX.
+
+    Never mix a captured library song. YouTube Create attaches the official
+    recording afterwards while retaining this clip's original bell audio.
+    """
+    movie=Path(movie);root=Path(root)
+    if (width,height)!=(1080,1920):raise Blocked('Short CTA requires the approved portrait canvas')
+    shared=shared_overlay(root)
+    if seconds is None:
+        from openjarvis.one_agents.chandan_render import _probe
+        seconds=float(_probe(movie)['format']['duration'])
+    schedule=short_schedule(float(seconds),click_at=shared.CLICK_AT)
+    work=movie.parent/'subscribe-short';work.mkdir(parents=True,exist_ok=True)
+    animation=shared.render_animation(work/'subscribe-bell-click.mov')
+    asset={'id':'original-bell-click-animation','path':str(animation),'duration':HOLD,
+           'license_policy':'original artwork','source':'yatra-edit/subscribe_overlay.py'}
+    for placement in schedule['placements']:placement['asset']=asset
+    silence=work/'silence.wav'
+    subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','anullsrc=r=48000:cl=stereo',
+                    '-t',str(seconds),'-c:a','pcm_s16le',str(silence)],check=True)
+    mixed=_mix_bells(shared,silence,schedule['placements'],work)
+    output=movie.with_name(movie.stem+'-with-subscribe.mp4');version=2
+    while output.exists():
+        output=movie.with_name(movie.stem+f'-with-subscribe-v{version}.mp4');version+=1
+    audio_index=1+len(schedule['placements'])
+    subprocess.run(['ffmpeg','-v','error','-y','-i',str(movie),*shared.input_args(schedule),
+                    '-i',str(mixed),'-filter_complex',shared.graph(width,height,schedule,card='1:v'),
+                    '-map','[v]','-map',f'{audio_index}:a','-c:v','libx264','-preset','veryfast',
+                    '-crf','19','-pix_fmt','yuv420p','-threads','2','-filter_complex_threads','1',
+                    '-c:a','aac','-b:a','192k','-t',str(seconds),'-movflags','+faststart',str(output)],check=True)
+    report={**schedule,'file':str(output),'master_sha256':digest(output),
+            'input_visual_sha256':digest(movie),'width':width,'height':height,
+            'mouse_hover_click':True,'bell_sound':True,
+            'mobile_audio_instruction':'Keep original audio enabled; attach official Shorts library music separately'}
+    write(output.with_suffix('.subscribe.json'),report)
+    write(root/'qa/short-subscribe-overlay-report.json',report)
+    return report
