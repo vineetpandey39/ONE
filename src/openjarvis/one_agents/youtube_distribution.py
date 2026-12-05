@@ -143,6 +143,16 @@ def _audio_aligned_chunks(text: str, audio: Path, language: str) -> list[tuple[f
     return _force_align(text, heard)
 
 
+def _valid_cue_timing(cues: list[tuple[float, float, str]]) -> bool:
+    previous_end = 0
+    for start, end, _ in cues:
+        start_ms, end_ms = round(start * 1000), round(end * 1000)
+        if not previous_end <= start_ms < end_ms:
+            return False
+        previous_end = end_ms
+    return bool(cues)
+
+
 def build_srt(package_path: Path) -> Path:
     """Build compact captions; use audio word times and fall back to measured scene times."""
     pkg = json.loads(Path(package_path).read_text(encoding="utf-8"))
@@ -164,7 +174,8 @@ def build_srt(package_path: Path) -> Path:
     if out.is_file() and alignment.is_file() and audio.is_file():
         source_mtime = max(audio.stat().st_mtime, plan_path.stat().st_mtime,
                            manifest_path.stat().st_mtime)
-        if out.stat().st_mtime >= source_mtime and alignment.stat().st_mtime >= source_mtime:
+        if (out.stat().st_mtime >= source_mtime and alignment.stat().st_mtime >= source_mtime
+                and json.loads(alignment.read_text(encoding="utf-8")).get("timing_validated") is True):
             return out
     out.parent.mkdir(parents=True, exist_ok=True)
     full_text = " ".join(re.sub(r"\s+", " ", cue[2]).strip() for cue in cues)
@@ -176,19 +187,21 @@ def build_srt(package_path: Path) -> Path:
             aligned = []
     blocks = []
     index = 1
-    source = "whisper_word_alignment" if aligned else "measured_segment_fallback"
-    timed = aligned
+    timed = aligned if _valid_cue_timing(aligned) else []
+    source = "whisper_word_alignment" if timed else "measured_segment_fallback"
     if not timed:
         timed = []
         for (_, _, text), segment in zip(cues, segments):
             clean = re.sub(r"\s+", " ", text).strip()
             timed.extend(_timed_chunks(clean, float(segment["start"]), float(segment["end"])))
+    if not _valid_cue_timing(timed):
+        raise RuntimeError("Subtitle timing must be positive and non-overlapping")
     for start, end, caption in timed:
         blocks.append(f"{index}\n{_stamp(start)} --> {_stamp(end)}\n{caption}")
         index += 1
     out.write_text("\n\n".join(blocks) + "\n", encoding="utf-8-sig")
     alignment.write_text(json.dumps({
-        "source": source, "audio": str(audio), "cues": len(blocks),
+        "source": source, "audio": str(audio), "cues": len(blocks), "timing_validated": True,
         "first_start": timed[0][0] if timed else None, "last_end": timed[-1][1] if timed else None,
     }, indent=2), encoding="utf-8")
     return out
