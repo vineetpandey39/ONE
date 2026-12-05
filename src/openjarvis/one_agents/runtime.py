@@ -518,7 +518,7 @@ def list_agent_jobs(agent_id: str, limit: int = 20) -> list[dict[str, Any]]:
 def resume_yatra_visual_job(
     job_id: str, *, reserved: bool = False, director_revision: Path | None = None,
 ) -> dict[str, Any]:
-    """Safely retry a failed YATRA visual/render or OCULUS capture checkpoint.
+    """Retry a failed visual checkpoint or revise a held YATRA master.
 
     This intentionally refuses discovery/script/narration jobs: those stages
     can change the approved story or spend voice credits. Visual resumes must
@@ -531,8 +531,15 @@ def resume_yatra_visual_job(
         raise ValueError("YATRA job not found")
     agent_id = str(previous.get("agent_id") or "")
     if agent_id not in {"yatra", "oculus"} or previous.get("mode") != "execute":
-        raise ValueError("Only failed YATRA/OCULUS execute jobs can be resumed here")
-    if previous.get("status") != "failed":
+        raise ValueError("Only YATRA/OCULUS execute jobs can be resumed here")
+    held = {}
+    if (agent_id == "yatra" and previous.get("status") == "completed"
+            and director_revision is not None):
+        result = json.loads(previous.get("result") or "{}")
+        if (result.get("status") == "awaiting_editorial_qc" and result.get("stage") == "render"
+                and result.get("handed_to") is None and result.get("master_sha256")):
+            held = result
+    if previous.get("status") != "failed" and not held:
         raise ValueError("Resume is available only for failed jobs")
     try:
         payload = json.loads(str(previous.get("task") or ""))
@@ -542,6 +549,8 @@ def resume_yatra_visual_job(
     allowed_stages = {"visuals", "render"} if agent_id == "yatra" else {"capture"}
     if stage not in allowed_stages:
         raise ValueError("Only the saved visual/capture/render stage can be resumed; narration is not retried")
+    if held and (stage != "render" or payload.get("hold_for_editorial_qc") is not True):
+        raise ValueError("Editorial revision requires a held render task")
     if director_revision is not None and stage != "render":
         raise ValueError("A revised director checkpoint requires a failed render")
     checkpoint = str(payload.get("preproduction_job") or payload.get("checkpoint") or "").strip()
@@ -623,9 +632,17 @@ def resume_yatra_visual_job(
             director_revision = director_revision.resolve()
             director_revision.relative_to(saved_asset_root)
             revision = json.loads(director_revision.read_text(encoding="utf-8"))
+            old_director = payload.get("director_checkpoint") or {}
+            installed_director = saved_asset_root / "director-manifest.json"
+            if held and (held.get("lao_job") != checkpoint
+                         or revision.get("reuse_master_sha256")
+                         or held["master_sha256"] != yatra_obs.sha256_file(saved_asset_root / "edit/master.mp4")
+                         or old_director.get("sha256") != yatra_obs.sha256_file(installed_director)
+                         or revision.get("scenes") == json.loads(
+                             installed_director.read_text(encoding="utf-8")).get("scenes")):
+                raise ValueError("Editorial revision requires the unchanged held master and director")
             revision_hash = yatra_obs.sha256_file(director_revision)
             plan_hash = yatra_obs.sha256_file(plan)
-            old_director = payload.get("director_checkpoint") or {}
             # Initial compiler failures have no prior director manifest. Their
             # sealed visual handoff already binds the unchanged production plan.
             bound_plan_hash = (old_director.get("plan_sha256") if old_director else
