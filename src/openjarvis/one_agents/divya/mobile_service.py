@@ -10,6 +10,7 @@ import json
 import os
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from .core import write
@@ -19,9 +20,26 @@ from .mobile_queue import policy
 LANE='shloka_meta_mobile_v1'
 
 
+@contextmanager
+def service_lock(home):
+    # OS ownership is released on process death; no stale sentinel can stop
+    # all future scheduled runs. A concurrent tick exits without queue input.
+    folder=Path(home)/'service';folder.mkdir(parents=True,exist_ok=True)
+    handle=(folder/'tick.lock').open('a+b')
+    try:
+        handle.seek(0);handle.write(b'0');handle.flush();handle.seek(0)
+        if os.name=='nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+    finally:handle.close()
+
+
 def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
     from openjarvis.one_agents import runtime, job_recovery
-    from openjarvis.one_agents.youtube_production import resource_lease
     p=policy(home); root=Path(p['mission_root'])
     original=runtime.enqueue_job
     def enqueue(*args,**kwargs):
@@ -35,7 +53,7 @@ def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
              'outputs':p['outputs']}
     completed=[]
     try:
-        with resource_lease(Path(home)/'service','tick'):
+        with service_lock(home):
             head=enqueue('helios',json.dumps(payload),mode='execute',
                          dedupe_key=f'shloka-meta-mobile:{slot}:{probe_only}')
             deadline=time.monotonic()+seconds
@@ -70,6 +88,9 @@ def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
             receipt={'head_job':head['id'],'completed':completed,
                      'at_ist':datetime.now(timezone(timedelta(hours=5,minutes=30))).isoformat(),
                      'chat_session_required':False,'probe_only':probe_only}
+            if probe_only:
+                try:receipt['phone_probe']=probe(home)
+                except Exception as exc:receipt['phone_probe']={'status':'UNAVAILABLE','reason':type(exc).__name__}
             write(Path(home)/'service-last-run.json',receipt)
             return receipt
     finally:runtime.enqueue_job=original

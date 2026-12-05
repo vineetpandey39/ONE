@@ -97,6 +97,9 @@ def ingest(home, path):
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 payload=excluded.payload,state=excluded.state,updated=excluded.updated''',
                 (ident,platform,m['source_video_id'],sha,json.dumps(payload,ensure_ascii=False),state,time.time()))
+            if not plan:
+                db.execute('UPDATE deliveries SET error=? WHERE id=?',
+                           ('Inspected native app recipe and platform-specific excerpt proof are missing',ident))
         rows.append({'id':ident,'platform':platform,'state':state})
     return rows
 
@@ -154,6 +157,7 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
     try:
         # Re-read authorization and provenance even for resumed jobs.
         manifest=read(item['manifest'])
+        released_source(Path(item['root']),manifest,{'start_date':p['start_date']})
         if (digest(item['media'])!=item['media_sha256'] or manifest.get('approval',{}).get('approved') is not True
                 or manifest['approval'].get('media_sha256')!=item['media_sha256']
                 or manifest['approval'].get('target_ids',{}).get(item['platform'])!=item['account']['account_id']
@@ -162,7 +166,10 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
         plan=read(bound_path(item['root'],item['plan'])); verify_plan(item,plan)
         plan_sha=digest(bound_path(item['root'],item['plan']))
         if cp.get('plan_sha256',plan_sha)!=plan_sha:raise GateError('Cannot resume a changed plan')
+        manifest_sha=digest(item['manifest'])
+        if cp.get('manifest_sha256',manifest_sha)!=manifest_sha:raise GateError('Cannot resume a changed source manifest')
         cp['plan_sha256']=plan_sha
+        cp['manifest_sha256']=manifest_sha
         def save():
             checkpoint(home,row['id'],'RUNNING',cp)
             with database(home) as db:
@@ -188,8 +195,9 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
     except Exception as exc:
         uncertain=bool(cp.get('publish_sent') or cp.get('operation_pending') in {'tap','drag','text','publish'})
         state='UNKNOWN' if uncertain else ('BLOCKED' if isinstance(exc,GateError) else 'RETRY')
-        checkpoint(home,row['id'],state,cp,type(exc).__name__,min(3600,30*2**min(row['attempts'],6)))
-        return {'id':row['id'],'status':state,'published':False,'reason':type(exc).__name__}
+        reason=str(exc) if isinstance(exc,GateError) else type(exc).__name__
+        checkpoint(home,row['id'],state,cp,reason,min(3600,30*2**min(row['attempts'],6)))
+        return {'id':row['id'],'status':state,'published':False,'reason':reason}
     finally:
         with database(home) as db:db.execute('DELETE FROM lease WHERE resource=? AND owner=?',(p['phone_serial'],owner))
 
