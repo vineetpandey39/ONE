@@ -614,7 +614,7 @@ def resume_yatra_visual_job(
         visuals_path = Path(visuals_value).resolve()
         oculus_path = Path(oculus_value).resolve()
         saved_asset_root = receipt_path.parent.parent
-        yatra_obs.validate_visuals_receipt(
+        visuals = yatra_obs.validate_visuals_receipt(
             visuals_path, checkpoint=checkpoint, asset_root=saved_asset_root)
         yatra_obs.validate_capture_receipt(
             oculus_path, checkpoint=checkpoint, asset_root=saved_asset_root,
@@ -626,9 +626,13 @@ def resume_yatra_visual_job(
             revision_hash = yatra_obs.sha256_file(director_revision)
             plan_hash = yatra_obs.sha256_file(plan)
             old_director = payload.get("director_checkpoint") or {}
+            # Initial compiler failures have no prior director manifest. Their
+            # sealed visual handoff already binds the unchanged production plan.
+            bound_plan_hash = (old_director.get("plan_sha256") if old_director else
+                               ((visuals.get("bindings") or {}).get("plan") or {}).get("sha256"))
             if (revision.get("video_id") != saved_asset_root.name
                     or revision_hash == old_director.get("sha256")
-                    or plan_hash != old_director.get("plan_sha256")
+                    or plan_hash != bound_plan_hash
                     or revision.get("repair_of") != job_id):
                 raise ValueError("Director revision must bind this failed render and its unchanged plan")
             payload["director_checkpoint"] = {
