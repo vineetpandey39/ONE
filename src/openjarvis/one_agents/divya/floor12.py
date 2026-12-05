@@ -30,6 +30,7 @@ def _run_local(job):
     allowed['alankaar'].add('prepare_draft')
     allowed['alankaar'].add('reframe_shorts')
     allowed['alankaar'].add('images')
+    allowed['alankaar'].add('library_short_render')
     allowed.update(ares={'metadata'},lyra={'assemble'})
     allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
@@ -74,6 +75,9 @@ def _run_local(job):
             config=read(root/'config.json')
             result=images(root,config,mission,payload.get('limit'))
             write(root/'runtime/image-preproduction.json',result)
+        elif action=='library_short_render':
+            from .library_short_render import render
+            result=render(root)
         elif action in {'metadata','thumbnails','assemble'}:
             from . import packaging
             result=getattr(packaging,action)(root)
@@ -257,7 +261,7 @@ def head_job(job,enqueue):
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
     seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo',
                   'lyric_audit':'raag','publisher_preflight':'echo','analytics':'echo',
-                  'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar',
+                  'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar',
                   'finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
                   'package_pipeline':'alankaar'}.get(action)
     if not seat:raise ValueError('Unknown devotional action')

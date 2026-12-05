@@ -6,6 +6,7 @@ import cv2,numpy as np
 from .local_finish import Motion,W,H,FPS
 from .core import read,write,digest,fingerprint
 from .render import loudness
+from .shorts_lyrics import TOP as SHORT_LYRIC_TOP
 from openjarvis.one_agents.chandan_render import _run,_probe,_ffmpeg_env,_timestamp
 
 class Revision(Motion):
@@ -158,13 +159,11 @@ class Revision(Motion):
             focus=prior*(1-u)+focus*u
         left=int(np.clip(W*focus-304,0,W-608))
         frame=cv2.resize(frame[:,left:left+608],(1080,1920),interpolation=cv2.INTER_LANCZOS4)
-        # Full-width subtitle safe panel with original shaped glyphs, never basic-layout text.
+        # Shaped glyphs float over artwork, above app controls, without a black panel.
         current=next((c for c in self.cues if c['start']<=t<c['end']),None)
         if current:
-            frame[1420:1690]=(frame[1420:1690]*.55).astype(np.uint8)
-            self.paste_text(frame,current['text'],1450,1000)
-            cv2.line(frame,(385,1660),(695,1660),(100,183,229),2,cv2.LINE_AA)
-        if t<6.4 and not current:self.paste_text(frame,self.display_title,1400,1000)
+            self.paste_text(frame,current['text'],SHORT_LYRIC_TOP,720)
+        if t<6.4 and not current:self.paste_text(frame,self.display_title,SHORT_LYRIC_TOP,720)
         if self.brand_label:
             cv2.putText(frame,self.brand_label,(55,100),cv2.FONT_HERSHEY_SIMPLEX,.8,(220,225,232),1,cv2.LINE_AA)
         short=getattr(self,'active_short',None)
