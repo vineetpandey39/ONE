@@ -11728,7 +11728,9 @@ def _yatra_cut_video(plan_file: Path, asset_folder: str, run=None, *, director_c
         frozen_data = json.loads(frozen.read_text(encoding='utf-8'))
         reuse_master = frozen_data.get('reuse_master_sha256')
         if reuse_master:
-            installed = json.loads((asset_root / 'director-manifest.json').read_text(encoding='utf-8'))
+            installed = {key: value for key, value in json.loads(
+                (asset_root / 'director-manifest.json').read_text(encoding='utf-8')).items()
+                if key not in {'repair_of', 'qc_revision', 'reuse_master_sha256'}}
             revised_timeline = {key: value for key, value in frozen_data.items()
                                 if key not in {'repair_of', 'qc_revision', 'reuse_master_sha256'}}
             if (not frozen_data.get('repair_of') or installed != revised_timeline
