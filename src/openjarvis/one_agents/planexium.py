@@ -324,6 +324,35 @@ def _hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def require_outlier_admission(commission: dict) -> None:
+    """Every new PLANEXIUM production must carry sealed YATRA-grade evidence."""
+    from openjarvis.one_agents import planexium_outliers
+
+    research = commission.get("outlier_research") or {}
+    selection = commission.get("demand_selection") or {}
+    validation = selection.get("keyword_validation") or {}
+    support = selection.get("current_demand_support") or []
+    footage = commission.get("preliminary_footage") or {}
+    if research.get("strategy") != planexium_outliers.VERSION:
+        raise ValueError("PLANEXIUM production requires the YATRA-grade outlier strategy")
+    if validation.get("mode") != "channel-relative-outlier-corroborated":
+        raise ValueError("PLANEXIUM topic lacks channel-relative outlier validation")
+    channels = {row.get("channel_key", row.get("channel")) for row in support}
+    if (len(channels) < 2
+            or not any(row.get("signal") == "outlier" and float(row.get("score") or 0) >= 2 for row in support)
+            or not any(row.get("signal") in {"outlier", "supporting"}
+                       and float(row.get("score") or 0) >= 1.2 for row in support)):
+        raise ValueError("PLANEXIUM topic lacks independent-channel outlier corroboration")
+    if footage.get("status") != "metadata_matches":
+        raise ValueError("PLANEXIUM topic lacks preliminary footage feasibility")
+    for label in ("initial", "corroboration"):
+        path = Path(str(research.get(f"{label}_snapshot") or ""))
+        expected = str(research.get(f"{label}_sha256") or "")
+        if (not path.is_file() or not re.fullmatch(r"[0-9a-f]{64}", expected)
+                or _hash(path) != expected):
+            raise ValueError(f"PLANEXIUM {label} outlier receipt is missing or changed")
+
+
 def repair_stage(context: ProductionContext, stage: str, *, reason: str) -> list[str]:
     """Explicit, auditable checkpoint invalidation; never re-voices a visual repair."""
     if stage not in {"render", "thumbnail", "media", "direction", "package"} or not reason.strip():
@@ -871,6 +900,8 @@ def run_job(job: dict) -> dict:
                 "requested_topic": None,
             }
         _write(commission_path, commission)
+    if payload.get("resume_stage") != "package":
+        require_outlier_admission(commission)
     if job.get("id"):
         from openjarvis.one_agents import runtime
         register_checkpoint_owner(str(job["id"]), context, runtime._connect)

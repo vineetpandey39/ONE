@@ -1,5 +1,4 @@
 """Sanjeevani-only science admission with candidate-bound observed demand."""
-import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,13 +87,23 @@ def select_topic(root, recent, *, reusable=None, synthesize=None, read=None,
     rows = candidates(recent, read)
     packs, eligible = [], []
     receipt = root / 'sanjeevani-research.json'
-    initial = outlier_collector(reusable, root, root.name + '-niche')
+    try:
+        initial = outlier_collector(reusable, root, root.name + '-niche')
+    except Exception as exc:
+        receipt.write_text(json.dumps({'provider': 'sanjeevani', 'eligible': [],
+            'excluded_topics': sorted(recent), 'outlier_research': {
+                'strategy': planexium_outliers.VERSION, 'status': 'unavailable',
+                'error': f'{type(exc).__name__}: {exc}'[:500]}}, indent=2), encoding='utf-8')
+        raise ResearchUnavailable('YATRA-style PLANEXIUM outlier research unavailable; no production admitted') from exc
     if not initial.get('outliers'):
         raise ResearchUnavailable('No >=2x PLANEXIUM channel-relative outlier in the last 14 days')
     queries = planexium_outliers.follow_up_queries(initial['outliers'])
     if not queries:
         raise ResearchUnavailable('PLANEXIUM outlier titles could not produce corroboration queries')
-    confirmation = outlier_collector(reusable, root, root.name + '-corroboration', queries=queries)
+    try:
+        confirmation = outlier_collector(reusable, root, root.name + '-corroboration', queries=queries)
+    except Exception as exc:
+        raise ResearchUnavailable('PLANEXIUM outlier corroboration unavailable; no production admitted') from exc
     research_contract = {
         'strategy': planexium_outliers.VERSION,
         'initial_snapshot': initial.get('snapshot'), 'initial_sha256': initial.get('snapshot_sha256'),

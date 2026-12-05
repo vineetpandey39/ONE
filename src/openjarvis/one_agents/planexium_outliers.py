@@ -127,6 +127,8 @@ def footage_preview(candidate: dict, support: list[dict]) -> dict:
     """Fail closed on administrative/personnel stories and invisible angles."""
     topic_terms = _terms(candidate.get("topic", ""))
     visual = sorted(topic_terms - _NON_VISUAL)
+    if topic_terms & _NON_VISUAL and not topic_terms & _SINGLE_ENTITY:
+        return {"status": "administrative_story_rejected", "visual_terms": visual}
     if len(visual) < 2 and not set(visual) & _SINGLE_ENTITY:
         return {"status": "insufficient_visible_subject", "visual_terms": visual}
     demonstrated = [row["url"] for row in support if set(row.get("matched_terms", [])) & set(visual)]
