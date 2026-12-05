@@ -64,7 +64,7 @@ class BackgroundControl:
                 name += chunk
             self.create(71, 'ONE absolute touch', TOUCH)
             self.create(72, 'ONE keyboard', KEYBOARD)
-            time.sleep(.4)
+            time.sleep(1.5)
             return self
         except Exception:
             self.__exit__(None, None, None)
@@ -81,8 +81,9 @@ class BackgroundControl:
         if not (0<=x<width and 0<=y<height): raise ValueError('Point outside phone display')
         point=struct.pack('<HH',round(x*32767/(width-1)),round(y*32767/(height-1)))
         self.report(71,b'\x01\x00'+point+b'\x01')
-        time.sleep(.1)
+        time.sleep(.3)
         self.report(71,b'\x00\x00'+point+b'\x01')
+        time.sleep(.7)
 
     def key(self,usage,modifier=0):
         self.report(72,bytes([modifier,0,usage,0,0,0,0,0]))
