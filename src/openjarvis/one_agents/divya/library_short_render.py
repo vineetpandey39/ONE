@@ -29,8 +29,9 @@ def render(root):
         page.screenshot(path=str(out/'no-sung-word.png'),omit_background=True)
         for i,word in enumerate(words):
             first=i//2*2;phrase=words[first:first+2]
-            # CTA starts at 8s: never leave a rasterized hook underneath it.
-            hook=m.get('display_title','') if i<4 and float(word['end'])<=8 else ''
+            # Never leave a rasterized hook underneath the first CTA.
+            cta_start=min(8.0,duration-5.0)
+            hook=m.get('display_title','') if i<4 and float(word['end'])<=cta_start else ''
             page.set_content(marker_html([w['text'] for w in phrase],i-first,
                 hook=hook))
             page.evaluate('document.fonts.ready')
