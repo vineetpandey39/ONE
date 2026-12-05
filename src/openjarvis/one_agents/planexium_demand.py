@@ -172,8 +172,9 @@ def candidates(recent, read=space_research.read_public):
 
 
 def select_topic(root, recent, *, client=None, synthesize=None, read=space_research.read_public,
-                 channel_performance=None, reusable=None):
+                 channel_performance=None, reusable=None, outlier_collector=None):
     """Commission exclusively through Sanjeevani; historical parsers above are read-only."""
     from .sanjeevani_science import select_topic as select
     return select(root, recent, reusable=reusable, synthesize=synthesize,
-                  read=read, channel_performance=channel_performance)
+                  read=read, channel_performance=channel_performance,
+                  outlier_collector=outlier_collector)
