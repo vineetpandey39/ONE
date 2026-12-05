@@ -7914,7 +7914,7 @@ VISTA_MAX_TOPIC_ATTEMPTS = 4
 
 
 def _vista_footage_topic_fallback(job: dict[str, Any], payload: dict[str, Any],
-                                  reason: str) -> dict[str, Any]:
+                                  reason: str, *, reserved: bool = False) -> dict[str, Any]:
     """Commission the next grounded VISTA topic after both footage providers fail.
 
     One secondary topic was too brittle for a daily slot: two geographically
@@ -7955,6 +7955,7 @@ def _vista_footage_topic_fallback(job: dict[str, Any], payload: dict[str, Any],
         }, ensure_ascii=False),
         mode="execute",
         tier="fast",
+        reserved=reserved,
         dedupe_key=f"vista:{origin}:{slot}:topic-fallback:{attempt + 1}",
     )
     return {
@@ -8022,7 +8023,11 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
             try:
                 result = runner.run(runner_payload)
             except Exception as exc:
-                if type(exc).__name__ == "VistaFootageUnavailable":
+                from .vista_footage import EssentialFootageUnavailable
+
+                if (isinstance(exc, EssentialFootageUnavailable)
+                        or type(exc).__name__ == "VistaFootageUnavailable"):
+                    _require_active_job(job, "commission the next VISTA topic")
                     return _vista_footage_topic_fallback(job, payload, str(exc))
                 raise
         handoff = result.get("handoff") if isinstance(result, dict) else None

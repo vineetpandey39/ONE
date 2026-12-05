@@ -6,6 +6,43 @@ from pathlib import Path
 from . import footage_geography, helios_repair_coordination
 
 
+def resume_exhausted_topic(job_id: str, spec_sha256: str):
+    """Recover a failed mixed-provider slot through HELIOS's original trigger."""
+    from . import runtime
+
+    previous = runtime.get_job(job_id)
+    if (not previous or previous["agent_id"] != "vista" or previous["mode"] != "execute"
+            or previous["status"] != "failed" or previous["external_job"] != f"vista:{job_id}"
+            or previous["external_kind"] != "vista_checkpoint"):
+        raise ValueError("Expected a failed VISTA production checkpoint")
+    reason, _, traceback = previous["error"].partition("\n\nTraceback")
+    if (not reason.startswith("Pexels: no verified unique footage for slot ")
+            or "_acquire_envato_vertical_assets" not in traceback
+            or "EssentialFootageUnavailable" not in traceback):
+        raise ValueError("Expected an exhausted mixed-provider location-proof slot")
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now = datetime.now(ist)
+    if datetime.fromisoformat(previous["created_at"]).astimezone(ist).date() != now.date():
+        raise ValueError("VISTA topic recovery requires today's IST job")
+    task = json.loads(previous["task"])
+    origin = task["origin_job"]
+    if not runtime._job_fired_by_trigger(f"daily-vista-short-{task['slot']}", origin):
+        raise ValueError("VISTA checkpoint has no authentic standing trigger receipt")
+
+    with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
+        active = {"queued", "reserved", "running"}
+        if any(row["status"] in active for row in runtime.list_agent_jobs("vista", 100)):
+            raise ValueError("VISTA already has an active job")
+        checkpoint = saved_script_run(runtime._load_vista_runner().ROOT,
+                                      task["production_spec"], now.strftime("%Y%m%d"))
+        if (checkpoint is None
+                or footage_geography.sha(checkpoint / "spec.json") != spec_sha256):
+            raise ValueError("VISTA requires the checked pre-narration script revision")
+        with helios_repair_coordination.repair_dispatch(previous, f"topic-fallback:{spec_sha256}"):
+            return runtime._vista_footage_topic_fallback(previous, task, reason, reserved=True)
+
+
 def saved_script_run(root: Path, spec: dict, day: str) -> Path | None:
     """Find the current commission's script saved before acquisition."""
     slug = str(spec.get("slug") or "")
