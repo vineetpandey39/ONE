@@ -16,7 +16,7 @@ HOOK_TOP = 1170
 
 def marker_html(words, active_index, *, hook='', brand='SHLOKA BY SHLOKA'):
     """Show only supplied sung words; never invent an upcoming sacred line."""
-    if not words or not 0 <= active_index < len(words):
+    if not words or (active_index is not None and not 0 <= active_index < len(words)):
         raise ValueError('Marker requires supplied lyric words and an active word')
     spans=' '.join('<span class="word '+('current' if i==active_index else '')+'">'
                    +html.escape(str(word))+'</span>' for i,word in enumerate(words))

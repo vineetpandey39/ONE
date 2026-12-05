@@ -1,5 +1,8 @@
 """ALANKAAR visual bed and own CTA SFX for official Shorts-library attachment."""
 from pathlib import Path
+import hashlib
+import json
+import math
 import subprocess
 from .core import read, write, artifact, digest, Blocked
 from .render import cards_module
@@ -7,18 +10,37 @@ from .shorts_lyrics import marker_html, validate_bounds, VERSION
 from .portrait_vfx import shot_plan, camera_filter, render_overlay, DEFAULT_PROTECTED
 
 
-def render(root):
-    root=Path(root);m=read(root/'mission.json');timing=read(root/'word-marker-timing.json')
+def render_inputs(root):
+    m = read(root/'mission.json')
+    raw = (root/'word-marker-timing.json').read_bytes()
+    timing = json.loads(raw.decode('utf-8'))
     if m.get('music_source')!='youtube_shorts_library':
         raise Blocked('Official-library render requires an explicit library mission')
-    words=timing['words'];duration=float(timing['duration']);scenes=m.get('scenes') or []
-    if not scenes or not words or duration<=0:raise Blocked('Scenes and measured sung-word timings required')
+    try:
+        duration = float(timing['duration'])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Blocked('Word-marker timing requires an explicit duration in seconds') from exc
+    words=timing.get('words');scenes=m.get('scenes') or []
+    if not scenes or not words or not math.isfinite(duration) or duration<=0:
+        raise Blocked('Scenes and measured sung-word timings required')
+    if m.get('requested_duration_seconds') is not None and duration != float(m['requested_duration_seconds']):
+        raise Blocked('Word-marker duration does not match the mission duration')
     for i,w in enumerate(words):
         if not 0<=float(w['start'])<float(w['end'])<=duration:
             raise Blocked('Invalid sung-word timestamp')
         if i and float(w['start'])<float(words[i-1]['end']):raise Blocked('Overlapping sung words')
+    if float(words[0]['start'])>1:
+        raise Blocked('Trim library sound to the first sung word before marker rendering')
+    return m, timing, duration, hashlib.sha256(raw).hexdigest()
+
+
+def render(root):
+    root = Path(root)
+    m, timing, duration, timing_sha256 = render_inputs(root)
+    words = timing['words']
+    scenes = m['scenes']
     out=root/'edit/library-short';out.mkdir(parents=True,exist_ok=True)
-    cards=cards_module(read(root/'config.json'));bounds=[]
+    cards=cards_module(read(root/'config.json'));bounds=[];inactive_paths={};inactive_for_word=[]
     # Headless software capture never opens a desktop window or takes PC focus.
     cards.launch_chromium=lambda pw:pw.chromium.launch(channel='chrome',headless=True,
         args=['--disable-gpu','--disable-gpu-compositing'])
@@ -29,10 +51,11 @@ def render(root):
         page.screenshot(path=str(out/'no-sung-word.png'),omit_background=True)
         for i,word in enumerate(words):
             first=i//2*2;phrase=words[first:first+2]
+            display_words=[w['text'] for w in phrase]
             # Never leave a rasterized hook underneath the first CTA.
             cta_start=min(8.0,duration-5.0)
             hook=m.get('display_title','') if i<4 and float(word['end'])<=cta_start else ''
-            page.set_content(marker_html([w['text'] for w in phrase],i-first,
+            page.set_content(marker_html(display_words,i-first,
                 hook=hook))
             page.evaluate('document.fonts.ready')
             boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
@@ -40,24 +63,33 @@ def render(root):
             except ValueError:
                 # Sanskrit compounds can be too wide as a two-word pair. Keep
                 # the exact sung compound intact and show that one word alone.
-                page.set_content(marker_html([word['text']],0,
+                display_words=[word['text']]
+                page.set_content(marker_html(display_words,0,
                     hook=hook))
                 page.evaluate('document.fonts.ready')
                 boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
             bounds.append(validate_bounds(boxes))
             page.screenshot(path=str(out/f'word-{i:02}.png'),omit_background=True)
+            key=tuple(display_words)
+            if key not in inactive_paths:
+                path=out/f'inactive-phrase-{len(inactive_paths):03}.png'
+                page.set_content(marker_html(display_words,None))
+                page.evaluate('document.fonts.ready')
+                boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
+                validate_bounds(boxes)
+                page.screenshot(path=str(path),omit_background=True)
+                inactive_paths[key]=path
+            inactive_for_word.append(inactive_paths[key])
     rows=[]
     if float(words[0]['start'])>0:
-        if float(words[0]['start'])>1:
-            raise Blocked('Trim library sound to the first sung word before marker rendering')
-        rows += ["file '"+(out/'no-sung-word.png').as_posix()+"'",f'duration {float(words[0]["start"]):.6f}']
+        rows += ["file '"+inactive_for_word[0].as_posix()+"'",f'duration {float(words[0]["start"]):.6f}']
     for i,word in enumerate(words):
         end=float(word['end'])
         rows += ["file '"+(out/f'word-{i:02}.png').as_posix()+"'",f'duration {end-float(word["start"]):.6f}']
         next_start=float(words[i+1]['start']) if i+1<len(words) else duration
         if next_start>end:
-            rows += ["file '"+(out/'no-sung-word.png').as_posix()+"'",f'duration {next_start-end:.6f}']
-    rows += ["file '"+(out/'no-sung-word.png').as_posix()+"'"]
+            rows += ["file '"+inactive_for_word[i].as_posix()+"'",f'duration {next_start-end:.6f}']
+    rows += ["file '"+inactive_for_word[-1].as_posix()+"'"]
     (out/'markers.txt').write_text('\n'.join(rows),encoding='utf-8')
     clips=[];shots=shot_plan(duration,scenes)
     for i,shot in enumerate(shots):
@@ -91,11 +123,17 @@ def render(root):
     cta=apply_short(root,target,seconds=duration)
     target=Path(cta['file'])
     result={'status':'RENDERED','file':str(target),'sha256':digest(target),'layout_policy':VERSION,
+            'word_marker_timing_sha256':timing_sha256,
             'bounds_checked':len(bounds),'silent_for_official_mobile_music':False,
             'original_audio':'local original click/bell SFX only','official_library_music_embedded':False,
             'requires_official_mobile_music_attachment':True,'subscribe_cta':cta,
             'sung_timing_human_verified':timing.get('human_verified') is True,
             'unresolved_timing_regions':timing.get('unresolved_regions',[]),
+            'review_required_regions':timing.get('review_required_regions',[]),
+            'timing_method':timing.get('method',timing.get('timing_method','unspecified')),
+            'timing_coverage_claim':timing.get('coverage_claim','not certified'),
+            'gap_display':'previous exact phrase remains visible with no active gold marker',
+            'inactive_phrase_states':len(inactive_paths),
             'shot_count':len(shots),'distinct_images':len({s['image'] for s in shots}),
             'shots':shots,'vfx':effects,'camera_modes':sorted({s['camera'] for s in shots}),
             'duration_seconds':duration,'planned_frames':sum(s['frames'] for s in shots)}
