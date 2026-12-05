@@ -204,7 +204,7 @@ def _short_tags(m,tags,keyword,hook,number):
     additions+=_DEITY_TERMS.get(deity,[f'{deity} bhajan shorts','hindi bhajan shorts'])
     return valid_tags(additions+tags)
 
-def _validate_short_seo(item,hook,keyword):
+def _validate_short_seo(item,hook,keyword,*,library_music=False):
     title=item['title'];description=item['description'];tags=item['tags']
     hashtags=[w for w in description.split() if w.startswith('#')]
     problems=[]
@@ -214,14 +214,47 @@ def _validate_short_seo(item,hook,keyword):
     if title.casefold().count('#shorts')!=1:problems.append('title must contain one #Shorts')
     if re.search(r'\bpart\s*\d+\b',title+' '+description,re.I):problems.append('PART labels are forbidden')
     if hook not in description:problems.append('hook missing from description')
-    if 'Full song:' not in description or 'Subscribe:' not in description:problems.append('conversion links missing')
+    if 'Subscribe:' not in description or (not library_music and 'Full song:' not in description):problems.append('conversion links missing')
+    if library_music and ('Music:' not in description or 'YouTube Shorts music library' not in description):
+        problems.append('official library attribution missing')
     if not 3<=len(hashtags)<=5:problems.append('visible hashtag count must be 3-5')
     if len(tags)<18 or tag_characters(tags)<300:problems.append('search tag coverage too thin')
     if any(marker.casefold() in description.casefold() for marker in _GENERIC_DESCRIPTION_MARKERS):problems.append('generic channel boilerplate')
     if problems:raise Blocked('Short SEO gate: '+', '.join(problems))
 
+def library_short_metadata(root):
+    """ARES package for official in-app music, without claiming a new recording."""
+    m=read(root/'mission.json');brief=read(root/'review-package/metadata-brief.json')
+    music=m.get('library_music') or {}
+    if not music.get('title') or not music.get('artist') or music.get('attachment_route')!='youtube_create':
+        raise Blocked('Library Short requires the selected recording, artist and official attachment route')
+    keyword=brief['keyword'].strip();hook=_clean_hook(brief['hook'])
+    description=(f'{keyword} — {hook}। {brief["summary"]}\n\n'
+                 f'Music: {music["title"]} — {music["artist"]}. '
+                 'YouTube Shorts music library से YouTube Create में जोड़ा गया official sound।\n'
+                 'दृश्य AI-generated devotional illustrations हैं; motion और सुनहरा word-marker '
+                 'Shloka By Shloka द्वारा संपादित हैं।\n\n'
+                 'आपको कान्हा की कौन-सी लीला सबसे प्रिय है? Comment में बताइए।\n'
+                 f'Subscribe: {_SUBSCRIBE}\n\n'
+                 f'{brief["song_hashtag"]} #KrishnaBhajan #Shorts')
+    tags=valid_tags([keyword,f'{keyword} {music["artist"]}',*brief.get('tags',[]),
+                     *_DEITY_TERMS.get(str(m.get('deity')).casefold(),[]),
+                     'Shloka By Shloka','shlokabyshloka'])
+    item={'id':'library-short-01','title':_short_title(hook,keyword,1,m.get('deity')),
+          'description':description,'tags':tags,'privacy':'private','language':'hi'}
+    _validate_short_seo(item,hook,keyword,library_music=True)
+    package={'owner':'ARES','handoff':'ARES → ECHO: official mobile music attachment, private upload, read-back verification',
+             'source':'youtube_shorts_library','keyword':keyword,'channel_id':m['channel_id'],
+             'shorts':[item],'tag_characters':tag_characters(tags),'status':'DRAFT',
+             'audit':{'ok':True,'library_attribution':True,'search_coverage':len(tags),'no_full_song_claim':True}}
+    write(root/'publishing/seo.json',package)
+    write(root/'publishing/youtube-seo-package.json',package)
+    return {'status':'DRAFT','files':[str(root/'publishing/seo.json')]}
+
+
 def metadata(root):
     m=read(root/'mission.json')
+    if m.get('music_source')=='youtube_shorts_library':return library_short_metadata(root)
     brief=read(root/'review-package/metadata-brief.json')
     keyword=brief['keyword'].strip()
     package=_ares_long_form(root,m,brief)
