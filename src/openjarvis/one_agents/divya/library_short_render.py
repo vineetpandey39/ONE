@@ -4,6 +4,7 @@ import subprocess
 from .core import read, write, artifact, digest, Blocked
 from .render import cards_module
 from .shorts_lyrics import marker_html, validate_bounds, VERSION
+from .portrait_vfx import shot_plan, camera_filter, render_overlay, DEFAULT_PROTECTED
 
 
 def render(root):
@@ -40,22 +41,36 @@ def render(root):
         rows += ["file '"+(out/f'word-{i:02}.png').as_posix()+"'",f'duration {end-float(word["start"]):.6f}']
     rows += ["file '"+(out/f'word-{len(words)-1:02}.png').as_posix()+"'"]
     (out/'markers.txt').write_text('\n'.join(rows),encoding='utf-8')
-    clips=[];frames=round(duration*30/len(scenes))+1
-    for i,scene in enumerate(scenes):
-        image=artifact(root,scene['image']);clip=out/f'scene-{i:02}.mp4';clips.append(clip)
+    clips=[];shots=shot_plan(duration,scenes)
+    for i,shot in enumerate(shots):
+        image=artifact(root,shot['image']);clip=out/f'scene-{i:02}.mp4';clips.append(clip)
         if not image.is_file():raise Blocked('Missing approved scene image')
         subprocess.run(['ffmpeg','-v','error','-y','-i',str(image),'-vf',
-            "scale=1200:2134,crop=1080:1920,zoompan=z='1+0.00065*on':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d="+str(frames)+":s=1080x1920:fps=30,format=yuv420p",
-            '-frames:v',str(frames),'-an','-c:v','libx264','-preset','veryfast','-crf','19','-threads','2',str(clip)],check=True)
+            camera_filter(shot['camera'],shot['frames']),
+            '-frames:v',str(shot['frames']),'-an','-c:v','libx264','-preset','veryfast','-crf','19','-threads','2',str(clip)],check=True)
     (out/'scenes.txt').write_text(''.join("file '"+p.as_posix()+"'\n" for p in clips),encoding='utf-8')
     target=out/'visuals-with-markers.mp4'
+    vfx=m.get('vfx',True);settings=vfx if isinstance(vfx,dict) else {}
+    enabled=vfx is not False and settings.get('enabled',True) is not False
+    extra=[];graph='[0:v][1:v]overlay=0:0:format=auto,format=yuv420p[v]'
+    effects={'enabled':False,'effects':[]}
+    if enabled:
+        protected=list(DEFAULT_PROTECTED)+list(settings.get('protected_regions') or [])
+        effects={'enabled':True,**render_overlay(out/'portrait-vfx.mkv',duration,protected=protected)}
+        extra=['-i',str(out/'portrait-vfx.mkv')]
+        graph=('[2:v]scale=1080:1920:flags=bilinear,format=rgba[fx];'
+               '[0:v][fx]overlay=0:0:format=auto[scene];'
+               '[scene][1:v]overlay=0:0:format=auto,format=yuv420p[v]')
     subprocess.run(['ffmpeg','-v','error','-y','-f','concat','-safe','0','-i',str(out/'scenes.txt'),
-        '-f','concat','-safe','0','-i',str(out/'markers.txt'),'-filter_complex',
-        '[0:v][1:v]overlay=0:0:format=auto,format=yuv420p[v]','-map','[v]','-t',str(duration),
+        '-f','concat','-safe','0','-i',str(out/'markers.txt'),*extra,'-filter_complex',
+        graph,'-map','[v]','-t',str(duration),
         '-an','-r','30','-c:v','libx264','-preset','veryfast','-threads','2','-filter_complex_threads','1',
         '-crf','19','-movflags','+faststart',str(target)],check=True)
     result={'status':'RENDERED','file':str(target),'sha256':digest(target),'layout_policy':VERSION,
             'bounds_checked':len(bounds),'silent_for_official_mobile_music':True,
-            'sung_timing_human_verified':timing.get('human_verified') is True}
+            'sung_timing_human_verified':timing.get('human_verified') is True,
+            'shot_count':len(shots),'distinct_images':len({s['image'] for s in shots}),
+            'shots':shots,'vfx':effects,'camera_modes':sorted({s['camera'] for s in shots}),
+            'duration_seconds':duration,'planned_frames':sum(s['frames'] for s in shots)}
     write(root/'qa/library-short-render.json',result)
     return result

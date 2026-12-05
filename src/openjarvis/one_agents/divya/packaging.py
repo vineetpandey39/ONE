@@ -229,14 +229,19 @@ def library_short_metadata(root):
     if not music.get('title') or not music.get('artist') or music.get('attachment_route')!='youtube_create':
         raise Blocked('Library Short requires the selected recording, artist and official attachment route')
     keyword=brief['keyword'].strip();hook=_clean_hook(brief['hook'])
+    question={'krishna':'आपको कान्हा की कौन-सी लीला सबसे प्रिय है?',
+              'shiva':'शिव भक्ति के इन दृश्यों में कौन-सा भाव आपके मन को छू गया?',
+              'hanuman':'हनुमान भक्ति की कौन-सी पंक्ति आपके मन को छू गई?'}
+    comment_prompt=question.get(str(m.get('deity')).casefold(),'इस भक्ति गीत की कौन-सी पंक्ति आपके मन को छू गई?')
+    hashtags=f'{brief["song_hashtag"]} {_visible_hashtags(m)[0]} #Shorts'
     description=(f'{keyword} — {hook}। {brief["summary"]}\n\n'
                  f'Music: {music["title"]} — {music["artist"]}. '
                  'YouTube Shorts music library से YouTube Create में जोड़ा गया official sound।\n'
                  'दृश्य AI-generated devotional illustrations हैं; motion और सुनहरा word-marker '
                  'Shloka By Shloka द्वारा संपादित हैं।\n\n'
-                 'आपको कान्हा की कौन-सी लीला सबसे प्रिय है? Comment में बताइए।\n'
+                 f'{comment_prompt} Comment में बताइए।\n'
                  f'Subscribe: {_SUBSCRIBE}\n\n'
-                 f'{brief["song_hashtag"]} #KrishnaBhajan #Shorts')
+                 f'{hashtags}')
     tags=valid_tags([keyword,f'{keyword} {music["artist"]}',*brief.get('tags',[]),
                      *_DEITY_TERMS.get(str(m.get('deity')).casefold(),[]),
                      'Shloka By Shloka','shlokabyshloka'])
