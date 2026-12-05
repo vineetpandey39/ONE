@@ -29,6 +29,7 @@ SCRCPY = Path(os.environ.get(
     r"E:\ONE-Suite\tools\android\scrcpy-win64-v5.0.1\scrcpy.exe",
 ))
 EXPECTED_MODEL = "M2007J3SI"
+EXPECTED_SERIAL = "9fdb7f8d"
 YOUTUBE = "com.google.android.youtube"
 STUDIO = "com.google.android.apps.youtube.creator"
 WINDOW_TITLE = "ONE Mobile Bridge - Shloka By Shloka"
@@ -56,7 +57,9 @@ def discover(runner: Runner = _run) -> str:
     """Return the current TLS connection endpoint for the paired phone."""
     _ok(runner([str(ADB), "start-server"]), "ADB start")
     output = _ok(runner([str(ADB), "mdns", "services"]), "ADB mDNS discovery")
-    matches = re.findall(r"_adb-tls-connect\._tcp\s+(\d{1,3}(?:\.\d{1,3}){3}:\d+)", output)
+    services = re.findall(r"(\S+)\s+_adb-tls-connect\._tcp\s+(\d{1,3}(?:\.\d{1,3}){3}:\d+)", output)
+    matches = list(dict.fromkeys(endpoint for name,endpoint in services
+                               if name.startswith('adb-'+EXPECTED_SERIAL+'-')))
     if len(matches) != 1:
         raise RuntimeError(f"Expected one paired Shloka phone, found {len(matches)}")
     return matches[0]
@@ -66,11 +69,43 @@ def connect(endpoint: str | None = None, runner: Runner = _run) -> str:
     endpoint = endpoint or discover(runner)
     output = _ok(runner([str(ADB), "connect", endpoint]), "ADB connect")
     if "connected" not in output.casefold() and "already" not in output.casefold():
-        raise RuntimeError(f"ADB did not confirm connection: {output}")
+        # Wireless debugging rotates its TLS port. Rediscover the already-paired
+        # physical phone instead of treating a job's cached port as authoritative.
+        endpoint=discover(runner)
+        output=_ok(runner([str(ADB),'connect',endpoint]),'ADB reconnect')
+        if 'connected' not in output.casefold() and 'already' not in output.casefold():
+            raise RuntimeError('Paired phone is temporarily unavailable; retain the queued job')
     model = _ok(runner([str(ADB), "-s", endpoint, "shell", "getprop", "ro.product.model"]), "model read")
     if model.strip() != EXPECTED_MODEL:
         raise RuntimeError(f"Refusing unexpected Android model: {model.strip()!r}")
+    serial=_ok(runner([str(ADB),'-s',endpoint,'shell','getprop','ro.serialno']),'serial read')
+    if serial.strip()!=EXPECTED_SERIAL:
+        raise RuntimeError('Refusing an Android device other than the paired Shloka phone')
     return endpoint
+
+
+def control_request(row, *, state_path=CONTROL_STATE):
+    """Use the hidden controller; recover rotated ports without PC input.
+
+    A failed mutation is not replayed: the caller must observe the new screen,
+    avoiding a duplicate tap on Upload or Publish after an ambiguous disconnect.
+    """
+    def send():
+        state=json.loads(Path(state_path).read_text())
+        url=urlparse(state['url']);conn=http.client.HTTPConnection(url.hostname,url.port,timeout=20)
+        try:
+            conn.request('POST','/',json.dumps(row),{'Authorization':'Bearer '+state['token'],
+                         'Content-Type':'application/json'})
+            response=conn.getresponse();data=response.read()
+            if response.status!=200:raise RuntimeError('Phone controller disconnected: '+str(response.status))
+            return data
+        finally:conn.close()
+    try:return send()
+    except (OSError,ValueError,KeyError,http.client.HTTPException,RuntimeError):
+        launch_control()
+        if row.get('action') not in {'status','screenshot'}:
+            raise RuntimeError('PHONE_RECONNECTED: inspect screen before retrying the action; no tap replayed')
+        return send()
 
 
 def status(endpoint: str | None = None, runner: Runner = _run) -> dict:
