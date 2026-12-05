@@ -8,6 +8,7 @@ import time
 import ipaddress
 from urllib.parse import urlparse
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timezone
 from pathlib import Path
 from .core import read,write,digest
@@ -210,6 +211,27 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
     return {'id':row['id'],'platform':row['platform'],'status':outcome['status'],'published':outcome['status']=='PUBLISHED'}
 
 
+def drain(home,platform,*,budget_seconds=180,adapter_factory=ReelAdapter):
+    """Finish the normal multi-phase flow today; bound waits and unsafe outcomes."""
+    deadline=time.monotonic()+budget_seconds;reconcile_id=None;result={'status':'IDLE','published':False}
+    for _ in range(16):
+        if time.monotonic()>=deadline:return result
+        result=worker(home,platform=platform,publish_authorized=True,
+                      adapter_factory=adapter_factory,reconcile_id=reconcile_id)
+        if result['status'] not in {'RETRY','UNKNOWN'}:return result
+        with connection(home) as db:
+            row=db.execute('SELECT checkpoint,next_attempt FROM outbox WHERE id=?',(result['id'],)).fetchone()
+        if result['status']=='UNKNOWN':
+            if not json.loads(row['checkpoint']).get('remote_id'):return result
+            reconcile_id=result['id'];wait=10
+        else:
+            reconcile_id=None;wait=max(0,float(row['next_attempt'])-time.time())
+        if wait>deadline-time.monotonic():return result
+        while wait>0:
+            part=min(wait,30);time.sleep(part);wait-=part
+    return result
+
+
 def daily(home,outputs,*,publish_authorized=False):
     initialize(home);prepared=[];blocked=[]
     # Explicit clean-media commissions only. Private runs, raw draft files and
@@ -217,7 +239,10 @@ def daily(home,outputs,*,publish_authorized=False):
     for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready.json')):
         try:prepared.extend(prepare(home,path))
         except Exception as exc:blocked.append({'manifest':str(path),'reason':type(exc).__name__})
-    results=[worker(home,platform=p,publish_authorized=publish_authorized) for p in PLATFORMS]
+    if publish_authorized:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda p:drain(home,p),PLATFORMS))
+    else:results=[worker(home,platform=p,publish_authorized=False) for p in PLATFORMS]
     result={'prepared':prepared,'blocked_inputs':blocked,'worker_results':results,'published':any(r['published'] for r in results)}
     write(Path(home)/'daily-last-run.json',result);return result
 

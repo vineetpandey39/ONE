@@ -104,11 +104,15 @@ class ReelAdapter:
             if state.get('phase')=='upload_sent':
                 state['phase']='upload_pending';persist(state)
                 return {'status':'RETRY','delay':30,'checkpoint':state}
+            if state.get('phase')=='processing':
+                return {'status':'RETRY','delay':20,'checkpoint':state}
         else:
             response=self._call('GET',remote,params={'fields':'status_code,status'})
             if response.get('status_code')=='PUBLISHED':
                 state['phase']='published';persist(state)
                 return {'status':'PUBLISHED','checkpoint':state}
+            if state.get('phase')=='processing':
+                return {'status':'RETRY','delay':20,'checkpoint':state}
         return {'status':'UNKNOWN','checkpoint':state,'reason':'Publication not authoritatively reconciled; no write replayed'}
 
     def step(self,item,checkpoint,persist):
