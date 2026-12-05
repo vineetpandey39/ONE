@@ -11,6 +11,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
+import json
+import time
+import http.client
+from urllib.parse import urlparse
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -27,6 +32,8 @@ EXPECTED_MODEL = "M2007J3SI"
 YOUTUBE = "com.google.android.youtube"
 STUDIO = "com.google.android.apps.youtube.creator"
 WINDOW_TITLE = "ONE Mobile Bridge - Shloka By Shloka"
+CONTROL_STATE = Path(os.environ.get('ONE_MOBILE_CONTROL_STATE',
+    r'C:\Users\pc\Documents\Codex\one-mobile-bridge\control.json'))
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -81,7 +88,7 @@ def status(endpoint: str | None = None, runner: Runner = _run) -> dict:
         "youtube": YOUTUBE in installed,
         "studio": STUDIO in installed,
         "never_sleep": timeout.strip() == "2147483647",
-        "control": "scrcpy-uhid",
+        "control": "scrcpy-uhid-background",
         "credentials_stored": False,
     }
 
@@ -90,14 +97,32 @@ def launch_control(endpoint: str | None = None, runner: Runner = _run) -> dict:
     endpoint = connect(endpoint, runner)
     if not SCRCPY.is_file():
         raise RuntimeError(f"scrcpy missing: {SCRCPY}")
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    def healthy():
+        try:
+            state=json.loads(CONTROL_STATE.read_text())
+            if state['endpoint']!=endpoint:return False
+            url=urlparse(state['url'])
+            conn=http.client.HTTPConnection(url.hostname,url.port,timeout=2)
+            conn.request('POST','/',json.dumps({'action':'status'}),{
+                'Authorization':'Bearer '+state['token'],'Content-Type':'application/json'})
+            response=conn.getresponse();response.read();conn.close()
+            return response.status==200
+        except (OSError,ValueError,KeyError,http.client.HTTPException):return False
+    if healthy():
+        return {'status':'CONTROL_READY','endpoint':endpoint,'mode':'BACKGROUND_UHID','desktop_input':False}
+    CONTROL_STATE.parent.mkdir(parents=True,exist_ok=True)
+    env=os.environ.copy()
+    env['PYTHONPATH']=str(Path(__file__).resolve().parents[3])
     subprocess.Popen(
-        [str(SCRCPY), "--serial", endpoint, "--window-title", WINDOW_TITLE,
-         "--no-audio", "--keep-active", "--mouse=uhid", "--keyboard=uhid"],
+        [sys.executable,'-m','openjarvis.one_agents.divya.mobile_background','serve',
+         str(CONTROL_STATE),'--endpoint',endpoint],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=flags, close_fds=True,
+        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), close_fds=True,env=env,
     )
-    return {"status": "CONTROL_STARTED", "endpoint": endpoint, "mode": "UHID", "title": WINDOW_TITLE}
+    for _ in range(30):
+        if healthy():return {'status':'CONTROL_READY','endpoint':endpoint,'mode':'BACKGROUND_UHID','desktop_input':False}
+        time.sleep(.3)
+    raise RuntimeError('Background mobile controller did not become healthy')
 
 
 def launch_app(package: str, endpoint: str | None = None, runner: Runner = _run) -> dict:

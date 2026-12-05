@@ -9,6 +9,8 @@ import socket
 import struct
 import subprocess
 import time
+import secrets
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from .mobile_bridge import ADB, SCRCPY, connect
@@ -108,10 +110,42 @@ class BackgroundControl:
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=['tap','key','text','screenshot','xml'])
+    p.add_argument('action',choices=['tap','key','text','screenshot','xml','serve'])
     p.add_argument('values',nargs='*')
     p.add_argument('--endpoint')
     a=p.parse_args()
+    if a.action=='serve':
+        state_path=Path(a.values[0]).resolve()
+        with BackgroundControl(a.endpoint) as control:
+            token=secrets.token_urlsafe(32)
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self,*args): pass
+                def do_POST(self):
+                    if self.headers.get('Authorization')!='Bearer '+token:
+                        self.send_error(403);return
+                    try:
+                        row=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                        action=row['action']
+                        if action=='tap':control.tap(int(row['x']),int(row['y']))
+                        elif action=='key':control.key(int(row['usage']))
+                        elif action=='text':control.text(row['text'])
+                        elif action=='screenshot':
+                            data=control.adb('exec-out','screencap','-p',binary=True)
+                            self.send_response(200);self.end_headers();self.wfile.write(data);return
+                        elif action=='status':pass
+                        else:raise ValueError('Unsupported action')
+                        data=json.dumps({'status':'OK','desktop_input':False,'action':action}).encode()
+                        self.send_response(200);self.end_headers();self.wfile.write(data)
+                    except Exception as exc:
+                        self.send_error(400,str(exc))
+            server=HTTPServer(('127.0.0.1',0),Handler)
+            state_path.parent.mkdir(parents=True,exist_ok=True)
+            state_path.write_text(json.dumps({'url':f'http://127.0.0.1:{server.server_port}',
+                'token':token,'endpoint':control.endpoint}),encoding='utf-8')
+            print('BACKGROUND_SERVER_READY',flush=True)
+            try:server.serve_forever()
+            finally:server.server_close();state_path.unlink(missing_ok=True)
+        return
     if a.action in {'screenshot','xml'}:
         c=BackgroundControl(a.endpoint)
         path=Path(a.values[0]);path.parent.mkdir(parents=True,exist_ok=True)
