@@ -5124,6 +5124,9 @@ def _run_platform_publisher(job: dict[str, Any]) -> dict[str, Any]:
 def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
     """Prepare, submit, and monitor one KDP listing as resumable phases."""
     payload = _json_task(job)
+    if payload.get('phase') == 'observe_paperback':
+        from openjarvis.one_agents.paperback_observer import observe
+        return observe(job, payload, get_job)
     if payload.get("workflow") == "google_play_books":
         return {"_blocked": True, "status": "handoff_required",
                 "reason": "Google publishing belongs to GOOGLEBOOKS; HERMES must hand off the existing checkpoint"}

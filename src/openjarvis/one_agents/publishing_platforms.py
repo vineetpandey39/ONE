@@ -92,6 +92,9 @@ def run(job, payload, data_dir, get_job, authorized):
 def resume_due(connect, now=None, enqueue=None):
     now = now or datetime.now(timezone.utc).timestamp()
     with closing(connect()) as db:
+        if enqueue is not None:
+            from openjarvis.one_agents.paperback_observer import schedule
+            schedule(db, enqueue, now)
         rows = db.execute("SELECT id,result FROM jobs WHERE agent_id='googlebooks' "
                           "AND status='awaiting_provider'").fetchall()
         for row in rows:
