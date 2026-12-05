@@ -24,12 +24,23 @@ def render(root):
         args=['--disable-gpu','--disable-gpu-compositing'])
     with cards.CardRenderer() as renderer:
         page=renderer.page;page.set_viewport_size({'width':1080,'height':1920})
+        page.set_content(marker_html([''],0))
+        page.locator('.lyrics').evaluate('(e)=>e.remove()')
+        page.screenshot(path=str(out/'no-sung-word.png'),omit_background=True)
         for i,word in enumerate(words):
             first=i//2*2;phrase=words[first:first+2]
             page.set_content(marker_html([w['text'] for w in phrase],i-first,
                 hook=m.get('display_title','') if i<4 else ''))
             page.evaluate('document.fonts.ready')
             boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
+            try:validate_bounds(boxes)
+            except ValueError:
+                # Sanskrit compounds can be too wide as a two-word pair. Keep
+                # the exact sung compound intact and show that one word alone.
+                page.set_content(marker_html([word['text']],0,
+                    hook=m.get('display_title','') if i<4 else ''))
+                page.evaluate('document.fonts.ready')
+                boxes=page.locator('.lyrics .word').evaluate_all('(els)=>els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})')
             bounds.append(validate_bounds(boxes))
             page.screenshot(path=str(out/f'word-{i:02}.png'),omit_background=True)
     rows=[]
@@ -37,9 +48,12 @@ def render(root):
         # The preview must not highlight a lyric during an instrumental lead-in.
         raise Blocked('Trim library sound to the first sung word before marker rendering')
     for i,word in enumerate(words):
-        end=float(words[i+1]['start']) if i+1<len(words) else duration
+        end=float(word['end'])
         rows += ["file '"+(out/f'word-{i:02}.png').as_posix()+"'",f'duration {end-float(word["start"]):.6f}']
-    rows += ["file '"+(out/f'word-{len(words)-1:02}.png').as_posix()+"'"]
+        next_start=float(words[i+1]['start']) if i+1<len(words) else duration
+        if next_start>end:
+            rows += ["file '"+(out/'no-sung-word.png').as_posix()+"'",f'duration {next_start-end:.6f}']
+    rows += ["file '"+(out/'no-sung-word.png').as_posix()+"'"]
     (out/'markers.txt').write_text('\n'.join(rows),encoding='utf-8')
     clips=[];shots=shot_plan(duration,scenes)
     for i,shot in enumerate(shots):
