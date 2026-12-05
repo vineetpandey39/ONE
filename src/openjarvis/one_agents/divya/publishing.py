@@ -61,6 +61,25 @@ def client(root):
     return module,access,scopes,channel
 
 
+def verify_library_short_metadata(root, video_id):
+    """ECHO must read back ARES metadata on the bound channel before release."""
+    package=read(root/'publishing/seo.json')
+    if package.get('source')!='youtube_shorts_library' or package.get('owner')!='ARES':
+        raise Blocked('Official library Short requires an ARES package')
+    m,access,_,_=client(root)
+    video=m._json('https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id='+video_id,
+                  headers={'Authorization':'Bearer '+access})['items'][0]
+    expected=package['shorts'][0];snippet=video['snippet']
+    if (snippet['channelId']!=CHANNEL or snippet['title']!=expected['title']
+            or snippet['description']!=expected['description']
+            or set(snippet.get('tags',[]))!=set(expected['tags'])):
+        raise Blocked('YouTube metadata differs from the approved ARES package')
+    result={'owner':'ECHO','verified':True,'video_id':video_id,
+            'privacy':video['status']['privacyStatus'],'package_sha256':digest(root/'publishing/seo.json')}
+    write(root/'publishing/seo-readback.json',result)
+    return result
+
+
 def require_continuous_lyrics_release(root):
     """Block stitched songs and any release that bypassed the sung-word review."""
     root=Path(root)

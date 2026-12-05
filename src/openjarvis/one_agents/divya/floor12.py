@@ -34,6 +34,7 @@ def _run_local(job):
     allowed.update(ares={'metadata'},lyra={'assemble'})
     allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
+    allowed['echo'].add('library_seo_verify')
     allowed['raag'].update({'lyric_audit','songwriting_audit'})
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
@@ -75,7 +76,11 @@ def _run_local(job):
             config=read(root/'config.json')
             result=images(root,config,mission,payload.get('limit'))
             write(root/'runtime/image-preproduction.json',result)
-        elif action=='library_short_render':
+        elif action=='library_seo_verify':
+            from .publishing import verify_library_short_metadata
+            result=verify_library_short_metadata(root,payload['video_id'])
+        elif action=='library_short_render' or (action in {'render','proof','reframe_shorts'}
+                and read(root/'mission.json').get('music_source')=='youtube_shorts_library'):
             from .library_short_render import render
             result=render(root)
         elif action in {'metadata','thumbnails','assemble'}:
@@ -259,7 +264,7 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
-    seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo',
+    seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo',
                   'lyric_audit':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar',
                   'finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
