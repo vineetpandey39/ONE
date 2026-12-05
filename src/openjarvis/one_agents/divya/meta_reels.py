@@ -1,0 +1,145 @@
+"""Shloka-only Meta Reel adapter, using the existing per-brand account guard.
+
+Official API contracts reviewed 2026-12-05. No global/ImagineIndia token fallback.
+Every write phase is journaled by the outbox before the network request.
+"""
+from pathlib import Path
+from urllib.parse import urlparse
+from openjarvis.core import social_accounts
+
+SOCIAL_CHANNEL='shloka-by-shloka'
+
+
+class UnknownOutcome(RuntimeError):pass
+class ReadFailure(RuntimeError):pass
+class PublishBlocked(RuntimeError):pass
+
+
+def verified_account(platform,binding,version='v27.0'):
+    login=binding.get('login','instagram')
+    account=social_accounts.resolve_for_post(SOCIAL_CHANNEL,platform,
+        verify=not (platform=='instagram' and login=='facebook'))
+    if account.account_id!=binding.get('account_id') or not account.expected_identity:
+        raise PublishBlocked('Vault account does not match this bound Shloka target')
+    expected=str(binding.get('expected_identity') or '').lstrip('@').casefold()
+    if not expected or account.expected_identity.lstrip('@').casefold()!=expected:
+        raise PublishBlocked('Vault expected identity does not match the Shloka target')
+    host='graph.instagram.com' if platform=='instagram' and login=='instagram' else 'graph.facebook.com'
+    base=f'https://{host}/{version}'
+    if platform=='instagram' and login=='facebook':
+        live,error=social_accounts._graph_identity(base,account.account_id,account.token,'username')
+        if not live or live.lstrip('@').casefold()!=expected:
+            raise PublishBlocked('Instagram Facebook-Login identity verification failed')
+    return account,base
+
+
+class Graph:
+    def request(self,method,url,token,*,data=None,params=None,upload=None,offset=0):
+        import requests
+        headers={'Authorization':('OAuth ' if upload else 'Bearer ')+token}
+        stream=None
+        try:
+            if upload:
+                path=Path(upload);stream=path.open('rb');stream.seek(offset)
+                headers.update({'offset':str(offset),'file_size':str(path.stat().st_size),
+                                'Content-Type':'application/octet-stream'})
+            response=requests.request(method,url,headers=headers,json=data if not upload else None,
+                 params=params,data=stream,timeout=(15,180))
+            if response.status_code>=400:
+                # Do not persist raw Graph errors: they may contain sensitive URLs.
+                error=f'Meta HTTP {response.status_code}'
+                if method=='GET':raise ReadFailure(error)
+                if 400<=response.status_code<500 and response.status_code not in {408,429}:
+                    raise PublishBlocked(error)
+                raise UnknownOutcome(error)
+            body=response.json()
+            if not isinstance(body,dict) or body.get('error'):
+                raise UnknownOutcome('Meta response did not confirm the requested operation')
+            return body
+        except (PublishBlocked,UnknownOutcome,ReadFailure):raise
+        except Exception as exc:
+            if method=='GET':raise ReadFailure('Meta read failed: '+type(exc).__name__) from exc
+            raise UnknownOutcome('Meta write outcome unknown: '+type(exc).__name__) from exc
+        finally:
+            if stream:stream.close()
+
+
+class ReelAdapter:
+    def __init__(self,platform,binding,version='v27.0',graph=None,resolver=verified_account):
+        self.platform=platform;self.binding=binding;self.version=version
+        self.account,self.base=resolver(platform,binding,version)
+        self.graph=graph or Graph()
+
+    def _call(self,method,path,**kwargs):
+        return self.graph.request(method,self.base+'/'+path,self.account.token,**kwargs)
+
+    def step(self,item,checkpoint,persist):
+        """One durable phase. Unknown publish outcomes only enter read-back paths."""
+        state=dict(checkpoint);phase=state.get('phase','new');account=self.account.account_id
+        def save(**changes):state.update(changes);persist(state)
+        if phase=='new':
+            save(phase='create_sent')
+            if self.platform=='facebook':
+                response=self._call('POST',account+'/video_reels',data={'upload_phase':'start'})
+                remote=str(response['video_id']);url=response['upload_url']
+                parsed=urlparse(url)
+                if parsed.scheme!='https' or parsed.hostname!='rupload.facebook.com':
+                    raise PublishBlocked('Unexpected Meta upload host')
+                save(phase='upload_pending',remote_id=remote,upload_url=url)
+            else:
+                url=item['public_video_url']
+                response=self._call('POST',account+'/media',data={'media_type':'REELS',
+                    'video_url':url,'caption':item['caption'],'share_to_feed':True})
+                save(phase='processing',remote_id=str(response['id']))
+            return {'status':'RETRY','checkpoint':state,'delay':10}
+        if phase=='create_sent':
+            # A lost creation response has no remote id to reconcile safely.
+            return {'status':'UNKNOWN','checkpoint':state,'reason':'Creation response lost; reconcile before retrying'}
+        remote=state.get('remote_id')
+        if not remote:raise PublishBlocked('Remote checkpoint id missing')
+        if self.platform=='facebook':
+            response=self._call('GET',remote,params={'fields':'status,permalink_url'})
+            status=response.get('status',{});publishing=status.get('publishing_phase',{})
+            if publishing.get('publish_status')=='published':
+                save(phase='published',media_id=remote,permalink=response.get('permalink_url'))
+                return {'status':'PUBLISHED','checkpoint':state}
+            if phase in {'publish_sent','published','publish_confirm_pending'}:
+                return {'status':'UNKNOWN','checkpoint':state,'reason':'Awaiting authoritative publish reconciliation'}
+            uploading=status.get('uploading_phase',{});processing=status.get('processing_phase',{})
+            if status.get('video_status') in {'error','expired','upload_failed'}:
+                raise PublishBlocked('Facebook reported a failed upload/processing phase')
+            if phase in {'upload_pending','upload_sent'} and uploading.get('status') not in {'complete','completed'}:
+                offset=int(uploading.get('bytes_transfered',0));size=Path(item['media']).stat().st_size
+                if not 0<=offset<=size:raise PublishBlocked('Invalid Facebook upload offset')
+                if offset<size:
+                    save(phase='upload_sent',offset=offset)
+                    self.graph.request('POST',state['upload_url'],self.account.token,
+                                       upload=item['media'],offset=offset)
+                save(phase='processing')
+                return {'status':'RETRY','checkpoint':state,'delay':15}
+            if processing.get('status') not in {'complete','completed'} and status.get('video_status')!='ready':
+                return {'status':'RETRY','checkpoint':state,'delay':20}
+            save(phase='publish_sent')
+            response=self._call('POST',account+'/video_reels',data={'upload_phase':'finish',
+                'video_state':'PUBLISHED','video_id':remote,'title':item['title'],
+                'description':item['caption'],'is_ai_generated':True})
+            save(phase='publish_confirm_pending')
+            return {'status':'RETRY','checkpoint':state,'delay':15}
+        response=self._call('GET',remote,params={'fields':'status_code,status'})
+        code=response.get('status_code')
+        if code=='PUBLISHED':
+            # Container publication is authoritative even if media_publish's
+            # response was lost. Never create a duplicate to obtain a link.
+            save(phase='published')
+            if state.get('media_id'):
+                details=self._call('GET',state['media_id'],params={'fields':'id,permalink'})
+                save(permalink=details.get('permalink'))
+            return {'status':'PUBLISHED','checkpoint':state}
+        if phase in {'publish_sent','publish_confirm_pending','published'}:
+            return {'status':'UNKNOWN','checkpoint':state,'reason':'Instagram publish outcome not yet reconciled'}
+        if code in {'ERROR','EXPIRED'}:raise PublishBlocked('Instagram container is '+code)
+        if code!='FINISHED':return {'status':'RETRY','checkpoint':state,'delay':20}
+        save(phase='publish_sent')
+        response=self._call('POST',account+'/media_publish',data={'creation_id':remote})
+        save(phase='publish_confirm_pending',media_id=str(response['id']))
+        return {'status':'RETRY','checkpoint':state,'delay':10}
