@@ -14,7 +14,7 @@ from pathlib import Path
 from .mobile_bridge import ADB, SCRCPY, connect
 
 # Single contact digitizer: tip, contact id, absolute X/Y (0..32767).
-TOUCH = bytes.fromhex('050d0904a1010922a102094215002501750195018102950781030921750895011500257f810205010930093116000026ff7f751095028102c0c0')
+TOUCH = bytes.fromhex('050d0904a1010922a102094215002501750195018102950781030951750895011500257f810205010930093116000026ff7f751095028102c0050d095415002501750895018102c0')
 KEYBOARD = bytes.fromhex('05010906a101050719e029e71500250175019508810295017508810395067508150025650507190029658100c0')
 
 
@@ -51,6 +51,7 @@ class BackgroundControl:
                         self.sock = s
                         break
                     s.close()
+                    time.sleep(.2)
                 except OSError:
                     time.sleep(.1)
             if not self.sock:
@@ -79,9 +80,9 @@ class BackgroundControl:
     def tap(self,x,y,width=1080,height=2400):
         if not (0<=x<width and 0<=y<height): raise ValueError('Point outside phone display')
         point=struct.pack('<HH',round(x*32767/(width-1)),round(y*32767/(height-1)))
-        self.report(71,b'\x01\x00'+point)
+        self.report(71,b'\x01\x00'+point+b'\x01')
         time.sleep(.1)
-        self.report(71,b'\x00\x00'+point)
+        self.report(71,b'\x00\x00'+point+b'\x01')
 
     def key(self,usage,modifier=0):
         self.report(72,bytes([modifier,0,usage,0,0,0,0,0]))
