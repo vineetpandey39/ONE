@@ -133,7 +133,9 @@ def main():
                         elif action=='screenshot':
                             data=control.adb('exec-out','screencap','-p',binary=True)
                             self.send_response(200);self.end_headers();self.wfile.write(data);return
-                        elif action=='status':pass
+                        elif action=='status':
+                            if control.proc.poll() is not None or control.adb('get-state')!='device':
+                                raise RuntimeError('PHONE_DISCONNECTED')
                         else:raise ValueError('Unsupported action')
                         data=json.dumps({'status':'OK','desktop_input':False,'action':action}).encode()
                         self.send_response(200);self.end_headers();self.wfile.write(data)
@@ -141,11 +143,19 @@ def main():
                         self.send_error(400,str(exc))
             server=HTTPServer(('127.0.0.1',0),Handler)
             state_path.parent.mkdir(parents=True,exist_ok=True)
-            state_path.write_text(json.dumps({'url':f'http://127.0.0.1:{server.server_port}',
+            temporary=state_path.with_name(state_path.name+'.tmp')
+            temporary.write_text(json.dumps({'url':f'http://127.0.0.1:{server.server_port}',
                 'token':token,'endpoint':control.endpoint}),encoding='utf-8')
+            temporary.replace(state_path)
             print('BACKGROUND_SERVER_READY',flush=True)
             try:server.serve_forever()
-            finally:server.server_close();state_path.unlink(missing_ok=True)
+            finally:
+                server.server_close()
+                # A retired controller must not erase its successor's state.
+                try:
+                    if json.loads(state_path.read_text(encoding='utf-8')).get('token')==token:
+                        state_path.unlink(missing_ok=True)
+                except (OSError,ValueError):pass
         return
     if a.action in {'screenshot','xml'}:
         c=BackgroundControl(a.endpoint)

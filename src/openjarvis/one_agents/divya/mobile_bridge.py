@@ -67,13 +67,14 @@ def discover(runner: Runner = _run) -> str:
 
 def connect(endpoint: str | None = None, runner: Runner = _run) -> str:
     endpoint = endpoint or discover(runner)
-    output = _ok(runner([str(ADB), "connect", endpoint]), "ADB connect")
-    if "connected" not in output.casefold() and "already" not in output.casefold():
+    response=runner([str(ADB), "connect", endpoint])
+    output=(response.stdout or '').strip()
+    if response.returncode or not re.match(r'^(?:already )?connected to\s',output,re.I):
         # Wireless debugging rotates its TLS port. Rediscover the already-paired
         # physical phone instead of treating a job's cached port as authoritative.
         endpoint=discover(runner)
         output=_ok(runner([str(ADB),'connect',endpoint]),'ADB reconnect')
-        if 'connected' not in output.casefold() and 'already' not in output.casefold():
+        if not re.match(r'^(?:already )?connected to\s',output,re.I):
             raise RuntimeError('Paired phone is temporarily unavailable; retain the queued job')
     model = _ok(runner([str(ADB), "-s", endpoint, "shell", "getprop", "ro.product.model"]), "model read")
     if model.strip() != EXPECTED_MODEL:
@@ -90,22 +91,26 @@ def control_request(row, *, state_path=CONTROL_STATE):
     A failed mutation is not replayed: the caller must observe the new screen,
     avoiding a duplicate tap on Upload or Publish after an ambiguous disconnect.
     """
-    def send():
+    if row.get('action') not in {'status','screenshot','tap','text','key'}:
+        raise ValueError('Unsupported phone action')
+    def send(command):
         state=json.loads(Path(state_path).read_text())
         url=urlparse(state['url']);conn=http.client.HTTPConnection(url.hostname,url.port,timeout=20)
         try:
-            conn.request('POST','/',json.dumps(row),{'Authorization':'Bearer '+state['token'],
+            conn.request('POST','/',json.dumps(command),{'Authorization':'Bearer '+state['token'],
                          'Content-Type':'application/json'})
             response=conn.getresponse();data=response.read()
             if response.status!=200:raise RuntimeError('Phone controller disconnected: '+str(response.status))
             return data
         finally:conn.close()
-    try:return send()
+    try:
+        if row['action'] not in {'status','screenshot'}:send({'action':'status'})
+        return send(row)
     except (OSError,ValueError,KeyError,http.client.HTTPException,RuntimeError):
-        launch_control()
+        launch_control(state_path=state_path)
         if row.get('action') not in {'status','screenshot'}:
             raise RuntimeError('PHONE_RECONNECTED: inspect screen before retrying the action; no tap replayed')
-        return send()
+        return send(row)
 
 
 def status(endpoint: str | None = None, runner: Runner = _run) -> dict:
@@ -128,13 +133,14 @@ def status(endpoint: str | None = None, runner: Runner = _run) -> dict:
     }
 
 
-def launch_control(endpoint: str | None = None, runner: Runner = _run) -> dict:
+def launch_control(endpoint: str | None = None, runner: Runner = _run, *, state_path=CONTROL_STATE) -> dict:
+    state_path=Path(state_path).resolve()
     endpoint = connect(endpoint, runner)
     if not SCRCPY.is_file():
         raise RuntimeError(f"scrcpy missing: {SCRCPY}")
     def healthy():
         try:
-            state=json.loads(CONTROL_STATE.read_text())
+            state=json.loads(state_path.read_text())
             if state['endpoint']!=endpoint:return False
             url=urlparse(state['url'])
             conn=http.client.HTTPConnection(url.hostname,url.port,timeout=2)
@@ -145,12 +151,12 @@ def launch_control(endpoint: str | None = None, runner: Runner = _run) -> dict:
         except (OSError,ValueError,KeyError,http.client.HTTPException):return False
     if healthy():
         return {'status':'CONTROL_READY','endpoint':endpoint,'mode':'BACKGROUND_UHID','desktop_input':False}
-    CONTROL_STATE.parent.mkdir(parents=True,exist_ok=True)
+    state_path.parent.mkdir(parents=True,exist_ok=True)
     env=os.environ.copy()
     env['PYTHONPATH']=str(Path(__file__).resolve().parents[3])
     subprocess.Popen(
         [sys.executable,'-m','openjarvis.one_agents.divya.mobile_background','serve',
-         str(CONTROL_STATE),'--endpoint',endpoint],
+         str(state_path),'--endpoint',endpoint],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), close_fds=True,env=env,
     )
