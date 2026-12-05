@@ -48,6 +48,7 @@ class NativePhone:
     def __init__(self, policy, item, plan, folder):
         self.policy=policy;self.item=item;self.plan=plan;self.folder=Path(folder)
         self.package=PACKAGES[item['platform']];self.phone=None;self.sequence=0
+        self.share_pending=False
 
     def __enter__(self):
         self.endpoint=connect()  # mDNS + physical serial, never cached port.
@@ -65,9 +66,13 @@ class NativePhone:
             raise GateError('Phone locked: do not store or enter its PIN')
 
     def snapshot(self):
-        activity=self.phone.adb('shell','dumpsys','activity','activities')
-        resumed='\n'.join(x for x in activity.splitlines() if 'ResumedActivity' in x or 'mResumed' in x)
-        if self.package not in resumed:raise GateError('Unexpected foreground phone app')
+        for attempt in range(4):
+            activity=self.phone.adb('shell','dumpsys','activity','activities')
+            resumed='\n'.join(x for x in activity.splitlines() if 'ResumedActivity' in x or 'mResumed' in x)
+            chooser=self.share_pending and 'android/com.android.internal.app.MiuiResolverActivity' in resumed
+            if self.package in resumed or chooser:break
+            if attempt==3:raise GateError('Unexpected foreground phone app')
+            time.sleep(.5)
         self.phone.adb('shell','uiautomator','dump','/sdcard/one-meta-worker.xml')
         xml=self.phone.adb('shell','cat','/sdcard/one-meta-worker.xml')
         nodes=[]
@@ -75,6 +80,9 @@ class NativePhone:
             values=n.attrib.copy();values['label']=n.get('text') or n.get('content-desc') or ''
             nodes.append(values)
         if human_challenge(nodes):raise HumanRequired('Native account needs owner human verification')
+        if chooser:
+            labels={n['label'] for n in nodes}
+            if not {'Reels','Cancel','Share'}<=labels:raise GateError('Unexpected Android share destination chooser')
         self.sequence+=1
         (self.folder/f'{self.sequence:04d}.xml').write_text(xml,encoding='utf-8')
         (self.folder/f'{self.sequence:04d}.png').write_bytes(self.phone.adb('exec-out','screencap','-p',binary=True))
@@ -106,6 +114,7 @@ class NativePhone:
             '--projection','_id:_display_name','--where',f'"_display_name=\'{filename}\'"')
         ids=re.findall(r'_id=(\d+),',result)
         if len(ids)!=1:raise GateError('Exact approved media not uniquely indexed on phone')
+        self.share_pending=True
         self.phone.adb('shell','am','start','-a','android.intent.action.SEND','-t','video/mp4',
             '--eu','android.intent.extra.STREAM','content://media/external/video/media/'+ids[0],
             '--grant-read-uri-permission','-p',self.package)
@@ -135,6 +144,8 @@ class NativePhone:
     def step(self,step,cp):
         action=step['action']
         if action=='launch':
+            if step.get('reset_to_home'):
+                self.phone.adb('shell','am','force-stop',self.package)
             self.phone.adb('shell','monkey','-p',self.package,'-c','android.intent.category.LAUNCHER','1')
             time.sleep(1);return {}
         nodes=self.snapshot()
@@ -174,6 +185,7 @@ class NativePhone:
             n=select(nodes,step['selector'])
             bounds=list(map(int,re.findall(r'\d+',n['bounds'])))
             self.tap((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
+            if self.share_pending and n['label']=='Reels':self.share_pending=False
         elif action=='text':
             # Caller must select the observed input first, never an arbitrary field.
             select(nodes,step['input'])
