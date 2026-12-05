@@ -64,6 +64,24 @@ class Graph:
             if stream:stream.close()
 
 
+def verify_mobile_owner(platform,binding,remote_id,version='v27.0'):
+    """Read back recent media from the live verified target, never trust a local claim alone."""
+    account,base=verified_account(platform,binding,version)
+    edge='media' if platform=='instagram' else 'videos'
+    fields='id,permalink,media_product_type' if platform=='instagram' else 'id,permalink_url,published'
+    response=Graph().request('GET',base+'/'+account.account_id+'/'+edge,account.token,
+                             params={'fields':fields,'limit':100})
+    row=next((r for r in response.get('data',[]) if str(r.get('id'))==str(remote_id)),None)
+    if not row:raise PublishBlocked('Remote Reel was not found on the verified target account')
+    if platform=='instagram' and row.get('media_product_type')!='REELS':
+        raise PublishBlocked('Remote Instagram media is not a Reel')
+    if platform=='facebook' and row.get('published') is not True:
+        raise PublishBlocked('Remote Facebook video is not confirmed published')
+    permalink=row.get('permalink') or row.get('permalink_url')
+    if not permalink:raise PublishBlocked('Remote Reel permalink is not yet available')
+    return permalink
+
+
 class ReelAdapter:
     def __init__(self,platform,binding,version='v27.0',graph=None,resolver=verified_account):
         self.platform=platform;self.binding=binding;self.version=version

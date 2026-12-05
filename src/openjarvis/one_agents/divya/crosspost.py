@@ -5,16 +5,26 @@ import hashlib
 import json
 import sqlite3
 import time
+import ipaddress
+from urllib.parse import urlparse
 from contextlib import contextmanager
 from datetime import datetime,timezone
 from pathlib import Path
 from .core import read,write,digest
-from .meta_reels import ReelAdapter,UnknownOutcome,ReadFailure,PublishBlocked,SOCIAL_CHANNEL
+from .meta_reels import ReelAdapter,UnknownOutcome,ReadFailure,PublishBlocked,SOCIAL_CHANNEL,verify_mobile_owner
 
 BRAND='shloka_by_shloka'
 CHANNEL='UCBT4mvZShb768lDFc6NcUvw'
 PLATFORMS=('facebook','instagram')
 DEFAULT_HOME=Path('E:/ONE-Suite/data/shloka-crosspost')
+
+
+def public_https(url):
+    parsed=urlparse(url)
+    host=parsed.hostname or ''
+    if parsed.scheme!='https' or not host or parsed.username or parsed.password:return False
+    try:return ipaddress.ip_address(host).is_global
+    except ValueError:return '.' in host and not host.endswith(('.local','.localhost'))
 
 
 def initialize(home):
@@ -87,7 +97,7 @@ def gate(item,binding):
     if (mode!='original_crossplatform' or rights.get('verified') is not True
             or rights.get('media_sha256')!=item['media_sha256'] or not rights.get('evidence')):
         return 'BLOCKED_RIGHTS','Verified cross-platform audio rights required'
-    if platform=='instagram' and (not item.get('public_video_url','').startswith('https://')
+    if platform=='instagram' and (not public_https(item.get('public_video_url',''))
             or item.get('public_video_url_sha256')!=item['media_sha256']):
         return 'BLOCKED_MEDIA_HOST','Instagram API requires a hash-bound publicly accessible HTTPS video URL'
     return 'READY',''
@@ -212,13 +222,16 @@ def daily(home,outputs,*,publish_authorized=False):
     write(Path(home)/'daily-last-run.json',result);return result
 
 
-def reconcile_mobile(home,ident,receipt_path):
+def reconcile_mobile(home,ident,receipt_path,*,owner_verifier=verify_mobile_owner):
     """Seal a native-music completion only with account/recording/excerpt/sync proof."""
     config=initialize(home);proof=read(Path(receipt_path))
     with connection(home) as db:
         row=db.execute('SELECT * FROM outbox WHERE id=?',(ident,)).fetchone()
         if not row:raise PublishBlocked('Unknown mobile outbox id')
         item=json.loads(row['payload']);platform=row['platform'];binding=config['platforms'][platform]
+        if (item['approval'].get('target_ids',{}).get(platform)!=binding.get('account_id')
+                or not binding.get('account_id') or item['approval'].get('approved') is not True):
+            raise PublishBlocked('Native completion target is not approved and bound')
         song=(item['rights'].get('native_song') or {}).get(platform,{})
         actual=proof.get('native_music') or {}
         if (item['rights'].get('mode')!='platform_native' or song.get('verified') is not True
@@ -234,6 +247,9 @@ def reconcile_mobile(home,ident,receipt_path):
         expected='instagram.com' if platform=='instagram' else 'facebook.com'
         if not host or not (host==expected or host.endswith('.'+expected)):
             raise PublishBlocked('Native publication permalink is not from the target platform')
+        remote_permalink=owner_verifier(platform,binding,proof['remote_id'],config.get('api_version','v27.0'))
+        if remote_permalink.rstrip('/')!=proof['permalink'].rstrip('/'):
+            raise PublishBlocked('Native publication permalink does not match the verified owner read-back')
         db.execute("UPDATE outbox SET status='PUBLISHED',checkpoint=?,error='',lease_until=0,updated=? WHERE id=?",
             (json.dumps({'phase':'published','mobile_proof':str(Path(receipt_path).resolve()),
                 'proof_sha256':digest(Path(receipt_path)),'remote_id':proof['remote_id'],'permalink':proof['permalink']}),time.time(),ident))
@@ -249,13 +265,14 @@ def main():
     p=sub.add_parser('worker');p.add_argument('--platform',choices=PLATFORMS);p.add_argument('--publish-authorized',action='store_true')
     p=sub.add_parser('reconcile');p.add_argument('outbox_id')
     p=sub.add_parser('reconcile-mobile');p.add_argument('outbox_id');p.add_argument('receipt')
+    p=sub.add_parser('complete-mobile');p.add_argument('outbox_id');p.add_argument('receipt')
     args=parser.parse_args();home=Path(args.home)
     if args.command=='init':result={'config':str(home/'config.json'),'platforms':initialize(home)['platforms']}
     elif args.command=='status':result=status(home)
     elif args.command=='prepare':result=prepare(home,args.manifest)
     elif args.command=='worker':result=worker(home,platform=args.platform,publish_authorized=args.publish_authorized)
     elif args.command=='reconcile':result=worker(home,reconcile_id=args.outbox_id)
-    elif args.command=='reconcile-mobile':result=reconcile_mobile(home,args.outbox_id,args.receipt)
+    elif args.command in {'reconcile-mobile','complete-mobile'}:result=reconcile_mobile(home,args.outbox_id,args.receipt)
     else:result=daily(home,args.outputs,publish_authorized=args.publish_authorized)
     print(json.dumps(result,ensure_ascii=True))
 
