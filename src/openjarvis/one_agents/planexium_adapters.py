@@ -164,6 +164,10 @@ class LaoDraft:
             or ("Rejected asset: visual subject " in error and " absent from " in error)
             or ("Rejected asset: destination phrase " in error and " absent from " in error)
             or "Rejected asset: preview does not confidently support selected-item metadata and subject" in error
+            or re.fullmatch(
+                r"Rejected asset: source duration \d+\.\d{3}s below required \d+\.\d{3}s two-slice capacity",
+                error,
+            ) is not None
             or "Asset preview unavailable" in error
             # A sparse results page can legitimately contain fewer cards than
             # the bounded per-query cursor requests. No asset was selected or
