@@ -161,6 +161,10 @@ def prepare(home,manifest_path):
 
 
 def status(home):
+    mobile_policy=Path(home)/'mobile-policy.json'
+    if mobile_policy.exists() and read(mobile_policy).get('enabled') is True:
+        from .mobile_queue import status as mobile_status
+        return {'brand':BRAND,'route':'native_app_ui','mobile':mobile_status(home)}
     config=initialize(home)
     with connection(home) as db:
         rows=db.execute('SELECT id,platform,source_video_id,media_sha256,account_id,status,attempts,next_attempt,error,checkpoint FROM outbox ORDER BY created').fetchall()
@@ -233,6 +237,11 @@ def drain(home,platform,*,budget_seconds=180,adapter_factory=ReelAdapter):
 
 
 def daily(home,outputs,*,publish_authorized=False):
+    # Native app delivery is isolated from Graph credentials and verification.
+    mobile_policy=Path(home)/'mobile-policy.json'
+    if mobile_policy.exists() and read(mobile_policy).get('enabled') is True:
+        from .mobile_queue import daily as mobile_daily
+        return mobile_daily(home,outputs,publish_authorized=publish_authorized)
     initialize(home);prepared=[];blocked=[]
     # Explicit clean-media commissions only. Private runs, raw draft files and
     # an arbitrary latest master never become sources merely because they exist.

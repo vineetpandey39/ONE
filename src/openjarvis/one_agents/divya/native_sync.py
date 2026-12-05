@@ -1,0 +1,61 @@
+"""Live native music/marker alignment using actual container presentation clocks."""
+import numpy as np
+
+
+def clock(path):
+    import av
+    with av.open(str(path)) as c:
+        frame=next(c.decode(audio=0))
+        if frame.pts is None:raise ValueError('Audio timestamp missing')
+        return float(frame.pts*frame.time_base)
+
+
+def evaluate(rows,target):
+    valid=[r['excerpt'] for r in rows if r['visual_correlation']>.8 and r['audio_correlation']>=.8]
+    return {'checks':rows,'target_excerpt_start':target,
+        'excerpt_start_median':float(np.median(valid)) if valid else None,
+        'sync_verified':bool(len(valid)>=5 and max(abs(v-target) for v in valid)<.18),
+        'clock_basis':'container_presentation_timestamps','diagnostic_only':True}
+
+
+def audit_preview(master, reference, capture, target, geometry):
+    import cv2
+    from scipy.signal import correlate
+    from faster_whisper.audio import decode_audio
+    cv2.setNumThreads(2);sr=4000
+    x=decode_audio(str(reference),sampling_rate=sr);y=decode_audio(str(capture),sampling_rate=sr)
+    ro=clock(reference);co=clock(capture)
+    if not len(y) or float(np.sqrt(np.mean(y*y)))<.001:
+        return evaluate([],target)
+    def vector(frame):
+        x=cv2.resize(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(120,64)).astype(np.float32).reshape(-1)
+        x-=x.mean();return x/max(float(np.linalg.norm(x)),1e-8)
+    crop=geometry.get('master_crop',[150,450,930,850]);x1,y1,x2,y2=crop
+    video=cv2.VideoCapture(str(master));fps=video.get(cv2.CAP_PROP_FPS);refs=[];times=[];i=0
+    while True:
+        ok,f=video.read()
+        if not ok:break
+        if i%2==0:refs.append(vector(f[y1:y2,x1:x2]));times.append(i/fps)
+        i+=1
+    video.release()
+    if not refs:raise ValueError('No visual reference frames')
+    refs=np.stack(refs);video=cv2.VideoCapture(str(capture));rows=[]
+    sums=np.concatenate(([0.],np.cumsum(x.astype(float))))
+    squares=np.concatenate(([0.],np.cumsum(x.astype(float)**2)))
+    for at in np.arange(0,max(0,len(y)/sr-1.5),1.):
+        b=y[round(at*sr):round((at+1.5)*sr)];b=b-b.mean();energy=np.sum(b*b)
+        if energy<1e-7:continue
+        n=len(b);e=np.maximum(squares[n:]-squares[:-n]-(sums[n:]-sums[:-n])**2/n,1e-12)
+        scores=correlate(x,b,mode='valid',method='fft')/np.sqrt(e*energy)
+        where=int(np.argmax(scores));audio_score=float(scores[where])
+        if audio_score<.8:continue
+        timestamp=float(at)+co+.75
+        video.set(cv2.CAP_PROP_POS_MSEC,timestamp*1000);ok,f=video.read()
+        if not ok:continue
+        scale=f.shape[1]/1080;offset=geometry.get('phone_video_top',90)
+        sample=f[round((offset+y1)*scale):round((offset+y2)*scale),round(x1*scale):round(x2*scale)]
+        visual=refs@vector(sample);idx=int(visual.argmax())
+        rows.append({'capture_time':timestamp,'visual_correlation':float(visual[idx]),
+                     'audio_correlation':audio_score,'excerpt':where/sr+ro+.75-times[idx]})
+    video.release()
+    return evaluate(rows,target)
