@@ -36,11 +36,12 @@ class BackgroundControl:
 
     def __enter__(self):
         self.adb('push', str(SCRCPY.parent / 'scrcpy-server'), '/data/local/tmp/one-bg-server.jar')
-        self.port = int(self.adb('forward', 'tcp:0', 'localabstract:scrcpy_05120501'))
+        scid=f'{secrets.randbits(30):08x}'
+        self.port = int(self.adb('forward', 'tcp:0', 'localabstract:scrcpy_'+scid))
         self.log = open(Path.cwd()/'mobile-background-server.log','ab')
         self.proc = subprocess.Popen([str(ADB), '-s', self.endpoint, 'shell',
             'CLASSPATH=/data/local/tmp/one-bg-server.jar', 'app_process', '/',
-            'com.genymobile.scrcpy.Server', '5.0.1', 'scid=05120501',
+            'com.genymobile.scrcpy.Server', '5.0.1', 'scid='+scid,
             'video=false', 'audio=false', 'control=true', 'tunnel_forward=true',
             'clipboard_autosync=false', 'cleanup=false'],
             stdout=self.log, stderr=self.log,
