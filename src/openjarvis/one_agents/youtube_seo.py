@@ -528,8 +528,20 @@ def _ranked_tags(meta: dict, title: str, packaging: dict, channel: ChannelProfil
         *_tag_intent_variants(meta.get("primary_query", ""), channel),
         channel.display_name.lower(),
     ]
-    return _valid_tags([t for t in candidates if isinstance(t, str) and t.strip()],
-                       max_tag_chars=36 if channel == SONIA else 45)
+    candidates = [t for t in candidates if isinstance(t, str) and t.strip()]
+    tags = _valid_tags(candidates, max_tag_chars=36 if channel == SONIA else 45)
+    if channel == SONIA and len(tags) < 15:
+        # Long primary-query variants can fill 500 API characters with only
+        # fourteen tags. Repack using concise, already-grounded query intents
+        # rather than relaxing the gate or inventing another destination.
+        words = [w for w in _query_seed(meta.get('primary_query', '')).split()
+                 if not re.fullmatch(r'\d+', w)]
+        concise = ' '.join(dict.fromkeys([words[0], words[-1]])) if words else ''
+        compact = [concise, *(f'{concise} {intent}' for intent in
+                   ('guide', 'planning', 'tips', 'checklist', 'explained', 'facts'))] if concise else []
+        tags = _valid_tags([meta.get('primary_query', ''), channel.display_name,
+                            *compact, *sorted(candidates, key=len)], max_tag_chars=36)
+    return tags
 
 
 def enforce_grounded_terminology(value: Any, record: dict[str, Any]) -> Any:
