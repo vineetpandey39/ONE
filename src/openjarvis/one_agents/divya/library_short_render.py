@@ -45,8 +45,9 @@ def render(root):
             page.screenshot(path=str(out/f'word-{i:02}.png'),omit_background=True)
     rows=[]
     if float(words[0]['start'])>0:
-        # The preview must not highlight a lyric during an instrumental lead-in.
-        raise Blocked('Trim library sound to the first sung word before marker rendering')
+        if float(words[0]['start'])>1:
+            raise Blocked('Trim library sound to the first sung word before marker rendering')
+        rows += ["file '"+(out/'no-sung-word.png').as_posix()+"'",f'duration {float(words[0]["start"]):.6f}']
     for i,word in enumerate(words):
         end=float(word['end'])
         rows += ["file '"+(out/f'word-{i:02}.png').as_posix()+"'",f'duration {end-float(word["start"]):.6f}']
@@ -83,6 +84,7 @@ def render(root):
     result={'status':'RENDERED','file':str(target),'sha256':digest(target),'layout_policy':VERSION,
             'bounds_checked':len(bounds),'silent_for_official_mobile_music':True,
             'sung_timing_human_verified':timing.get('human_verified') is True,
+            'unresolved_timing_regions':timing.get('unresolved_regions',[]),
             'shot_count':len(shots),'distinct_images':len({s['image'] for s in shots}),
             'shots':shots,'vfx':effects,'camera_modes':sorted({s['camera'] for s in shots}),
             'duration_seconds':duration,'planned_frames':sum(s['frames'] for s in shots)}
