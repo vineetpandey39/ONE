@@ -1589,6 +1589,8 @@ class EnvatoAdapter:
                     continue
                 request = concrete_stock_brief(original_request)
                 query = request["query"]
+                repair_identity = (fingerprint(original_request)[:16]
+                                   if request.get("isolate_revised_acquisition") else None)
                 first_candidate = query_positions.get(query, 0) + 1
                 from urllib.parse import quote_plus
 
@@ -1654,6 +1656,9 @@ class EnvatoAdapter:
                     # being attributed to the next provider receipt.
                     candidate_root = (Path(output_root) / "replacement-stock" / f"{index}-{candidate}"
                                       if rejected_titles else Path(output_root))
+                    if repair_identity:
+                        candidate_root = (Path(output_root) / "replacement-stock" /
+                                          f"{index}-{repair_identity}-{candidate}")
                     inputs["outputRoot"] = str(candidate_root)
                     if rejected_titles:
                         inputs["previouslyDownloadedTitles"] = [*titles, *rejected_titles]
@@ -1673,14 +1678,18 @@ class EnvatoAdapter:
                     # repaired request correctly trips LaoDraft's hash gate,
                     # but must not strand the mission forever.  Accepted
                     # downloads remain in acquired/ and are still reused.
-                    receipt = self.context.artifact(
-                        f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}.json" if candidate == first_candidate
-                        else f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}.json")
+                    receipt_prefix = f"envato-{ENVATO_RECEIPT_REVISION}-{index}"
+                    if repair_identity:
+                        receipt_prefix += f"-repair-{repair_identity}"
+                    receipt_stem = receipt_prefix
+                    if candidate != first_candidate:
+                        receipt_stem += f"-candidate-{candidate}"
+                    receipt = self.context.artifact(f"receipts/{receipt_stem}.json")
                     receipt = verified_browser_reset_receipt(student_inflection_recovery(receipt))
                     if pinned_item:
                         catalog_revision = f'catalog-route-{catalog_uuid}' if catalog_uuid else 'catalog'
                         receipt = self.context.artifact(
-                            f'receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-item-{pinned_item}-{catalog_revision}.json')
+                            f'receipts/{receipt_prefix}-item-{pinned_item}-{catalog_revision}.json')
                     else:
                         receipt = semantic_recovery_receipt(
                             self.draft, receipt, request, catalog_query, candidate_steps, inputs)
@@ -1720,7 +1729,7 @@ class EnvatoAdapter:
                                 out = None
                         elif getattr(self.draft, "transient_pre_download_failure", lambda _receipt: False)(receipt):
                             retry_receipt = self.context.artifact(
-                                f"receipts/envato-{ENVATO_RECEIPT_REVISION}-{index}-candidate-{candidate}-browser-retry.json")
+                                f"receipts/{receipt_prefix}-candidate-{candidate}-browser-retry.json")
                             try:
                                 out, job = self.draft.run("planexium-envato", asset_steps, inputs, retry_receipt, timeout=10800)
                             except RuntimeError:
