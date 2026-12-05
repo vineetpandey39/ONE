@@ -77,7 +77,7 @@ def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
                 try:
                     # This process imports the committed code afresh each tick.
                     result=runtime.execute_job(job)
-                    if result.get('governed')=='refused':
+                    if result.get('governed')=='refused' or result.get('status')=='BLOCKED':
                         runtime.mark_blocked(job['id'],result)
                     else:runtime.finish_job(job['id'],result)
                     completed.append({'id':job['id'],'agent':job['agent_id'],'result':result})

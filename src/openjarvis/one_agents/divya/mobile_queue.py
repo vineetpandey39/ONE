@@ -230,6 +230,10 @@ def daily(home, outputs, *, publish_authorized=False):
         r=worker(home,publish_authorized=publish_authorized);result['worker_results'].append(r)
         result['published'] |= r.get('published',False)
         if r['status'] in {'IDLE','PAUSED','QUEUED_PHONE_BUSY'}:break
+    pending=[r for r in status(home)['deliveries'] if r['state']!='PUBLISHED_UI_VERIFIED']
+    blocked=[r for r in pending if r['state'].startswith('BLOCKED') or r['state']=='UNKNOWN']
+    result['status']='BLOCKED' if blocked or result['blocked_inputs'] else ('PENDING' if pending else 'UP_TO_DATE')
+    if blocked:result['blocked_reason']='; '.join(sorted({r['state'] for r in blocked}))
     write(Path(home)/'mobile-last-run.json',result)
     return result
 
