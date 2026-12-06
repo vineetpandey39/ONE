@@ -127,6 +127,33 @@ def _run_tool(name: str, args: dict, roots: tuple[Path, ...], rows: Callable) ->
 # provider calls
 # --------------------------------------------------------------------------
 
+_NVIDIA_SKIP = ('safety', 'embed', 'guard', 'reward', 'rerank', 'retriever', 'parse', 'clip')
+_NVIDIA_RANK = ('ultra', 'super', 'lightning', 'nano', 'bolt')
+
+
+def active_nvidia_model(key: str, preferred: str, host: str = 'https://integrate.api.nvidia.com') -> str:
+    """Keep the configured model if NVIDIA still lists it, else switch to the best live Nemotron.
+
+    One /models GET (no tokens). Any listing failure keeps the configured model.
+    """
+    host = host.rstrip('/')
+    url = (host if host.endswith('/v1') else host + '/v1') + '/models'
+    try:
+        req = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            ids = [m.get('id', '') for m in json.loads(resp.read().decode('utf-8')).get('data', [])]
+    except Exception:  # noqa: BLE001 - listing is advisory
+        return preferred
+    if not ids or preferred in ids:
+        return preferred
+    chat = [i for i in ids if 'nemotron' in i.lower() and not any(s in i.lower() for s in _NVIDIA_SKIP)]
+    for tier in _NVIDIA_RANK:
+        for model_id in sorted(chat, reverse=True):
+            if tier in model_id.lower():
+                return model_id
+    return chat[0] if chat else preferred
+
+
 def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
     model = os.environ.get('NEMOTRON_MODEL', '').strip() or _env_file_value(root, 'NEMOTRON_MODEL')
     host = (os.environ.get('NVIDIA_HOST', '').strip() or _env_file_value(root, 'NVIDIA_HOST')
@@ -137,6 +164,7 @@ def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
     key = _resolve_nemotron_key()
     if not model or not key:
         raise RuntimeError('NVIDIA model or key not configured')
+    model = active_nvidia_model(key, model, host)
 
     def call(messages: list, tools: list) -> dict:
         body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'tool_choice': 'auto',

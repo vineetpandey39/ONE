@@ -819,6 +819,9 @@ def _run_nemotron_native_tools(command: list[str], *, repo: Path, timeout: int) 
     host = os.environ.get("NVIDIA_HOST", "https://integrate.api.nvidia.com").rstrip("/")
     url = (host if host.endswith("/v1") else host + "/v1") + "/chat/completions"
     key = _resolve_nemotron_key()
+    from openjarvis.one_agents.governor_fallback import active_nvidia_model
+
+    model = active_nvidia_model(key, model, host)  # switch only if NVIDIA retired it
     tools = [
         {"type": "function", "function": {"name": "list_files", "description": "List Python source/test files in an allow-listed folder.",
          "parameters": {"type": "object", "properties": {"relative_dir": {"type": "string"}}, "required": ["relative_dir"]}}},
