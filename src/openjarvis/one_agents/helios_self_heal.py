@@ -684,7 +684,14 @@ def _qwen_settings(model: str, *, include_nemotron: bool = False) -> dict[str, A
 
 
 def _resolve_nemotron_key() -> str:
-    """Fetch NVIDIA credentials from LAO's production vault, in memory only."""
+    """Resolve the NVIDIA key in memory only: env, ONE vault, then LAO's vault."""
+    key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    if not key:
+        from openjarvis.core.credentials import get_section_credential
+
+        key = (get_section_credential("custom", "NVIDIA_API_KEY") or "").strip()
+    if key:
+        return key
     from openjarvis.one_agents.runtime import _resolve_lao_secret
 
     return _resolve_lao_secret("nvidiaApiKey").strip()

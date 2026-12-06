@@ -132,10 +132,9 @@ def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
     host = (os.environ.get('NVIDIA_HOST', '').strip() or _env_file_value(root, 'NVIDIA_HOST')
             or 'https://integrate.api.nvidia.com').rstrip('/')
     url = (host if host.endswith('/v1') else host + '/v1') + '/chat/completions'
-    key = os.environ.get('NVIDIA_API_KEY', '').strip()
-    if not key:
-        from openjarvis.one_agents.helios_self_heal import _resolve_nemotron_key
-        key = _resolve_nemotron_key()
+    # env -> ONE credential vault (set-nvidia-nemotron.ps1 stores it there) -> LAO vault.
+    from openjarvis.one_agents.helios_self_heal import _resolve_nemotron_key
+    key = _resolve_nemotron_key()
     if not model or not key:
         raise RuntimeError('NVIDIA model or key not configured')
 
