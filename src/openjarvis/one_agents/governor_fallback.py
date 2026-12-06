@@ -38,6 +38,26 @@ _TEXT_SUFFIXES = {'.py', '.json', '.txt', '.yaml', '.yml', '.toml', '.md', '.log
 _MAX_READ = 60_000
 
 
+def claude_env() -> dict[str, str]:
+    """Env for a background Claude CLI run.
+
+    The interactive login (~/.claude/.credentials.json) relies on refresh tokens
+    and is wiped when a refresh fails ("OAuth session expired"). A long-lived
+    `claude setup-token` token, saved in the ONE vault by set-claude-token.ps1,
+    is handed only to the child process and never logged.
+    """
+    env = os.environ.copy()
+    if not env.get('CLAUDE_CODE_OAUTH_TOKEN', '').strip():
+        try:
+            from openjarvis.core.credentials import get_section_credential
+            token = (get_section_credential('custom', 'CLAUDE_CODE_OAUTH_TOKEN') or '').strip()
+        except Exception:  # noqa: BLE001 - fall back to the interactive login
+            token = ''
+        if token:
+            env['CLAUDE_CODE_OAUTH_TOKEN'] = token
+    return env
+
+
 def provider_unavailable(log_text: str) -> bool:
     """True when the log tail shows quota/auth/model unavailability."""
     tail = (log_text or '')[-4000:].lower()
@@ -203,6 +223,7 @@ def _qwen_call() -> Callable[[list, list], dict]:
 _ADDENDUM = """
 
 FALLBACK TIER NOTICE ({tier}): Codex and Claude CLI are unavailable right now (usage/quota/auth).
+Current IST business date is {today} (authoritative; never infer the date from file names).
 You are a READ-ONLY triage tier. Tools: read_file, list_dir (absolute paths inside the work roots) and
 job_row (agent_queue.db / company_jobs.db). You cannot run commands, edit code, rerun jobs or write
 verifier receipts. Therefore return ONLY state "waiting" or "blocked" for every key, with an accurate
@@ -264,7 +285,9 @@ def run_api_tier(tier: str, prompt: str, batch: list[dict], run_dir: Path, root:
         log.write_text(f'{tier} unavailable: {type(exc).__name__}: {exc}\n', encoding='utf-8')
         return None, True
     tools = _tool_specs()
-    messages: list[dict] = [{'role': 'user', 'content': prompt + _ADDENDUM.format(tier=tier.upper())}]
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    messages: list[dict] = [{'role': 'user', 'content': prompt + _ADDENDUM.format(tier=tier.upper(), today=today)}]
     end = time.monotonic() + deadline_s
     try:
         for _ in range(20):

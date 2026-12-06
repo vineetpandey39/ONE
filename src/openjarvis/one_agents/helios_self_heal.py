@@ -8,8 +8,8 @@ the two decisions separate:
 * edit code only in a clean, allow-listed Git repository, run the repository's
   Floor 12 tests, then create a local commit (never push).
 
-Codex is primary, followed by Claude Code, then NVIDIA Nemotron (key resolved
-from LAO), then the installed local Ollama Qwen model with native tool calls
+Codex is primary, followed by Claude Code, then NVIDIA Nemotron (key from env,
+ONE vault, then LAO), then the installed local Ollama Qwen model with native tool calls
 as the final fallback (owner-chosen order, same as KDP and the governor).
 A model failure is a diagnostic failure, not permission to bypass the gates.
 """
@@ -979,6 +979,12 @@ def _run_cli(name: str, command: list[str], *, repo: Path, timeout: int) -> subp
         # This route uses the owner's subscription, never an inherited API key.
         env.pop("OPENAI_API_KEY", None)
         return subprocess.run(command, cwd=repo, env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    if name == "claude":
+        # Long-lived setup-token from the ONE vault survives refresh failures.
+        from openjarvis.one_agents.governor_fallback import claude_env
+
+        return subprocess.run(command, cwd=repo, env=claude_env(), capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if name not in {"qwen-local", "nemotron"}:
         return subprocess.run(command, cwd=repo, capture_output=True, text=True,

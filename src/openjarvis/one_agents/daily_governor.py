@@ -486,6 +486,7 @@ def run_batch(rid, head, batch):
             with (run_dir/(name+'.log')).open('w',encoding='utf-8') as log:
                 proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=log,stderr=subprocess.STDOUT,
                     cwd=ROOT/'src',text=True,encoding='utf-8',errors='replace',
+                    env=governor_fallback.claude_env() if name=='claude' else None,
                     creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                 final_response=None
                 deadline=time.monotonic()+1200
