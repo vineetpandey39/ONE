@@ -9974,6 +9974,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
             # Sanjeevani is the sole research provider.
             if is_vista_short:
                 from openjarvis.one_agents.vista_research import commission
+                from openjarvis.one_agents.vista_footage_preflight import probe as _vista_footage_probe
                 # Read-only research may resume under the original schedule
                 # receipt. The stable child key below prevents duplicate media.
                 job_recovery.attach(_connect, str(job["id"]),
@@ -9989,7 +9990,8 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                         brief, note, prompt=candidate["prompt"],
                         evidence=candidate["synthesis_evidence"], recent=vista_unique_recent),
                     progress=lambda detail: stages.set_stage(head_id, stages.RESEARCHING, detail),
-                    keyword=str(request_payload.get("research_keyword") or ""))
+                    keyword=str(request_payload.get("research_keyword") or ""),
+                    footage_probe=_vista_footage_probe)
             else:
                 from openjarvis.one_agents.sonia_research import commission_longform
                 from openjarvis.one_agents.sonia_outliers import commission_root
@@ -10813,6 +10815,32 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     return kairos.run(job, kairos.Ports(**ports))
 
 
+def _herald_retry_unstarted_draft(job: dict[str, Any], payload: dict[str, Any], exc: Exception) -> dict[str, Any] | None:
+    """Re-queue HERALD once more when its draft never got a robot. None = retries used up, let it fail.
+
+    Safe because the draft never ran, so nothing was written or posted. Bounded by
+    ONE_HERALD_DRAFT_RETRIES (default 2) and by the IST day, so a stuck queue ends
+    in a visible failure instead of a loop or a post the next morning.
+    """
+    used = int(payload.get("draft_retry") or 0)
+    limit = int(os.environ.get("ONE_HERALD_DRAFT_RETRIES", "2"))
+    ist = timezone(timedelta(hours=5, minutes=30))
+    try:
+        started = datetime.fromisoformat(str(job.get("created_at") or "")).astimezone(ist).date()
+    except ValueError:
+        started = None
+    if used >= limit or started != datetime.now(ist).date():
+        return None
+    retry = enqueue_job("herald", json.dumps({**payload, "draft_retry": used + 1}),
+                        mode=str(job.get("mode") or "execute"), tier=str(job.get("tier") or "fast"))
+    print(f"[one-agents] HERALD draft never got a robot; re-queued as {retry.get('id')} "
+          f"(retry {used + 1}/{limit}): {exc}", flush=True)
+    stages.clear_stage("herald")
+    return {"agent": "HERALD", "mode": "retry_queued", "published": False, "v2": True, "handed_to": None,
+            "retry_job": retry.get("id"), "draft_retry": used + 1,
+            "content": f"LinkedIn draft never started (no free robot); nothing was posted. Re-queued as {retry.get('id')}."}
+
+
 def _herald_v2(job: dict[str, Any], payload: dict[str, Any], v2p: dict[str, Any],
                resume_id: str) -> dict[str, Any] | None:
     """LinkedIn v2: write -> gate -> render -> publish. Returns None ONLY when it
@@ -10831,7 +10859,13 @@ def _herald_v2(job: dict[str, Any], payload: dict[str, Any], v2p: dict[str, Any]
         made = {"draft": draft, "verdict": {"warnings": []}}
         return _herald_v2_deliver(job, payload, v2p, made, done)
 
-    made = linkedin_growth.produce(v2_payload=v2p, job_id=str(job["id"]), tool=tool, home=home, roots=roots, poll=poll)
+    try:
+        made = linkedin_growth.produce(v2_payload=v2p, job_id=str(job["id"]), tool=tool, home=home, roots=roots, poll=poll)
+    except linkedin_growth.DraftNeverStarted as exc:
+        retried = _herald_retry_unstarted_draft(job, payload, exc)
+        if retried is None:
+            raise
+        return retried
     if made["status"] != "ready":
         print(f"[one-agents] LinkedIn v2 fell back to the v1 post: {made.get('reason')}", flush=True)
         stages.clear_stage("herald")

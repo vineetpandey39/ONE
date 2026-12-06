@@ -30,6 +30,13 @@ TERMINAL = {"Successful", "Failed", "Stopped", "Cancelled", "Faulted"}
 FLOOR = "floor_03_growth"
 
 
+class DraftNeverStarted(RuntimeError):
+    """The draft job never left the LAO queue (no free robot), so nothing ran and nothing was posted.
+
+    Safe for the caller to re-run the whole HERALD job; any other draft failure is not.
+    """
+
+
 class Libs:
     def __init__(self) -> None:
         self.radar = floors_bridge.load(FLOOR, "tech_radar")
@@ -139,7 +146,7 @@ def run_draft(tool: Any, prompt: str, roots: tuple[Path, ...], *, max_wait: floa
         # A polling timeout is not a failed job. Never start another browser job
         # (including the legacy fallback) while this one still owns the browser.
         tool.execute(action="stop", process_name=DRAFT_PROCESS, scope="production", job_id=lao_job)
-        raise RuntimeError(f"LinkedIn draft {lao_job} exceeded its wait budget ({status}); stop requested. "
+        raise (DraftNeverStarted if status == "Pending" else RuntimeError)(f"LinkedIn draft {lao_job} exceeded its wait budget ({status}); stop requested. "
                            "Retry/fallback held until the worker releases its browser. No post was started.")
     raw = ""
     if status == "Successful":

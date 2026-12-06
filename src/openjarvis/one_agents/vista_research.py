@@ -11,7 +11,7 @@ def accepted(brief: str) -> bool:
 
 
 def commission(job_id, prior, *, reusable, synthesize, pick_story, output_dir,
-               progress=lambda detail: None, keyword="", unique=None):
+               progress=lambda detail: None, keyword="", unique=None, footage_probe=None):
     """Try scored Sanjeevani news, then two bounded public-search packs.
 
     No extra paid retries and no fabricated demand metrics. Every attempted
@@ -52,6 +52,17 @@ def commission(job_id, prior, *, reusable, synthesize, pick_story, output_dir,
                 attempt.update(status="rejected", note="No supplied source URL cited")
                 save()
                 return None
+        if footage_probe is not None:
+            # Added filter only: the location-proof gate after the script is unchanged.
+            verdict = footage_probe(brief)
+            attempt["footage_preflight"] = verdict
+            if not verdict.get("ok"):
+                attempt.update(status="rejected", note=verdict.get("note") or "No place-proven footage")
+                save()
+                return None
+            from openjarvis.one_agents.vista_footage_preflight import hint
+            brief += hint(verdict)
+            attempt["brief"] = brief
         attempt["status"] = "selected"
         save()
         return {**story, "_brief": brief, "_note": note,
