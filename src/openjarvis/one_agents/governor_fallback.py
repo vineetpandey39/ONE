@@ -1,0 +1,285 @@
+"""Provider fallback for the daily governor: Codex -> Claude -> NVIDIA -> Qwen.
+
+Codex and Claude are full agentic CLIs (run by daily_governor.run_batch). When
+both are out of usage/quota or not installed, the governor falls back to:
+
+  3. NVIDIA Nemotron (chat-completions, key resolved in memory only)
+  4. Local Qwen via Ollama
+
+These API tiers get READ-ONLY tools (read_file / list_dir / job_row inside the
+work roots). They cannot run commands, edit code or produce verifier receipts,
+so their results are capped to waiting/blocked triage. A verified/superseded
+claim from them is downgraded: only a tier that actually ran checks may close
+work. Only when every tier is unavailable does the batch fail (as transient).
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import time
+from typing import Any, Callable
+import urllib.error
+import urllib.request
+import uuid
+
+# Substrings (lower-cased, checked on the tail of a CLI log) that mean the
+# provider never got to work: retrying on the next tier is safe.
+UNAVAILABLE_SIGNS = (
+    'oauth session expired', 'not logged in', 'authentication failed',
+    'model is not supported', 'model_not_found',
+    'usage limit', 'hit your limit', 'limit reached', 'rate limit', 'rate_limit',
+    'insufficient_quota', 'quota exceeded', 'exceeded your current quota',
+    'credit balance is too low', 'purchase more credits', 'out of credits',
+)
+
+_SKIP_PARTS = {'browser-sessions', '.git', 'secrets', 'credentials', 'node_modules', '.venv'}
+_TEXT_SUFFIXES = {'.py', '.json', '.txt', '.yaml', '.yml', '.toml', '.md', '.log', '.ps1', '.csv'}
+_MAX_READ = 60_000
+
+
+def provider_unavailable(log_text: str) -> bool:
+    """True when the log tail shows quota/auth/model unavailability."""
+    tail = (log_text or '')[-4000:].lower()
+    return any(sign in tail for sign in UNAVAILABLE_SIGNS)
+
+
+def _env_file_value(root: Path, name: str) -> str:
+    """Read one NON-secret setting from one.env when the service env lacks it."""
+    try:
+        for line in (root / 'one.env').read_text(encoding='utf-8').splitlines():
+            if line.startswith(name + '='):
+                return line.split('=', 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ''
+
+
+def api_tiers(root: Path) -> list[str]:
+    tiers = []
+    if os.environ.get('NEMOTRON_MODEL', '').strip() or _env_file_value(root, 'NEMOTRON_MODEL'):
+        tiers.append('nvidia')
+    if (os.environ.get('ONE_HELIOS_LOCAL_MODEL', 'qwen3.5:9b') or '').strip():
+        tiers.append('qwen')
+    return tiers
+
+
+# --------------------------------------------------------------------------
+# read-only tools
+# --------------------------------------------------------------------------
+
+def _safe_path(roots: tuple[Path, ...], raw: Any) -> Path:
+    p = Path(str(raw or '')).resolve()
+    if not any(p.is_relative_to(r.resolve()) for r in roots):
+        raise ValueError('path outside work roots')
+    if any(part.lower() in _SKIP_PARTS for part in p.parts) or p.name.lower().startswith('one.env') \
+            or p.suffix.lower() in {'.env', '.key', '.pem'}:
+        raise ValueError('path is credential/browser/vcs data')
+    return p
+
+
+def _tool_specs() -> list[dict]:
+    return [
+        {'type': 'function', 'function': {'name': 'read_file',
+         'description': 'Read a text file (absolute path) inside the ONE/LAO work roots. Read-only.',
+         'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}},
+        {'type': 'function', 'function': {'name': 'list_dir',
+         'description': 'List entries of a directory (absolute path) inside the work roots. Read-only.',
+         'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}},
+        {'type': 'function', 'function': {'name': 'job_row',
+         'description': 'Read one job row by id from agent_queue.db or company_jobs.db. Read-only.',
+         'parameters': {'type': 'object', 'properties': {
+             'database': {'type': 'string', 'enum': ['agent_queue.db', 'company_jobs.db']},
+             'job_id': {'type': 'string'}}, 'required': ['database', 'job_id']}}},
+    ]
+
+
+def _run_tool(name: str, args: dict, roots: tuple[Path, ...], rows: Callable) -> str:
+    try:
+        if name == 'read_file':
+            p = _safe_path(roots, args.get('path'))
+            if p.suffix.lower() not in _TEXT_SUFFIXES or not p.is_file():
+                raise ValueError('not a readable text file')
+            text = p.read_text(encoding='utf-8', errors='replace')
+            # Logs are chronological: keep the recent tail.
+            return text[-_MAX_READ:] if len(text) > _MAX_READ else text
+        if name == 'list_dir':
+            p = _safe_path(roots, args.get('path'))
+            if not p.is_dir():
+                raise ValueError('not a directory')
+            entries = sorted(p.iterdir(), key=lambda e: e.name)[:200]
+            return '\n'.join(('[dir] ' if e.is_dir() else '') + e.name for e in entries)
+        if name == 'job_row':
+            db = str(args.get('database') or '')
+            if db not in {'agent_queue.db', 'company_jobs.db'}:
+                raise ValueError('database not allowed')
+            column = 'job_id' if db == 'company_jobs.db' else 'id'
+            found = rows(db, 'SELECT * FROM jobs WHERE ' + column + '=?', (str(args.get('job_id') or ''),))
+            return json.dumps(found[:1], default=str)[:_MAX_READ] if found else 'no such job'
+        raise ValueError('tool not allow-listed')
+    except (OSError, ValueError, TypeError) as exc:
+        return f'Tool rejected: {exc}'
+    except Exception as exc:  # noqa: BLE001 - sqlite etc.; report, never crash the governor
+        return f'Tool failed: {type(exc).__name__}'
+
+
+# --------------------------------------------------------------------------
+# provider calls
+# --------------------------------------------------------------------------
+
+def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
+    model = os.environ.get('NEMOTRON_MODEL', '').strip() or _env_file_value(root, 'NEMOTRON_MODEL')
+    host = (os.environ.get('NVIDIA_HOST', '').strip() or _env_file_value(root, 'NVIDIA_HOST')
+            or 'https://integrate.api.nvidia.com').rstrip('/')
+    url = (host if host.endswith('/v1') else host + '/v1') + '/chat/completions'
+    key = os.environ.get('NVIDIA_API_KEY', '').strip()
+    if not key:
+        from openjarvis.one_agents.helios_self_heal import _resolve_nemotron_key
+        key = _resolve_nemotron_key()
+    if not model or not key:
+        raise RuntimeError('NVIDIA model or key not configured')
+
+    def call(messages: list, tools: list) -> dict:
+        body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'tool_choice': 'auto',
+                           'stream': False, 'temperature': 0.1, 'max_tokens': 4096}).encode()
+        req = urllib.request.Request(url, data=body, headers={
+            'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            result = json.loads(resp.read().decode('utf-8'))
+        choices = result.get('choices') or []
+        message = (choices[0].get('message') or {}) if choices else {}
+        calls = message.get('tool_calls')
+        if not calls:
+            from openjarvis.one_agents.helios_self_heal import _nemotron_content_tool_calls
+            calls = _nemotron_content_tool_calls(message.get('content')) if '"name"' in str(message.get('content') or '') else []
+            if calls:
+                message = {**message, 'content': None, 'tool_calls': calls}
+        return message
+    return call
+
+
+def _qwen_call() -> Callable[[list, list], dict]:
+    model = (os.environ.get('ONE_HELIOS_LOCAL_MODEL', 'qwen3.5:9b') or 'qwen3.5:9b').strip()
+    base = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
+    if base.endswith('/v1'):
+        base = base[:-3]
+
+    def call(messages: list, tools: list) -> dict:
+        body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'stream': False,
+                           'options': {'temperature': 0.1, 'num_ctx': 32768}}).encode()
+        req = urllib.request.Request(base + '/api/chat', data=body, headers={'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            return (json.loads(resp.read().decode('utf-8')).get('message') or {})
+    return call
+
+
+_ADDENDUM = """
+
+FALLBACK TIER NOTICE ({tier}): Codex and Claude CLI are unavailable right now (usage/quota/auth).
+You are a READ-ONLY triage tier. Tools: read_file, list_dir (absolute paths inside the work roots) and
+job_row (agent_queue.db / company_jobs.db). You cannot run commands, edit code, rerun jobs or write
+verifier receipts. Therefore return ONLY state "waiting" or "blocked" for every key, with an accurate
+diagnosis in "reason", a concrete "next_action", "blocker_kind", and "watch_paths" that would unblock it.
+Use blocker_kind "transient" only for genuine temporary infrastructure errors. Do not claim any repair.
+Final response MUST be the single JSON object described above, no markdown."""
+
+
+def _parse_json(text: str) -> dict | None:
+    text = (text or '').strip()
+    if '```' in text:
+        text = text.split('```json')[-1].split('```')[0] if '```json' in text else text.replace('```', '')
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != '{':
+            continue
+        try:
+            value, _ = decoder.raw_decode(text[i:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get('obligations'), list):
+            return value
+    return None
+
+
+def _cap(response: dict, batch: list[dict], tier: str) -> dict:
+    """Read-only tiers may never close work; fill any key they skipped."""
+    wanted = {b['key'] for b in batch}
+    out = []
+    for r in response.get('obligations') or []:
+        if not isinstance(r, dict) or r.get('key') not in wanted:
+            continue
+        state = r.get('state')
+        reason = str(r.get('reason') or '')
+        if state not in {'waiting', 'blocked'}:
+            reason = f'[{tier} triage claimed {state}; needs Codex/Claude verification] ' + reason
+            state = 'blocked'
+        r = {**r, 'state': state, 'reason': f'[{tier} fallback] ' + reason, 'evidence': [],
+             'needs_astra': False}
+        out.append(r)
+        wanted.discard(r['key'])
+    for key in wanted:
+        out.append({'key': key, 'state': 'blocked', 'reason': f'[{tier} fallback] no result for this key'})
+    return {'obligations': out, 'fallback_tier': tier}
+
+
+def run_api_tier(tier: str, prompt: str, batch: list[dict], run_dir: Path, root: Path,
+                 roots: tuple[Path, ...], rows: Callable, deadline_s: int = 900) -> tuple[dict | None, bool]:
+    """Run one API tier. Returns (response, unavailable).
+
+    response is a capped governor response, or None on failure. unavailable is
+    True when the provider itself could not be reached/used (try next tier).
+    """
+    log = run_dir / (tier + '.log')
+    lines: list[str] = []
+    try:
+        call = _nvidia_call(root) if tier == 'nvidia' else _qwen_call()
+    except Exception as exc:  # noqa: BLE001
+        log.write_text(f'{tier} unavailable: {type(exc).__name__}: {exc}\n', encoding='utf-8')
+        return None, True
+    tools = _tool_specs()
+    messages: list[dict] = [{'role': 'user', 'content': prompt + _ADDENDUM.format(tier=tier.upper())}]
+    end = time.monotonic() + deadline_s
+    try:
+        for _ in range(20):
+            if time.monotonic() > end:
+                lines.append('deadline reached')
+                break
+            message = call(messages, tools)
+            messages.append(message)
+            content = str(message.get('content') or '')
+            if content:
+                lines.append('assistant: ' + content[-3000:])
+            calls = message.get('tool_calls') or []
+            if not calls:
+                parsed = _parse_json(content)
+                if parsed is None:
+                    lines.append('no structured JSON in final answer')
+                    return None, False
+                return _cap(parsed, batch, tier), False
+            for c in calls:
+                fn = c.get('function') or {}
+                name = str(fn.get('name') or '')
+                args = fn.get('arguments') or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {}
+                result = _run_tool(name, args if isinstance(args, dict) else {}, roots, rows)
+                lines.append(f'tool {name} {json.dumps(args)[:300]} -> {len(result)} chars')
+                if tier == 'nvidia':
+                    messages.append({'role': 'tool', 'tool_call_id': str(c.get('id') or uuid.uuid4().hex),
+                                     'content': result})
+                else:
+                    messages.append({'role': 'tool', 'tool_name': name, 'content': result})
+        return None, False
+    except urllib.error.HTTPError as exc:
+        lines.append(f'HTTP {exc.code}')
+        # 401/402/403/404/429 and 5xx: provider-side, safe to try the next tier.
+        return None, exc.code in {401, 402, 403, 404, 429} or exc.code >= 500
+    except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
+        lines.append(f'request failed: {type(exc).__name__}')
+        return None, True
+    finally:
+        with log.open('a', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')

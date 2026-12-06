@@ -8,10 +8,9 @@ the two decisions separate:
 * edit code only in a clean, allow-listed Git repository, run the repository's
   Floor 12 tests, then create a local commit (never push).
 
-Codex is primary, followed by Claude Code. Qwen Code is then run against the
-installed local Ollama Qwen model (not the unauthenticated Qwen cloud CLI
-default), followed by native Ollama tool calls if Qwen Code emits pseudo-calls.
-NVIDIA Nemotron is the final remote fallback, with its key resolved from LAO.
+Codex is primary, followed by Claude Code, then NVIDIA Nemotron (key resolved
+from LAO), then the installed local Ollama Qwen model with native tool calls
+as the final fallback (owner-chosen order, same as KDP and the governor).
 A model failure is a diagnostic failure, not permission to bypass the gates.
 """
 
@@ -615,6 +614,13 @@ def _cli_commands(prompt: str, repo: Path) -> list[tuple[str, list[str]]]:
                                     "-c", 'model_reasoning_effort="high"',
                                     "--ephemeral", "--approve-for-me",
                                     "--cd", str(repo), prompt]))
+    # Owner-chosen order (2026-12-06), same as KDP and the daily governor:
+    # Codex -> Claude -> NVIDIA -> Qwen.
+    # Direct OpenAI-compatible tool calling avoids depending on Qwen Code's
+    # executable/profile. Credentials are resolved only when this command runs.
+    nemotron_model = os.environ.get("NEMOTRON_MODEL", "").strip()
+    if nemotron_model:
+        commands.append(("nemotron-native-tools", ["nvidia-native", "-m", nemotron_model, "-p", prompt]))
     # Use the same direct Ollama model as Sanjeevani. Qwen Code added a second
     # Docker hop around that identical model, inherited unrelated desktop
     # credentials, and doubled the timeout without adding another fallback.
@@ -622,12 +628,6 @@ def _cli_commands(prompt: str, repo: Path) -> list[tuple[str, list[str]]]:
     if local_model:
         # This path needs no Qwen Code executable or cloud credential.
         commands.append(("qwen-local-tools", ["ollama-native", "-m", local_model, "-p", prompt]))
-    # Direct OpenAI-compatible tool calling avoids depending on Qwen Code's
-    # executable/profile for the final paid fallback. Credentials are resolved
-    # only when this last-resort command actually runs.
-    nemotron_model = os.environ.get("NEMOTRON_MODEL", "").strip()
-    if nemotron_model:
-        commands.append(("nemotron-native-tools", ["nvidia-native", "-m", nemotron_model, "-p", prompt]))
     return commands
 
 
