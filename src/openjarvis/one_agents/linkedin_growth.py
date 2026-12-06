@@ -17,6 +17,7 @@ Safety shape, in the order it matters
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -96,20 +97,25 @@ def _find_artifact(roots: tuple[Path, ...], lao_job: str, filename: str) -> Path
 
 
 def _poll(tool: Any, process: str, lao_job: str, *, max_wait: float, poll: float, sleep: Callable[[float], None],
-          heartbeat: Callable[[], None] | None = None) -> tuple[str, dict[str, Any]]:
-    status, last, waited = "Pending", {}, 0.0
+          heartbeat: Callable[[], None] | None = None, queue_wait: float = 0.0) -> tuple[str, dict[str, Any]]:
+    # queue_wait: extra budget for time the job sits "Pending" with no robot free.
+    # A queued job has not started, so that time must not eat the run budget
+    # (2026-12-06: both robots busy with YATRA at 17:30 IST; draft never ran).
+    status, last, waited, queued = "Pending", {}, 0.0, 0.0
     while waited < max_wait:
         sleep(poll)
-        waited += poll
         if heartbeat:
             heartbeat()
         probe = tool.execute(action="status", process_name=process, scope="production", job_id=lao_job)
-        if not probe.success:
-            continue
-        last = probe.metadata or {}
-        status = str((last.get("job") or {}).get("status") or status)
-        if status in TERMINAL:
-            break
+        if probe.success:
+            last = probe.metadata or {}
+            status = str((last.get("job") or {}).get("status") or status)
+            if status in TERMINAL:
+                break
+        if probe.success and status == "Pending" and queued < queue_wait:
+            queued += poll  # confirmed still queued: not run time
+        else:
+            waited += poll
     return status, last
 
 
@@ -125,7 +131,8 @@ def run_draft(tool: Any, prompt: str, roots: tuple[Path, ...], *, max_wait: floa
         return {"status": "no_job", "lao_job": "", "raw": "", "error": "LAO returned no job id"}
     if status_path:
         status_path.write_text(json.dumps({"lao_job": lao_job, "status": "started"}), encoding="utf-8")
-    status, _ = _poll(tool, DRAFT_PROCESS, lao_job, max_wait=max_wait, poll=poll, sleep=sleep)
+    status, _ = _poll(tool, DRAFT_PROCESS, lao_job, max_wait=max_wait, poll=poll, sleep=sleep,
+                      queue_wait=float(os.environ.get("ONE_LINKEDIN_DRAFT_QUEUE_WAIT_SECONDS", "2700")))
     if status_path:
         status_path.write_text(json.dumps({"lao_job": lao_job, "status": status}), encoding="utf-8")
     if status not in TERMINAL:
