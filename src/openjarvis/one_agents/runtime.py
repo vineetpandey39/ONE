@@ -11888,12 +11888,23 @@ def _yatra_validate_capture_integrity(
     # current director route. A later scene-plan/routing change must not make
     # an already-recorded maintenance page silently eligible for reuse.
     capture_ids = sorted(routed_ids | active_ids | planned_ids)
+    rejected_dir = capture_dir / "rejected"
     issues: list[str] = []
     semantic_receipts: list[dict[str, Any]] = []
     for capture_id in capture_ids:
         candidates = [path for path in capture_dir.glob(f"{capture_id}-capture.*")
                       if path.suffix.lower() in {".mkv", ".mp4", ".mov"} and path.is_file()]
         if len(candidates) != 1:
+            # record_briefs.py already tried this best-effort planned capture and
+            # quarantined it with an audited reason, and route_visuals.py already
+            # left its scene(s) a graphic card rather than a dead cut (both by
+            # design). A capture nothing else still needs is resolved, not missing;
+            # only an unrouted capture with no such audit trail is a real gap.
+            quarantined = (len(candidates) == 0 and capture_id not in routed_ids
+                           and rejected_dir.is_dir()
+                           and any(rejected_dir.glob(f"{capture_id}-capture-rejected-*")))
+            if quarantined:
+                continue
             issues.append(f"{capture_id}: expected one active recording, found {len(candidates)}")
             continue
         path = candidates[0]
