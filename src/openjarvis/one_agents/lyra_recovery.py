@@ -1,6 +1,7 @@
 """Local, no-provider recovery of saved LYRA checkpoints."""
 import hashlib
 import json
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -188,5 +189,120 @@ def resume_saved_composition(job_id, *, failed_index, rejected_index, hook,
         result = {'job_id': job_id, 'checkpoint': task['lao_job'], 'recovery': replacement,
                   'winner_sha256_preserved': winner_hash, 'video_id_preserved': gate.get('video_id'),
                   'provider_calls': 0, 'upload_calls': 0}
+        (evidence / 'checkpoint-recovery.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+        return result
+
+
+def resume_failed_experiment(job_id, *, hook, evidence_dir):
+    """Recompose an all-failed LYRA thumbnail experiment on its already-paid-for base images.
+
+    Only applies when every variant failed at the 'compose' stage (no winner, no editorial
+    approval) -- the shape left by a hook that could not be set at any readable size. Reuses
+    the existing ChatGPT backgrounds; performs no generation, upload or approval.
+    """
+    previous = runtime.get_job(job_id)
+    if not previous or previous['agent_id'] != 'lyra' or previous['status'] not in {'completed', 'failed'}:
+        raise ValueError('Inactive LYRA checkpoint required')
+    ist = timezone(timedelta(hours=5, minutes=30))
+    if datetime.fromisoformat(previous['created_at']).astimezone(ist).date() != datetime.now(ist).date():
+        raise ValueError('Past-day checkpoint cannot resume')
+    task = json.loads(previous['task'])
+    if task.get('brand') != 'sonia_travel_vlogs' or task.get('stage') != 'seo':
+        raise ValueError('Unsupported LYRA checkpoint')
+    root = (runtime._YATRA_ASSET_ROOT / task['asset_folder']).resolve()
+    if root.parent != runtime._YATRA_ASSET_ROOT.resolve():
+        raise ValueError('Checkpoint root escaped asset directory')
+    evidence = Path(evidence_dir)
+    evidence.mkdir(parents=True, exist_ok=True)
+    with coordination.external_repair_guard(runtime._connect, previous):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE status IN ('running','queued','reserved') "
+                                "AND (agent_id IN ('lyra','echo') OR task LIKE ?)",
+                                ('%' + task['asset_folder'] + '%',)).fetchone()
+        if active:
+            raise coordination.RepairDeferred('Shared packaging is active: ' + active['id'])
+        thumb = root / 'thumbnail'
+        receipt_path = thumb / 'thumbnail-receipt.json'
+        receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+        package_path = root / 'seo/youtube-seo-package.json'
+        package = json.loads(package_path.read_text(encoding='utf-8'))
+        if receipt.get('ok') or receipt.get('source') == 'editorial_approval':
+            raise ValueError('Only an all-failed automatic experiment can resume this way')
+        variants = receipt.get('variants') or []
+        if not variants or any(v.get('ok') for v in variants):
+            raise ValueError('Only a receipt with zero passing variants can resume this way')
+        approved_hooks = {package['thumbnail'].get('text')}
+        approved_hooks.update(v.get('text') for v in package['thumbnail'].get('variants', []))
+        approved_words = {word for text in approved_hooks if text for word in str(text).upper().split()}
+        if hook not in approved_words:
+            raise ValueError('Hook is not a word already present in the approved package')
+        if not thumbnail_compose.fits(hook, max_words=1):
+            raise ValueError('Proposed hook still does not fit the thumbnail lane')
+        base_layout = str(receipt.get('layout') or 'left')
+        layouts = (base_layout, 'left' if base_layout == 'right' else 'right', base_layout, 'right')
+        backup_paths = [receipt_path, thumb / 'thumbnail-experiment.json',
+                        thumb / 'native-ab-test.json', root / 'seo/upload-gate.json']
+        for path in backup_paths:
+            if path.is_file():
+                target = evidence / (path.name + '.before')
+                if target.exists():
+                    raise ValueError('Use a fresh evidence directory')
+                target.write_bytes(path.read_bytes())
+        base_hashes = {}
+        results = []
+        for index, variant in enumerate(variants):
+            if variant.get('stage') != 'compose' or not variant.get('base'):
+                results.append(variant)
+                continue
+            base = Path(variant['base']).resolve()
+            if base.parent != thumb:
+                raise ValueError('Thumbnail base path escaped checkpoint')
+            base_hashes[str(base)] = _hash(base)
+            retouched = base.with_name(base.name.replace('-base.png', '-retouched.png'))
+            source_image = retouched if retouched.is_file() else base
+            text_side = 'left' if layouts[index] == 'right' else 'right'
+            fmt = ares_thumbnail.EXPERIMENT_FORMATS[index]
+            out = thumb / f'variant-{index + 1}-recovered-final.png'
+            composed = thumbnail_compose.compose(
+                source_image, hook, out,
+                primary=tuple(fmt.get('primary_colour', [255, 255, 255])),
+                accent=tuple(fmt.get('accent_colour', [255, 214, 0])),
+                side=text_side, vertical_anchor=fmt.get('vertical_anchor', 'adaptive'),
+                typography=fmt.get('typography', 'outline'))
+            entry = {**variant, 'ok': composed['qc']['ok'], 'path': composed['path'], 'qc': composed['qc'],
+                     'portrait': receipt.get('portrait'), 'variant': fmt['name'], 'text': hook,
+                     'layout': layouts[index], 'style': receipt.get('style'),
+                     'typography': composed['qc']['typography'],
+                     'recovery_of': job_id, 'source': 'recovered_composition'}
+            entry.pop('error', None)
+            if composed['qc']['ok']:
+                entry['preupload_score'] = ares_thumbnail.score_thumbnail(out, composed['qc'], fmt)
+            results.append(entry)
+        eligible = [r for r in results if r.get('ok') and r.get('preupload_score')]
+        if not eligible:
+            raise ValueError('Recovered composition still failed QC for every variant')
+        winner = max(eligible, key=lambda r: r['preupload_score']['score'])
+        final = thumb / 'final.png'
+        shutil.copyfile(winner['path'], final)
+        new_receipt = {'ok': True, 'path': str(final), 'winner': winner['variant'],
+                       'layout': winner.get('layout') or base_layout, 'style': receipt.get('style'),
+                       'typography': winner.get('typography') or 'outline',
+                       'portrait': receipt.get('portrait'),
+                       'winner_score': winner['preupload_score'], 'variants': results,
+                       'recovery_of': job_id, 'hook': hook, 'base_sha256': base_hashes,
+                       'selection': 'recovered composition on paid pixels; highest transparent pre-upload score'}
+        new_receipt['native_ab_test'] = youtube_thumbnail_ab.build_plan(
+            root, new_receipt, visibility='private',
+            content_format=str(package.get('content_format') or 'long_form'))
+        receipt_path.write_text(json.dumps(new_receipt, ensure_ascii=False, indent=2), encoding='utf-8')
+        (thumb / 'thumbnail-experiment.json').write_text(
+            json.dumps(new_receipt, ensure_ascii=False, indent=2), encoding='utf-8')
+        gate_path = root / 'seo/upload-gate.json'
+        if gate_path.is_file():
+            gate = json.loads(gate_path.read_text(encoding='utf-8'))
+            gate['thumbnail_ab_test'] = new_receipt['native_ab_test']
+            gate_path.write_text(json.dumps(gate, ensure_ascii=False, indent=2), encoding='utf-8')
+        result = {'job_id': job_id, 'checkpoint': task.get('lao_job'), 'winner': winner['variant'],
+                  'final_sha256': _hash(final), 'provider_calls': 0, 'upload_calls': 0}
         (evidence / 'checkpoint-recovery.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
         return result
