@@ -13151,6 +13151,19 @@ def _job_watchdog_seconds(job: dict[str, Any] | None = None) -> float:
         except ValueError:
             lao_wait = 10800.0
         return max(default, lao_wait + 600.0)   # LAO's own wait plus 10 min
+    if job and job.get("agent_id") == "muse":
+        # _run_muse's own poll loop already waits up to ONE_IA_MAX_WAIT_SECONDS
+        # (9900s default), deliberately sized just past LAO's own 9000s limit
+        # on this process. The generic 45-minute net abandoned a healthy V10
+        # five-frame run at 67% progress (2026-12-07) while LAO's own job was
+        # still "Running" -- same shape as scribe/chandan/lyra above. Give the
+        # outer watchdog the same "inner wait plus margin" shape so it cannot
+        # fire before MUSE's own documented wait would.
+        try:
+            ia_wait = float(os.environ.get("ONE_IA_MAX_WAIT_SECONDS", "9900"))
+        except ValueError:
+            ia_wait = 9900.0
+        return max(default, ia_wait + 600.0)   # LAO's own wait plus 10 min
     return default
 
 
