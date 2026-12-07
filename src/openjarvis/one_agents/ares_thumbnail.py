@@ -498,6 +498,18 @@ def experiment_variants(thumb: dict[str, Any]) -> list[dict[str, Any]]:
             explicit = re.search(r"\bText:\s*[\"“]([^\"”]{2,16})[\"”]", concept, flags=re.IGNORECASE)
             if explicit:
                 text = explicit.group(1).strip()
+            elif not thumbnail_compose.fits(text):
+                # No explicit shorter hook was supplied and the full phrase still
+                # cannot be set at any readable size (e.g. "JAPAN IN DECEMBER",
+                # 2026-12-07 -- wasted four paid ChatGPT generations before the
+                # compose step noticed). Fall back to the longest word already in
+                # the truthful text that the compositor's own single-word lane
+                # (narrower condensed font) can fit, instead of inventing or
+                # truncating a new claim.
+                fitting = [w for w in sorted(text.upper().split(), key=len, reverse=True)
+                          if thumbnail_compose.fits(w, max_words=1)]
+                if fitting:
+                    text = fitting[0]
         if neutral_route and text.upper() in UNSAFE_STANDALONE_ROUTE_CLAIMS:
             text = neutral_route
         variants.append({**source, **fmt,

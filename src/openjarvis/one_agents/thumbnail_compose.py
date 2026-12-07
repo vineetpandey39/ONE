@@ -131,6 +131,48 @@ def _wrap(words: list[str], font: ImageFont.FreeTypeFont, draw: ImageDraw.ImageD
     return lines
 
 
+def _select_fit(words: list[str], text: str, draw: ImageDraw.ImageDraw, *, typography: str,
+                max_text_width: int, min_font: int) -> tuple | None:
+    """Find the largest size (and matching wrap) that fits `words` in the lane, or None."""
+    sizes = list(range(190, min_font - 1, -6))
+    if min_font not in sizes:
+        sizes.append(min_font)
+    for size in sizes:
+        fonts = [_font(size)]
+        if len(words) == 1 and text.isascii():
+            condensed = _condensed_font(size)
+            if condensed is not None:
+                fonts.append(condensed)
+        for font in fonts:
+            stroke = (max(6, size // 12) if typography == "outline"
+                      else max(3, size // 28) if typography == "panel"
+                      else max(2, size // 38))
+            lines = _wrap(words, font, draw, stroke, max_text_width)
+            if not lines or len(lines) > 3:
+                continue
+            line_h = draw.textbbox((0, 0), "HG", font=font, stroke_width=stroke)[3]
+            block_h = line_h * len(lines) + int(size * 0.08) * (len(lines) - 1)
+            if block_h <= SIZE[1] * 0.62:
+                return (size, font, stroke, lines, line_h, block_h)
+    return None
+
+
+def fits(text: str, *, max_words: int = 3, min_font: int = MIN_FONT, text_zone: float = TEXT_ZONE,
+         typography: str = "outline") -> bool:
+    """Pure measurement check: would `compose()` find a readable fit for this text?
+
+    Lets a caller validate (or choose among) candidate hook texts before paying for
+    an image generation that a doomed hook would waste -- no base image is touched.
+    """
+    words = text.upper().split()
+    if not 1 <= len(words) <= max_words:
+        return False
+    max_text_width = int(SIZE[0] * text_zone) - MARGIN
+    draw = ImageDraw.Draw(Image.new("RGB", SIZE))
+    return _select_fit(words, text, draw, typography=typography,
+                       max_text_width=max_text_width, min_font=min_font) is not None
+
+
 def _contrast_gradient(img: Image.Image, side: str) -> Image.Image:
     """Darken the text side softly, so the hook reads over any sky or street without a hard box."""
     shade = Image.new("L", SIZE, 0)
@@ -195,30 +237,8 @@ def compose(base: Path, text: str, out: Path, *, primary: tuple[int, int, int] =
     # very aircraft/landmark the thumbnail was selling).
     img = _cover(Image.open(base).convert("RGB"))
     draw = ImageDraw.Draw(img)
-    chosen = None
-    sizes = list(range(190, min_font - 1, -6))
-    if min_font not in sizes:
-        sizes.append(min_font)
-    for size in sizes:
-        fonts = [_font(size)]
-        if len(words) == 1 and text.isascii():
-            condensed = _condensed_font(size)
-            if condensed is not None:
-                fonts.append(condensed)
-        for font in fonts:
-            stroke = (max(6, size // 12) if typography == "outline"
-                      else max(3, size // 28) if typography == "panel"
-                      else max(2, size // 38))
-            lines = _wrap(words, font, draw, stroke, max_text_width)
-            if not lines or len(lines) > 3:
-                continue
-            line_h = draw.textbbox((0, 0), "HG", font=font, stroke_width=stroke)[3]
-            block_h = line_h * len(lines) + int(size * 0.08) * (len(lines) - 1)
-            if block_h <= SIZE[1] * 0.62:
-                chosen = (size, font, stroke, lines, line_h, block_h)
-                break
-        if chosen:
-            break
+    chosen = _select_fit(words, text, draw, typography=typography,
+                         max_text_width=max_text_width, min_font=min_font)
     if not chosen:
         raise ValueError("thumbnail text cannot be set at a readable size; shorten it")
     size, font, stroke, lines, line_h, block_h = chosen
