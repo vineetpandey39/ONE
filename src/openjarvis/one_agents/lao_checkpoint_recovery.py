@@ -54,6 +54,13 @@ def client():
     return result
 
 
+_V10_REEL_VARS = (
+    "frame_1_path", "frame_2_path", "frame_3_path", "frame_4_path", "frame_5_path",
+    "video_1_prompt", "video_2_prompt", "video_3_prompt", "video_4_prompt", "video_5_prompt",
+    "voiceover_script",
+)
+
+
 def checkpoint_of(job):
     checkpoint = (job.get("output_result") or {}).get("__resume_checkpoint__")
     if not isinstance(checkpoint, dict):
@@ -61,8 +68,12 @@ def checkpoint_of(job):
     if not isinstance(checkpoint.get("step_index"), int) or checkpoint["step_index"] < 1:
         raise RuntimeError("LAO checkpoint has no safe completed step")
     variables = checkpoint.get("vars") or {}
-    if not variables.get("yatra_script_response") or not variables.get("yatra_packaging_response"):
-        raise RuntimeError("Saved YATRA script/packaging missing; refuse regeneration")
+    has_yatra_script = bool(variables.get("yatra_script_response") and variables.get("yatra_packaging_response"))
+    has_v10_reel = all(variables.get(name) for name in _V10_REEL_VARS)
+    if not has_yatra_script and not has_v10_reel:
+        raise RuntimeError(
+            "Saved YATRA script/packaging or V10 reel frames/video/narration missing; refuse regeneration"
+        )
     return checkpoint
 
 
