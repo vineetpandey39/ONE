@@ -155,7 +155,7 @@ def requirements(spec):
         normalized.append(item)
     if explicit_scopes and len(normalized) >= 8:
         proof = sum(claim_scope(row) == LOCATION_PROOF for row in normalized)
-        if proof not in {2, 3}:
+        if proof not in {2, 3} and not (spec.get('footage_downgrades') and proof < 2):
             raise ValueError('Eight-clip VISTA plans require 2-3 location-proof slots; remaining slots are contextual')
     return normalized
 
