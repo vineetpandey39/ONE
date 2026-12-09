@@ -438,6 +438,8 @@ def completed_response(output, batch):
 
 
 ROTATE_TIERS=True  # False restores strict Codex -> Claude -> NVIDIA -> Qwen order
+_UNAVAILABLE_UNTIL={}  # provider name -> epoch until which it is skipped as a rotation start (quota/auth outage)
+UNAVAILABLE_COOLDOWN_SECONDS=1800
 
 
 def run_batch(rid, head, batch):
@@ -473,8 +475,13 @@ def run_batch(rid, head, batch):
             with store() as db: turn=db.execute('SELECT COUNT(*) FROM runs').fetchone()[0]
         except Exception:
             turn=0
-        start=turn%len(tiers)
-        tiers=tiers[start:]+tiers[:start]
+        # A provider that just reported quota/auth exhaustion sits out of the rotation (kept only as the last
+        # failover) so its share is split across the others rather than all landing on the next tier (Claude).
+        live=[t for t in tiers if _UNAVAILABLE_UNTIL.get(t[0],0)<time.time()]
+        down=[t for t in tiers if t not in live]
+        if live:
+            start=turn%len(live)
+            tiers=live[start:]+live[:start]+down
     for name,command in tiers:
         used=name
         tried.append(name)
@@ -537,6 +544,7 @@ def run_batch(rid, head, batch):
                 if not governor_fallback.provider_unavailable(log_tail):
                     exhausted=False
                     break
+                _UNAVAILABLE_UNTIL[name]=time.time()+UNAVAILABLE_COOLDOWN_SECONDS
                 continue
             exhausted=False
             try:
