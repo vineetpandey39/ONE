@@ -164,6 +164,24 @@ async def one_self_diagnosis(request: Request):
     return await run_in_threadpool(self_diagnose, request.app)
 
 
+@router.get("/v1/one/cdp-sessions")
+async def one_cdp_sessions():
+    """Login status of the persistent CDP Chrome sessions, as last written by
+    cdp-session-monitor/cdp_session_monitor.py. Read-only; never raises."""
+    from openjarvis.core.paths import get_data_dir
+
+    path = get_data_dir() / "cdp_session_status.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"updated_at": None, "sessions": [], "counts": {}}
+    sessions = data.get("sessions", []) or []
+    counts: dict[str, int] = {}
+    for s in sessions:
+        counts[s.get("state", "unclear")] = counts.get(s.get("state", "unclear"), 0) + 1
+    return {"updated_at": data.get("updated_at"), "sessions": sessions, "counts": counts}
+
+
 def _voice_bridge_config() -> dict[str, Any]:
     """Read [voice_bridge] directly from data/config.toml -- deliberately not
     wired into the core JarvisConfig loader (see the section's own comment

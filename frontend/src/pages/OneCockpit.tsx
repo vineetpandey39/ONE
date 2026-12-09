@@ -427,6 +427,7 @@ export function OneCockpit() {
   // the specific agent a self-diagnosis issue names (e.g. "IA is failing
   // often") instead of only showing an aggregate issue count.
   const [health, setHealth] = useState<{ status: string; issues: number; issueTitles: string[] }>({ status: 'unknown', issues: 0, issueTitles: [] });
+  const [cdpSessions, setCdpSessions] = useState<{ bad: number; total: number; known: boolean }>({ bad: 0, total: 0, known: false });
   // Glass chat window is only visible while ONE is actively speaking/replying,
   // then fades out after a short quiet window — so it isn't parked on screen.
   const [glassVisible, setGlassVisible] = useState(false);
@@ -787,6 +788,24 @@ export function OneCockpit() {
     };
     void load();
     const t = window.setInterval(load, 20000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // CDP session logins: red SESSIONS tile when any persistent browser session is logged out.
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const r = await coreFetch('/v1/one/cdp-sessions', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        const c = d.counts || {};
+        setCdpSessions({ bad: (c.logged_out || 0) + (c.error || 0), total: Array.isArray(d.sessions) ? d.sessions.length : 0, known: !!d.updated_at });
+      } catch {
+        // best-effort
+      }
+    };
+    void load();
+    const t = window.setInterval(load, 60000);
     return () => window.clearInterval(t);
   }, []);
 
@@ -1567,6 +1586,8 @@ export function OneCockpit() {
                               : health.status === 'attention' ? `${health.issues} ISSUE${health.issues === 1 ? '' : 'S'}`
                               : health.status === 'critical' ? 'CRITICAL' : '—',
                          dot: health.status === 'healthy' ? 'g' : health.status === 'critical' ? 'r' : 'a' },
+    { label: 'SESSIONS', value: !cdpSessions.known ? '—' : cdpSessions.bad ? `${cdpSessions.bad} LOGGED OUT` : `${cdpSessions.total} OK`,
+                         dot: !cdpSessions.known ? 'a' : cdpSessions.bad ? 'r' : 'g' },
     { label: 'CORE',     value: status.online ? 'ONLINE' : 'OFFLINE',             dot: status.online ? 'g' : 'r' },
   ];
 
@@ -1842,6 +1863,15 @@ export function OneCockpit() {
             </div>
             <a href="/credentials" target="_blank" rel="noreferrer">
               <ExternalLink size={13} /> Open Vault
+            </a>
+          </div>
+          <div className="one-credential-launch-card">
+            <div>
+              <Wallet size={16} />
+              <span>{!cdpSessions.known ? 'CDP sessions: not checked yet' : cdpSessions.bad ? `CDP sessions: ${cdpSessions.bad} logged out` : `CDP sessions: all ${cdpSessions.total} OK`}</span>
+            </div>
+            <a href="/sessions" target="_blank" rel="noreferrer">
+              <ExternalLink size={13} /> Open Sessions
             </a>
           </div>
         </section>
