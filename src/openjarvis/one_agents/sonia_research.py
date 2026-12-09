@@ -166,7 +166,9 @@ def commission_longform(job_id, prior, *, reusable, synthesize, pick_story,
                     "headline, Search keyword, COMMISSION: YES or NO, Why useful, Thumbnail concept, Locations/scenes, "
                     "Official facts requiring verification and Source URLs. Include a separate 'Shared demand anchor:' "
                     "line with a single specific destination or named event written exactly as it appears in both "
-                    "reference titles and your proposed Destination/Topic. Generic concepts like budget travel, India "
+                    "reference titles and your proposed Destination/Topic. The Chosen headline may otherwise be "
+                    "Hindi/Hinglish, but it must still contain that exact Shared demand anchor phrase verbatim — do "
+                    "not translate or drop it from the headline. Generic concepts like budget travel, India "
                     "and pilgrimage cannot be anchors. Respect the excluded topics.")
                 def evaluate_outliers(rows, provider):
                     if len({row.get("channel_key", row["channel"]) for row in rows}) < 2:
