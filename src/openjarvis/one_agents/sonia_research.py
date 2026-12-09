@@ -9,8 +9,11 @@ from pathlib import Path
 from openjarvis.one_agents import sonia_outliers
 
 def _accepted(brief: str) -> bool:
-    return bool(re.search(r"(?im)^\s*(?:\*\*)?COMMISSION:\s*YES\b", brief)) and not bool(
-        re.search(r"(?im)^\s*(?:\*\*)?COMMISSION:\s*NO\b", brief))
+    # Not line-anchored: the model sometimes runs COMMISSION: YES onto the
+    # same line as the preceding field instead of giving it its own line,
+    # which a ^-anchored regex rejected even though the brief says YES.
+    return bool(re.search(r"(?i)\bCOMMISSION:\s*YES\b", brief)) and not bool(
+        re.search(r"(?i)\bCOMMISSION:\s*NO\b", brief))
 
 
 def _lacks_longform_travel_depth(brief: str) -> bool:
