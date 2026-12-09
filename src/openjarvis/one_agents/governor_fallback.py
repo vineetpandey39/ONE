@@ -6,16 +6,22 @@ both are out of usage/quota or not installed, the governor falls back to:
   3. NVIDIA Nemotron (chat-completions, key resolved in memory only)
   4. Local Qwen via Ollama
 
-These API tiers get READ-ONLY tools (read_file / list_dir / job_row inside the
-work roots). They cannot run commands, edit code or produce verifier receipts,
-so their results are capped to waiting/blocked triage. A verified/superseded
-claim from them is downgraded: only a tier that actually ran checks may close
-work. Only when every tier is unavailable does the batch fail (as transient).
+These API tiers get read tools (read_file / list_dir / job_row inside the work
+roots) plus two bounded "code access" tools: run_check (allow-listed compile /
+pytest / git status / git diff, no shell, scrubbed env) and propose_patch (writes
+a patch/notes file into THIS run's own folder only). They never edit live files
+or write verifier receipts, so their results stay capped to waiting/blocked: a
+verified/superseded claim is downgraded until a tier has earned promotion, and
+Codex/Claude (or the owner) applies any proposed patch. Only when every tier is
+unavailable does the batch fail (as transient).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -111,10 +117,80 @@ def _tool_specs() -> list[dict]:
          'parameters': {'type': 'object', 'properties': {
              'database': {'type': 'string', 'enum': ['agent_queue.db', 'company_jobs.db']},
              'job_id': {'type': 'string'}}, 'required': ['database', 'job_id']}}},
+        {'type': 'function', 'function': {'name': 'run_check',
+         'description': 'Run ONE allow-listed check (no shell). compile: py_compile a .py file; pytest: run tests '
+                        'under src/tests or one-company; git_status; git_diff (optional path). Output is truncated.',
+         'parameters': {'type': 'object', 'properties': {
+             'check': {'type': 'string', 'enum': ['compile', 'pytest', 'git_status', 'git_diff']},
+             'path': {'type': 'string'}}, 'required': ['check']}}},
+        {'type': 'function', 'function': {'name': 'propose_patch',
+         'description': 'Save a proposed fix (unified diff or notes) as a file for Codex/Claude/the owner to apply. '
+                        'Writes only into this run\'s proposals folder; it does NOT change any live file.',
+         'parameters': {'type': 'object', 'properties': {
+             'name': {'type': 'string', 'description': 'file name ending .patch, .diff or .md'},
+             'content': {'type': 'string'}}, 'required': ['name', 'content']}}},
     ]
 
 
-def _run_tool(name: str, args: dict, roots: tuple[Path, ...], rows: Callable) -> str:
+_CHECK_TIMEOUT = 180
+_MAX_PROPOSAL = 200_000
+_CHECK_ENV_EXTRA = ('SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'PATHEXT', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE')
+
+
+def _check_env(root: Path) -> dict[str, str]:
+    """Scrubbed env for a check: safe vars only (security.subprocess_sandbox) + what Windows/python need."""
+    from openjarvis.security.subprocess_sandbox import build_safe_env
+    env = build_safe_env(passthrough=list(_CHECK_ENV_EXTRA))
+    env['PYTHONPATH'] = str(root / 'src' / 'src')
+    env['OPENJARVIS_HOME'] = str(root / 'data')
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
+    return env
+
+
+def _run_check(args: dict, roots: tuple[Path, ...], ctx: dict) -> str:
+    root: Path = ctx['root']
+    check = str(args.get('check') or '')
+    if check in {'compile', 'pytest'}:
+        p = _safe_path(roots, args.get('path'))
+        if check == 'compile':
+            if p.suffix.lower() != '.py' or not p.is_file():
+                raise ValueError('compile needs an existing .py file')
+            argv = [sys.executable, '-m', 'py_compile', str(p)]
+        else:
+            allowed = ((root / 'src' / 'tests').resolve(), (root / 'one-company').resolve())
+            if not any(p.is_relative_to(a) for a in allowed) or not p.exists():
+                raise ValueError('pytest path must exist under src/tests or one-company')
+            argv = [sys.executable, '-m', 'pytest', '-x', '-q', '--no-header', '-p', 'no:cacheprovider', str(p)]
+    elif check == 'git_status':
+        argv = ['git', '-C', str(root), 'status', '--short']
+    elif check == 'git_diff':
+        argv = ['git', '-C', str(root), 'diff', '--stat']
+        if args.get('path'):
+            argv += ['--', str(_safe_path(roots, args.get('path')))]
+    else:
+        raise ValueError('check not allow-listed')
+    proc = subprocess.run(argv, cwd=str(root / 'src'), env=_check_env(root), capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', timeout=_CHECK_TIMEOUT,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    out = (proc.stdout or '') + (proc.stderr or '')
+    return f'exit={proc.returncode}\n' + out[-8000:]
+
+
+def _propose_patch(args: dict, ctx: dict) -> str:
+    name = str(args.get('name') or '')
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', name) or not name.lower().endswith(('.patch', '.diff', '.md')):
+        raise ValueError('name must be 1-80 chars [A-Za-z0-9._-] ending .patch, .diff or .md')
+    content = str(args.get('content') or '')
+    if not content.strip() or len(content) > _MAX_PROPOSAL:
+        raise ValueError('content must be non-empty and under 200 KB')
+    folder = Path(ctx['run_dir']) / 'proposals'
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / name
+    target.write_text(content, encoding='utf-8')
+    return f'saved proposal {target}'
+
+
+def _run_tool(name: str, args: dict, roots: tuple[Path, ...], rows: Callable, ctx: dict | None = None) -> str:
     try:
         if name == 'read_file':
             p = _safe_path(roots, args.get('path'))
@@ -136,7 +212,13 @@ def _run_tool(name: str, args: dict, roots: tuple[Path, ...], rows: Callable) ->
             column = 'job_id' if db == 'company_jobs.db' else 'id'
             found = rows(db, 'SELECT * FROM jobs WHERE ' + column + '=?', (str(args.get('job_id') or ''),))
             return json.dumps(found[:1], default=str)[:_MAX_READ] if found else 'no such job'
+        if name in {'run_check', 'propose_patch'}:
+            if not ctx:
+                raise ValueError('code tools need a run context')
+            return _run_check(args, roots, ctx) if name == 'run_check' else _propose_patch(args, ctx)
         raise ValueError('tool not allow-listed')
+    except subprocess.TimeoutExpired:
+        return f'Tool failed: check timed out after {_CHECK_TIMEOUT}s'
     except (OSError, ValueError, TypeError) as exc:
         return f'Tool rejected: {exc}'
     except Exception as exc:  # noqa: BLE001 - sqlite etc.; report, never crash the governor
@@ -224,10 +306,12 @@ _ADDENDUM = """
 
 FALLBACK TIER NOTICE ({tier}): Codex and Claude CLI are unavailable right now (usage/quota/auth).
 Current IST business date is {today} (authoritative; never infer the date from file names).
-You are a READ-ONLY triage tier. Tools: read_file, list_dir (absolute paths inside the work roots) and
-job_row (agent_queue.db / company_jobs.db). You cannot run commands, edit code, rerun jobs or write
-verifier receipts. Therefore return ONLY state "waiting" or "blocked" for every key, with an accurate
-diagnosis in "reason", a concrete "next_action", "blocker_kind", and "watch_paths" that would unblock it.
+You are a bounded triage tier. Tools: read_file, list_dir (absolute paths inside the work roots), job_row
+(agent_queue.db / company_jobs.db), run_check (allow-listed compile/pytest/git_status/git_diff only) and
+propose_patch (saves a proposed fix file for Codex/Claude/the owner; it changes no live file). You cannot edit
+live code, rerun jobs or write verifier receipts. Therefore return ONLY state "waiting" or "blocked" for every
+key, with an accurate diagnosis in "reason", a concrete "next_action" (name any proposal file you saved and
+the check output that supports it), "blocker_kind", and "watch_paths" that would unblock it.
 Use blocker_kind "transient" only for genuine temporary infrastructure errors. Do not claim any repair.
 Final response MUST be the single JSON object described above, no markdown."""
 
@@ -315,7 +399,8 @@ def run_api_tier(tier: str, prompt: str, batch: list[dict], run_dir: Path, root:
                         args = json.loads(args)
                     except json.JSONDecodeError:
                         args = {}
-                result = _run_tool(name, args if isinstance(args, dict) else {}, roots, rows)
+                result = _run_tool(name, args if isinstance(args, dict) else {}, roots, rows,
+                                   {'root': root, 'run_dir': run_dir})
                 lines.append(f'tool {name} {json.dumps(args)[:300]} -> {len(result)} chars')
                 if tier == 'nvidia':
                     messages.append({'role': 'tool', 'tool_call_id': str(c.get('id') or uuid.uuid4().hex),
