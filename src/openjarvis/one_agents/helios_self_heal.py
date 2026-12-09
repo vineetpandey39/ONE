@@ -411,12 +411,37 @@ def _planexium_seo_retry(previous):
             and payload.get("stage") == "seo" and bool(payload.get("mission_id")))
 
 
+def _vista_short_task(task: str) -> bool:
+    return bool(re.search(r"\[vista-short\s+slot=(0900|1300|1800)\s+lane=([a-z_]+)\]", task, re.I))
+
+
+def _retryable_terminal_state(previous: dict[str, Any]) -> bool:
+    """A terminal job this module is allowed to retry.
+
+    'failed' is every agent's ordinary retry target. HELIOS's Sonia Travel
+    Vlogs/VISTA-short research dead-end (the try/except around Sanjeevani
+    evidence-gathering in _iris_dispatch_brand) lands in 'blocked' instead --
+    the same catch-all status every other agent's genuine external gap
+    (credential, approval, capacity) also uses. Accept 'blocked' only for
+    that one documented, narrowly identifiable pattern -- HELIOS, on the
+    scheduled vista-short slot contract -- so a HELIOS block from a real
+    external gap elsewhere, or any other agent's 'blocked', is never
+    silently retried just because a code fix happened to land.
+    """
+    status = str(previous.get("status") or "")
+    if status == "failed":
+        return True
+    return (status == "blocked"
+            and str(previous.get("agent_id") or "").lower() == "helios"
+            and _vista_short_task(str(previous.get("task") or "")))
+
+
 def resume_checkpoint(connect: Connect, job_id: str, *, fresh_code: bool = False,
                       external_repair_owner: tuple[str, str] | None = None,
                       repair_revision: str = "") -> str:
     """Recheck ownership under the operator write lock through enqueue/launch."""
     previous = _row(connect, job_id)
-    if not previous or previous.get("status") != "failed":
+    if not previous or not _retryable_terminal_state(previous):
         return ""
     if previous.get("agent_id") == "ares" and (not _planexium_seo_retry(previous) or external_repair_owner is None):
         return f"{PENDING_PREFIX}ARES recovery requires explicit Planexium SEO scope and rightful owner"
@@ -431,9 +456,9 @@ def resume_checkpoint(connect: Connect, job_id: str, *, fresh_code: bool = False
 
 
 def _resume_checkpoint_uncoordinated(connect: Connect, job_id: str, *, fresh_code: bool = False) -> str:
-    """Queue one checkpoint-safe retry of a failed Floor 12 job."""
+    """Queue one checkpoint-safe retry of a failed (or narrowly blocked) Floor 12 job."""
     previous = _row(connect, job_id)
-    if not previous or previous.get("status") != "failed":
+    if not previous or not _retryable_terminal_state(previous):
         return ""
     agent = str(previous.get("agent_id") or "").lower()
     if agent not in FLOOR12_AGENTS and not _planexium_seo_retry(previous):
