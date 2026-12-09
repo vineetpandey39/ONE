@@ -437,6 +437,9 @@ def completed_response(output, batch):
         return None
 
 
+ROTATE_TIERS=True  # False restores strict Codex -> Claude -> NVIDIA -> Qwen order
+
+
 def run_batch(rid, head, batch):
     run_dir=STATE/'runs'/rid
     run_dir.mkdir(parents=True)
@@ -463,6 +466,15 @@ def run_batch(rid, head, batch):
     model,effort=(selected['model'],selected['effort']) if selected else (LIGHT_MODEL,'low')
     (run_dir/'model-policy.json').write_text(json.dumps({'model':model,'effort':effort,'prompt_characters':len(prompt)}),encoding='utf-8')
     tiers=cli_commands(output,model,effort)+[(t,None) for t in governor_fallback.api_tiers(ROOT)]
+    # Spread self-healing across every available provider instead of always starting on Codex and then piling
+    # onto Claude when Codex is out: each batch starts one tier further round, and the rest remain its failover.
+    if ROTATE_TIERS and len(tiers)>1:
+        try:
+            with store() as db: turn=db.execute('SELECT COUNT(*) FROM runs').fetchone()[0]
+        except Exception:
+            turn=0
+        start=turn%len(tiers)
+        tiers=tiers[start:]+tiers[:start]
     for name,command in tiers:
         used=name
         tried.append(name)
