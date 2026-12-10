@@ -11,7 +11,7 @@ type CdpSession = {
   title?: string;
   detail?: string;
   in_use?: boolean;
-  self_heal?: 'auto' | 'manual';
+  self_heal?: 'auto' | 'partial' | 'manual';
   heal?: { result: 'healed' | 'failed'; detail: string; at: string };
   checked_at?: string;
 };
@@ -122,8 +122,8 @@ export function CdpSessionsPage() {
                     <strong style={{ color: COLOR[s.state] }}>{LABEL[s.state]}</strong>
                     {s.in_use ? <span style={{ opacity: 0.6 }}> (in use)</span> : null}
                   </td>
-                  <td title={s.heal ? s.heal.detail : s.self_heal === 'auto' ? 'Monitor signs this session back in by itself' : 'No auto-fix yet: you must log in'}>
-                    <strong style={{ color: s.self_heal === 'auto' ? '#4da3ff' : '#8a94a6' }}>{s.self_heal === 'auto' ? 'AUTO' : 'MANUAL'}</strong>
+                  <td title={s.heal ? s.heal.detail : s.self_heal === 'auto' ? 'Monitor signs this session back in by itself' : s.self_heal === 'partial' ? 'Heals only while Google still offers the right account without a password' : 'No auto-fix yet: you must log in'}>
+                    <strong style={{ color: s.self_heal === 'auto' ? '#4da3ff' : s.self_heal === 'partial' ? COLOR.unclear : '#8a94a6' }}>{(s.self_heal || 'manual').toUpperCase()}</strong>
                     {s.heal ? (
                       <span style={{ marginLeft: 8, color: s.heal.result === 'healed' ? COLOR.logged_in : COLOR.logged_out, fontSize: 12 }}>
                         {s.heal.result === 'healed' ? 'healed' : 'heal failed'} {ageText(s.heal.at)}
