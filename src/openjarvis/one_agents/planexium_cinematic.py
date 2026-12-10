@@ -325,6 +325,16 @@ def bind_illustrative_stock_requests(plan, science):
              'semantic_fallback_item': 'moon-planet-animation-background-2834-X4HS5MS',
              'semantic_fallback_catalog_uuid': '19fa59eb-3bec-4ad4-b48f-96a93ae8a9f0',
              'contextual_label': 'Lunar occultation illustration'}),
+        ('scanning', 'satellite earth scanning animation'): (
+            ('during slow scans, the instrument recorded overlapping images',
+             'separate rectangular views gradually covering a planetary disk'),
+            {'query': 'Earth satellite data scan animation',
+             'subject': 'scan',
+             'semantic_fallback_query': 'Earth satellite data scan animation',
+             'semantic_fallback_item': 'satellite-captures-stunning-view-of-planets-surfac-AJ2Y6DS',
+             'semantic_fallback_catalog_uuid': '4c8a839a-329c-4b9d-bc33-23c53a0c994c',
+             'isolate_revised_acquisition': True,
+             'contextual_label': 'Planetary scan illustration - simulated imagery'}),
     }
     requests = [dict(row) for row in plan['stock_requests']]
     for index, request in enumerate(requests):
