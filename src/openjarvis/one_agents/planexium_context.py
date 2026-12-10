@@ -36,6 +36,7 @@ PIPELINE_LABELS = {
     'Satellite antenna illustration',
     'Viewing geometry illustration',
     'Lunar occultation illustration',
+    'Planetary scan illustration - simulated imagery',
     LUNAR_MODEL_LABEL,
     'Illustrative glowing heating element; not Webb sunshield hardware or an infrared observation',
     'Illustrative laboratory thermal camera; not Webb flight hardware',

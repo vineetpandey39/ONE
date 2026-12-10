@@ -331,7 +331,8 @@ def bind_illustrative_stock_requests(plan, science):
             {'query': 'Earth satellite data scan effect',
              'subject': 'scan',
              'semantic_fallback_query': 'Earth satellite data scan effect',
-             'semantic_fallback_item': 'satellite-captures-stunning-view-of-planets-surfac-AJ2Y6DS',
+             'semantic_fallback_item': 'modern-satellite-for-internet-provision-and-transm-K3QTGUW',
+             'semantic_fallback_catalog_uuid': '5aec9afd-f41d-4a8b-8ea1-fc13565b5914',
              'isolate_revised_acquisition': True,
              'contextual_label': 'Planetary scan illustration - simulated imagery'}),
     }
