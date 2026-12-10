@@ -1289,7 +1289,7 @@ def pinned_envato_steps(steps, item, *, catalog_uuid=None):
             *steps[ready:],
         ]
     item_id = item.rsplit('-', 1)[1]
-    selector = f"a[href^='/search/stock-video/'][href$='-{item_id}']"
+    selector = f"a[href*='/stock-video/'][href$='-{item_id}']"
     return [
         *steps[:start],
         {'action': 'navigate', 'args': {

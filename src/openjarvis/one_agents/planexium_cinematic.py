@@ -328,11 +328,10 @@ def bind_illustrative_stock_requests(plan, science):
         ('scanning', 'satellite earth scanning animation'): (
             ('during slow scans, the instrument recorded overlapping images',
              'separate rectangular views gradually covering a planetary disk'),
-            {'query': 'Earth satellite data scan effect',
+            {'query': 'Modern satellite for internet provision and transmission',
              'subject': 'scan',
-             'semantic_fallback_query': 'Earth satellite data scan effect',
+             'semantic_fallback_query': 'Modern satellite for internet provision and transmission',
              'semantic_fallback_item': 'modern-satellite-for-internet-provision-and-transm-K3QTGUW',
-             'semantic_fallback_catalog_uuid': '5aec9afd-f41d-4a8b-8ea1-fc13565b5914',
              'isolate_revised_acquisition': True,
              'contextual_label': 'Planetary scan illustration - simulated imagery'}),
     }
