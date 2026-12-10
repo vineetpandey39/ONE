@@ -762,6 +762,36 @@ def agent_stats() -> list[dict[str, Any]]:
     return stats
 
 
+def expire_planexium_reservation(job_id: str, *, expected_mission: str) -> bool:
+    """Retire one unclaimed, date-bound Planexium reservation after its IST day."""
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT task, external_job FROM jobs WHERE id=? AND agent_id='planexium' "
+            "AND status='reserved' AND coalesce(heartbeat_at, '')='' AND progress=0 "
+            "AND created_at=updated_at AND coalesce(result, '')='' AND coalesce(error, '')=''",
+            (job_id,),
+        ).fetchone()
+        if not row or row["external_job"] != expected_mission:
+            return False
+        try:
+            commission = json.loads(row["task"])["commission"]
+            day = datetime.fromisoformat(commission["production_date"]).date()
+            if (commission["brand"] != "planexium" or day >= today
+                    or commission["production_date"] != day.isoformat()
+                    or commission["mission_id"] != expected_mission
+                    or expected_mission != f"daily-{day:%Y%m%d}"):
+                return False
+        except (ValueError, TypeError, KeyError):
+            return False
+        return db.execute(
+            "UPDATE jobs SET status='blocked', error=?, updated_at=? WHERE id=? AND status='reserved'",
+            (f"Unclaimed Planexium reservation expired after its {day} IST business date.",
+             _now(), job_id),
+        ).rowcount == 1
+
+
 def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
