@@ -43,9 +43,12 @@ def _hook_key(text):
 
 def _grounded_number_hook(concept, title, science):
     """Prefer the episode's own number + consequence over a pseudo-question."""
+    # 'composition' is pure layout instruction ("Left 30 percent contains...")
+    # and never an episode fact; scanning it here produces hooks built from
+    # layout percentages instead of the episode's own numbers.
     evidence = ' '.join(str(value or '') for value in (
         title, concept.get('left_usp'), concept.get('visual_direction'),
-        concept.get('composition'), science.get('video_title'),
+        science.get('video_title'),
     ))
     numbers = re.findall(r'(?<![A-Za-z])\d+(?:\.\d+)?', evidence)
     found = {word.casefold() for word in re.findall(
@@ -75,7 +78,9 @@ def repair_thumbnail_hooks(value, science):
     scene = value.get('focus_scene')
     focus = science['scenes'][scene-1].get('screen_text', '') if type(scene) is int and 1 <= scene <= len(science['scenes']) else ''
     episode = set(re.findall(r'[a-z0-9]+', ' '.join([science.get('video_title',''), *titles, focus]).casefold()))
-    generic = {'the','and','why','how','where','what','times','every','one','does','this','new','two','up'}
+    generic = {'the','and','why','how','where','what','times','every','one','does','this','new','two','up',
+               'its','it','his','her','our','was','were','did','has','had','saw','go','at','back','on','in',
+               'to','of','is','are','a','an','for','with','from'}
     eligible = episode - generic
     used_hooks = set()
     for index, concept in enumerate(value.get('concepts') or []):
