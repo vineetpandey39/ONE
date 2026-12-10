@@ -11,6 +11,8 @@ type CdpSession = {
   title?: string;
   detail?: string;
   in_use?: boolean;
+  self_heal?: 'auto' | 'manual';
+  heal?: { result: 'healed' | 'failed'; detail: string; at: string };
   checked_at?: string;
 };
 
@@ -88,7 +90,7 @@ export function CdpSessionsPage() {
             <RefreshCw size={13} /> Refresh
           </button>
           <span style={{ opacity: 0.7, fontSize: 12 }}>
-            Re-checked daily by the CDP-Session-Monitor task. Run it manually: cdp-session-monitor\cdp_session_monitor.py
+            Re-checked daily by the CDP-Session-Monitor task, which also re-signs-in AUTO sessions that are logged out. Run it manually: cdp-session-monitor\cdp_session_monitor.py
           </span>
         </div>
         {error && <p style={{ color: COLOR.logged_out }}>{error}</p>}
@@ -102,6 +104,7 @@ export function CdpSessionsPage() {
               <th>Session</th>
               <th>Port</th>
               <th>Status</th>
+              <th>Self-heal</th>
               <th>Page</th>
               <th>Checked</th>
             </tr>
@@ -118,6 +121,14 @@ export function CdpSessionsPage() {
                     <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 9, background: COLOR[s.state], marginRight: 8 }} />
                     <strong style={{ color: COLOR[s.state] }}>{LABEL[s.state]}</strong>
                     {s.in_use ? <span style={{ opacity: 0.6 }}> (in use)</span> : null}
+                  </td>
+                  <td title={s.heal ? s.heal.detail : s.self_heal === 'auto' ? 'Monitor signs this session back in by itself' : 'No auto-fix yet: you must log in'}>
+                    <strong style={{ color: s.self_heal === 'auto' ? '#4da3ff' : '#8a94a6' }}>{s.self_heal === 'auto' ? 'AUTO' : 'MANUAL'}</strong>
+                    {s.heal ? (
+                      <span style={{ marginLeft: 8, color: s.heal.result === 'healed' ? COLOR.logged_in : COLOR.logged_out, fontSize: 12 }}>
+                        {s.heal.result === 'healed' ? 'healed' : 'heal failed'} {ageText(s.heal.at)}
+                      </span>
+                    ) : null}
                   </td>
                   <td style={{ opacity: 0.8 }} title={s.detail || s.title}>{s.url || s.detail || '-'}</td>
                   <td style={{ opacity: 0.7 }}>{ageText(s.checked_at)}</td>
