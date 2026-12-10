@@ -437,7 +437,7 @@ def completed_response(output, batch):
         return None
 
 
-ROTATE_TIERS=True  # False restores strict Codex -> Claude -> NVIDIA -> Qwen order
+ROTATE_TIERS=False  # Owner 2026-12-10: Codex first. True spreads batches across providers instead.
 _UNAVAILABLE_UNTIL={}  # provider name -> epoch until which it is skipped as a rotation start (quota/auth outage)
 UNAVAILABLE_COOLDOWN_SECONDS=1800
 
