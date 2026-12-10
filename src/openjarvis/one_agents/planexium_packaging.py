@@ -105,7 +105,7 @@ def repair_thumbnail_hooks(value, science):
         sources = [evidence, focus, science.get('video_title', ''), *titles]
         for word in re.findall(r'[A-Za-z0-9]+', ' '.join(sources)):
             lowered = word.casefold()
-            if (lowered in eligible and lowered not in title_promise
+            if (len(lowered) >= 3 and lowered in eligible and lowered not in title_promise
                     and lowered not in {w.casefold() for w in chosen}):
                 chosen.append(word.upper())
             if len(chosen) == 2:
@@ -115,7 +115,7 @@ def repair_thumbnail_hooks(value, science):
         repaired = ' '.join(chosen)
         if _hook_key(repaired) in used_hooks:
             alternate = next((word.upper() for word in re.findall(r'[A-Za-z0-9]+', ' '.join(sources))
-                              if word.casefold() in eligible
+                              if len(word) >= 3 and word.casefold() in eligible
                               and word.casefold() not in title_promise
                               and word.casefold() not in {w.casefold() for w in chosen}), None)
             if alternate:

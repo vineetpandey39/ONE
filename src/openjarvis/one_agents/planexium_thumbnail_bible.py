@@ -101,6 +101,8 @@ def add_story_punch(text: str) -> str:
     words = str(text).strip().upper().strip("?!.").split()
     if len(words) > 1 and words[0] in {"A", "AN", "THE"}:
         words = words[1:]
+    if not words or words[0] not in _QUESTION_OPENERS:
+        words = ["WHY", *words[:2]]
     return " ".join(words) + "?"
 
 
