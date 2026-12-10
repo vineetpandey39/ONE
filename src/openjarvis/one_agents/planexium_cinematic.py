@@ -328,11 +328,10 @@ def bind_illustrative_stock_requests(plan, science):
         ('scanning', 'satellite earth scanning animation'): (
             ('during slow scans, the instrument recorded overlapping images',
              'separate rectangular views gradually covering a planetary disk'),
-            {'query': 'Earth satellite data scan animation',
+            {'query': 'Earth satellite data scan effect',
              'subject': 'scan',
-             'semantic_fallback_query': 'Earth satellite data scan animation',
+             'semantic_fallback_query': 'Earth satellite data scan effect',
              'semantic_fallback_item': 'satellite-captures-stunning-view-of-planets-surfac-AJ2Y6DS',
-             'semantic_fallback_catalog_uuid': '4c8a839a-329c-4b9d-bc33-23c53a0c994c',
              'isolate_revised_acquisition': True,
              'contextual_label': 'Planetary scan illustration - simulated imagery'}),
     }
