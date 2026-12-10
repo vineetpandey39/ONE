@@ -39,6 +39,9 @@ AGENTS: dict[str, dict[str, str]] = {
     "naad": {'name': 'NAAD', 'role': 'Devotional production coordination and package QA', 'floor_id': '12', 'floor_name': 'YouTube Studio', 'division': 'youtube_studio', 'seat': 'worker', 'reports_to': 'helios'},
     "raag": {'name': 'RAAG', 'role': 'Devotional lyrics, source review, music direction and audio audit', 'floor_id': '12', 'floor_name': 'YouTube Studio', 'division': 'youtube_studio', 'seat': 'worker', 'reports_to': 'helios'},
     "alankaar": {'name': 'ALANKAAR', 'role': 'Devotional imagery, local animation, complex-script captions and beat-aligned Shorts', 'floor_id': '12', 'floor_name': 'YouTube Studio', 'division': 'youtube_studio', 'seat': 'worker', 'reports_to': 'helios'},
+    # Floor 13 seat. CLAUDIUS is operated from Claude CLI sessions; this entry only makes the
+    # company recognise the seat. Its runtime handler is the default local-plan scaffold.
+    "claudius": {"name": "CLAUDIUS", "role": "Claude Studio head: Toonly Moonly content plan, specialist dispatch, resume ledger, OLYMPUS escalation", "floor_id": "13", "floor_name": "Claude Studio", "division": "claude_studio", "seat": "head"},
     "helios": {"name": "HELIOS", "role": "Multi-channel YouTube commissioning, resource coordination, monetization governance and delivery reconciliation head", "floor_id": "12", "floor_name": "YouTube Studio", "division": "youtube_studio", "seat": "head"},
     "zeus": {"name": "ZEUS", "role": "Cross-division orchestration, escalation, and resource-allocation operator", "floor_id": "11", "floor_name": "ONE-JARVIS Executive Command", "division": "executive"},
     "athena": {"name": "ATHENA", "role": "Opportunity discovery, research, and scoring operator", "floor_id": "10", "floor_name": "Venture & Opportunity Lab", "division": "venture_lab"},
