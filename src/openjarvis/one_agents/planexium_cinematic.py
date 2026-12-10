@@ -328,10 +328,10 @@ def bind_illustrative_stock_requests(plan, science):
         ('scanning', 'satellite earth scanning animation'): (
             ('during slow scans, the instrument recorded overlapping images',
              'separate rectangular views gradually covering a planetary disk'),
-            {'query': 'Modern satellite for internet provision and transmission',
+            {'query': 'Earth scan satellite',
              'subject': 'scan',
-             'semantic_fallback_query': 'Modern satellite for internet provision and transmission',
-             'semantic_fallback_item': 'modern-satellite-for-internet-provision-and-transm-K3QTGUW',
+             # No pinned item: app.envato.com result links are UUIDs, so an Elements item code never matches.
+             'semantic_fallback_query': 'satellite data scan earth',
              'isolate_revised_acquisition': True,
              'contextual_label': 'Planetary scan illustration - simulated imagery'}),
     }

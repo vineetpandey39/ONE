@@ -13,6 +13,7 @@ import zipfile
 from contextlib import nullcontext
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from openjarvis.one_agents.youtube_production import resource_lease
 
@@ -1263,7 +1264,7 @@ def semantic_recovery_receipt(draft, receipt, request, catalog_query, steps, inp
     return receipt
 
 
-def pinned_envato_steps(steps, item, *, catalog_uuid=None):
+def pinned_envato_steps(steps, item, *, catalog_uuid=None, catalog_search=None):
     """Open one exact catalog result through Envato's item-details panel."""
     if not re.fullmatch(r'[a-z0-9-]+-[A-Z0-9]{7}', item):
         raise ValueError('Invalid pinned Envato item identity')
@@ -1290,10 +1291,11 @@ def pinned_envato_steps(steps, item, *, catalog_uuid=None):
         ]
     item_id = item.rsplit('-', 1)[1]
     selector = f"a[href*='/stock-video/'][href$='-{item_id}']"
+    search = quote_plus(catalog_search) if catalog_search else '{{input.envatoQueryUrl}}'
     return [
         *steps[:start],
         {'action': 'navigate', 'args': {
-            'url': 'https://app.envato.com/search?itemType=stock-video&term={{input.envatoQueryUrl}}',
+            'url': f'https://app.envato.com/search?itemType=stock-video&term={search}',
             'timeout_ms': 45000,
         }},
         {'action': 'press', 'args': {'key': 'Escape'}},
@@ -1596,7 +1598,6 @@ class EnvatoAdapter:
                 repair_identity = (fingerprint(original_request)[:16]
                                    if request.get("isolate_revised_acquisition") else None)
                 first_candidate = query_positions.get(query, 0) + 1
-                from urllib.parse import quote_plus
 
                 inputs = {"sceneId": str(index), "envatoQuery": query, "envatoQueryUrl": quote_plus(query),
                           "fallbackQuery": query, "videoTitle": request["title"], "downloadFormat": "1080P",
@@ -1672,7 +1673,8 @@ class EnvatoAdapter:
                                    if catalog_query == request.get('semantic_fallback_query') else None)
                     catalog_uuid = request.get('semantic_fallback_catalog_uuid') if pinned_item else None
                     candidate_steps = (
-                        pinned_envato_steps(asset_steps, pinned_item, catalog_uuid=catalog_uuid)
+                        pinned_envato_steps(asset_steps, pinned_item, catalog_uuid=catalog_uuid,
+                                            catalog_search=request.get('pinned_catalog_search'))
                         if pinned_item else asset_steps
                     )
                     # v7 binds the receipt namespace to the concrete-subject
