@@ -117,6 +117,11 @@ SERENA_ROADMAP = (
 )
 
 SPORT_PROFILES = {
+    "rafael-nadal": {
+        "sport": "tennis",
+        "mechanics": "tennis anatomy, hands, footwork, racket grip, left-handed serve and forehand, two-handed backhand and ball contact",
+        "equipment": "racket and tennis-ball",
+    },
     "serena-williams": {
         "sport": "tennis",
         "mechanics": "tennis anatomy, hands, footwork, racket grip, right-handed serve, two-handed backhand and ball contact",

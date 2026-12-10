@@ -72,9 +72,14 @@ def reference_prompt(manifest, brief):
     adult_stages=[stage for stage in stages if int(stage['age']) >= 18]
     if len(adult_stages) < 2:
         raise ValueError('At least two sourced adult reference stages required')
-    if subject_id in {'yuvraj-singh', 'rahul-dravid', 'katie-ledecky'}:
-        sport = 'swimmer' if subject_id == 'katie-ledecky' else 'cricketer'
-        excluded_gear = 'sports equipment' if sport == 'swimmer' else 'bats, balls'
+    reviewed_profiles = {
+        'yuvraj-singh': ('cricketer', 'bats, balls'),
+        'rahul-dravid': ('cricketer', 'bats, balls'),
+        'katie-ledecky': ('swimmer', 'sports equipment'),
+        'rafael-nadal': ('tennis player', 'rackets, balls'),
+    }
+    if subject_id in reviewed_profiles:
+        sport, excluded_gear = reviewed_profiles[subject_id]
         era_rows = ' '.join(
             f"Age {int(stage['age'])}, year {stage['year']}: {stage['appearance']}; "
             f"context: {stage['place']}; period equipment: {stage['equipment']}."
