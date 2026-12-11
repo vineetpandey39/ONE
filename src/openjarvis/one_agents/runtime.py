@@ -11905,6 +11905,7 @@ def _yatra_validate_capture_integrity(
                   if path.is_file() and path.suffix.lower() in {".mkv", ".mp4", ".mov"}}
     planned_ids: set[str] = set()
     planned_recipes: dict[str, dict[str, Any]] = {}
+    required_ids: set[str] = set()
     plan_path = asset_root / "obs-capture-plan.json"
     if plan_path.is_file():
         try:
@@ -11915,6 +11916,8 @@ def _yatra_validate_capture_integrity(
                 if row.get("captureId") or row.get("capture_id")
             }
             planned_ids = set(planned_recipes)
+            if plan.get("authored_proof_policy") == "require-retention-v1":
+                required_ids = planned_ids
         except (OSError, ValueError) as exc:
             return {"ok": False, "detail": f"obs-capture-plan.json is unreadable: {exc}"}
     # Validate preserved captures too, not only the ones selected by the
@@ -11933,7 +11936,7 @@ def _yatra_validate_capture_integrity(
             # left its scene(s) a graphic card rather than a dead cut (both by
             # design). A capture nothing else still needs is resolved, not missing;
             # only an unrouted capture with no such audit trail is a real gap.
-            quarantined = (len(candidates) == 0 and capture_id not in routed_ids
+            quarantined = (len(candidates) == 0 and capture_id not in (routed_ids | required_ids)
                            and rejected_dir.is_dir()
                            and any(rejected_dir.glob(f"{capture_id}-capture-rejected-*")))
             if quarantined:

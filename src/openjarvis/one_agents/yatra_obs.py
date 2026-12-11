@@ -116,7 +116,20 @@ def validate_capture_receipt(path: Path, *, checkpoint: str, asset_root: Path,
             or not visuals_receipt.is_file()
             or sha256_file(visuals_receipt) != str(visual_binding.get("sha256") or "")):
         raise RuntimeError("OCULUS receipt is not bound to the current YATRA visual receipt")
-    for recording in body.get("recordings") or []:
+    recordings = body.get("recordings") or []
+    visuals = validate_visuals_receipt(visuals_receipt, checkpoint=checkpoint, asset_root=asset_root)
+    obs_binding = (visuals.get("bindings") or {}).get("obs_plan")
+    if obs_binding:
+        plan = json.loads(Path(obs_binding["path"]).read_text(encoding="utf-8"))
+        if plan.get("authored_proof_policy") == "require-retention-v1":
+            planned_ids = {row["captureId"] for row in plan["recipes"]}
+            recorded_ids = [row["capture_id"] for row in recordings]
+            missing = planned_ids.difference(recorded_ids)
+            if missing:
+                raise RuntimeError("OCULUS receipt lacks required recordings: " + ", ".join(sorted(missing)))
+            if len(recorded_ids) != len(set(recorded_ids)):
+                raise RuntimeError("OCULUS receipt contains duplicate recording IDs")
+    for recording in recordings:
         media = Path(str(recording.get("path") or ""))
         if not media.is_file() or sha256_file(media) != str(recording.get("sha256") or ""):
             raise RuntimeError(f"OCULUS recording changed after QC: {recording.get('capture_id')}")
