@@ -156,7 +156,10 @@ def ensure_ready(settings, *, connector=connect, inventory=processes,
                 # Startup can expose the bridge before the project library
                 # accepts a save. Recheck ownership on each attempt.
                 retryable = type(exc).__name__ == "BridgeUnavailable" or (
-                    launched and isinstance(exc, BootstrapNotReady))
+                    launched and (
+                        isinstance(exc, BootstrapNotReady)
+                        or type(exc).__name__ == "BridgeCallError"
+                    ))
                 if not retryable or now() >= deadline:
                     raise
                 sleep(3)
