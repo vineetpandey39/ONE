@@ -490,6 +490,40 @@ def editorial_frame_limit(kind, asset, scene):
     return 960 if bound_label else 600
 
 
+CINEMATIC_SCENE_SYNC_TOLERANCE = 0.04
+
+
+def fit_all_motion_frames(templates, assets, scene, narration_seconds):
+    """Fit the measured narration using only available source frames."""
+    budget = round(narration_seconds * 30)
+    planned = [round(template['seconds'] * 30) for template in templates]
+    if not planned or abs(budget - sum(planned)) > 15:
+        raise ValueError('All-motion shot plan cannot fit measured narration')
+    limits = []
+    for template, asset in zip(templates, assets, strict=True):
+        limit = editorial_frame_limit(template['kind'], asset, scene)
+        if Path(asset['path']).suffix.lower() not in {'.jpg', '.jpeg', '.png'}:
+            available = float(asset['seconds']) - float(asset.get('usable_in', 0)) - float(template.get('offset', 0))
+            limit = min(limit, math.floor(available * 30 + 1e-9))
+        limits.append(limit)
+    frames = [min(count, limit) for count, limit in zip(planned, limits)]
+    if min(frames) <= 0:
+        raise ValueError('All-motion shot plan has an empty source range')
+    remaining = budget - sum(frames)
+    for index in reversed(range(len(frames))):
+        adjustment = max(1 - frames[index], min(remaining, limits[index] - frames[index]))
+        frames[index] += adjustment
+        remaining -= adjustment
+    # If the nearest frame is unavailable, the preceding frame can still
+    # satisfy the same per-scene sync check used on the master.
+    if remaining and (
+        remaining != 1
+        or abs(sum(frames) / 30 - narration_seconds) >= CINEMATIC_SCENE_SYNC_TOLERANCE
+    ):
+        raise ValueError('All-motion shot plan lacks enough distinct source frames for narration')
+    return frames
+
+
 def validate_unique_timeline(shots):
     """Reject replayed frames and stock cycling before any encoding occurs."""
     from openjarvis.one_agents.space_research import source_identity
@@ -577,28 +611,31 @@ def render(root, tools, *, resolve_settings=None):
             budget=round(segment['seconds']*30)
             fixed=sum(round(t['seconds']*30) for t in templates if 'seconds' in t)
             flexible=[t for t in templates if 'seconds' not in t]
-            all_motion = not flexible
-            if all_motion:
-                # A scene may be completely covered by distinct licensed
-                # motion clips. Preserve those clips and absorb only the
-                # sub-frame rounding residual in the final cut.
-                if not templates or abs(budget-fixed)>15:
-                    raise ValueError('All-motion shot plan cannot fit measured narration')
-                fixed=budget
-            elif budget <= fixed:
-                raise ValueError('Unique shot plan cannot fit measured narration')
-            remaining=budget-fixed
-            for index,t in enumerate(templates):
-                frames=round(t['seconds']*30) if 'seconds' in t else remaining//len(flexible)
-                if all_motion and index == len(templates)-1:
-                    frames += budget-sum(round(row['seconds']*30) for row in templates)
-                if 'seconds' not in t:remaining-=frames;flexible.remove(t)
+            scene = science['scenes'][number-1]
+            scene_assets = []
+            for t in templates:
                 asset=dict(t['asset'])
                 matched=next((a for a in assets['stock'] if a['sha256']==asset['sha256']),None)
                 if matched:asset['usable_in']=matched.get('usable_in',0)
                 if sha(asset['path'])!=asset['sha256']:raise ValueError('Editorial asset bytes changed')
-                frame_limit = editorial_frame_limit(
-                    t['kind'], asset, science['scenes'][number-1])
+                scene_assets.append(asset)
+            motion_frames = None
+            if not flexible:
+                motion_frames = fit_all_motion_frames(templates, scene_assets, scene, segment['seconds'])
+            elif budget <= fixed:
+                raise ValueError('Unique shot plan cannot fit measured narration')
+            remaining = budget - fixed
+            still_count = len(flexible)
+            for index, (t, asset) in enumerate(zip(templates, scene_assets)):
+                if motion_frames is not None:
+                    frames = motion_frames[index]
+                elif 'seconds' in t:
+                    frames = round(t['seconds'] * 30)
+                else:
+                    frames = remaining // still_count
+                    remaining -= frames
+                    still_count -= 1
+                frame_limit = editorial_frame_limit(t['kind'], asset, scene)
                 if frames<=0 or frames>frame_limit:
                     raise ValueError('Shot exceeds its bounded editorial beat; supply more distinct visuals')
                 shots.append({'scene':number,'shot':index+1,'frames':frames,'start_frame':cursor,
@@ -728,7 +765,7 @@ def render(root, tools, *, resolve_settings=None):
     report=qc.Report();duration=qc.check_streams(master,report);qc.check_sync(master,voice_path,duration,report)
     check_space_safe_black(master,report);qc.check_silence(master,report);qc.check_loudness(master,report)
     scene_frames={i:sum(s['frames'] for s in shots if s['scene']==i) for i in range(1,len(voice['segments'])+1)}
-    report.add('PASS' if all(abs(scene_frames[i]/30-v['seconds'])<0.04 for i,v in enumerate(voice['segments'],1)) else 'FAIL','per-scene sync','Exact shot frame budgets against narration')
+    report.add('PASS' if all(abs(scene_frames[i]/30-v['seconds'])<CINEMATIC_SCENE_SYNC_TOLERANCE for i,v in enumerate(voice['segments'],1)) else 'FAIL','per-scene sync','Shot frame budgets against narration')
     envato_frames=sum(s['frames'] for s in shots if s['kind']=='envato' and s['asset'].get('provider')=='Envato')
     report.add('PASS' if envato_frames > 0 and any(s['kind'] in {'primary','archive'} for s in shots) else 'FAIL','source coverage','Licensed Envato footage plus credited primary-source evidence; no full-screen text-card filler')
     report.add('PASS','source uniqueness',json.dumps(uniqueness))
