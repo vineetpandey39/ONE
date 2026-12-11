@@ -396,6 +396,47 @@ class ProductionServices:
                                  "typography": typography, "vertical_anchor": anchor})
         package["thumbnail"]["variants"] = variants
         results = []
+
+        def persist_checkpoint(path, request_hash, receipt):
+            path.write_text(json.dumps({"request_hash": request_hash, "result": receipt,
+                "sha256": hashlib.sha256(Path(receipt["path"]).read_bytes()).hexdigest()}, indent=2),
+                encoding="utf-8")
+
+        def bind_verified_science_reference(verdict):
+            """Let a failed pixel review repair against sealed first-party evidence.
+
+            The image model cannot infer an instrument-specific observation from
+            prose reliably.  When the independent review says the scientific
+            relationship is false, bind the next attempt to the mission's sole
+            verified NASA image.  Multiple candidates remain fail-closed because
+            choosing among them would require new editorial judgment.
+            """
+            if verdict.get("scientific_relationship_truthful") is not False:
+                return
+            manifest_path = self.context.artifact("media-manifest.json")
+            if not manifest_path.is_file():
+                return
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            official = [asset for scene in manifest.get("scenes", {}).values()
+                        for asset in scene.get("assets", [])
+                        if asset.get("provider") == "NASA" and Path(asset.get("path", "")).is_file()]
+            if len(official) != 1:
+                return
+            reference = Path(official[0]["path"])
+            reference_sha256 = hashlib.sha256(reference.read_bytes()).hexdigest()
+            if reference_sha256 != official[0].get("sha256"):
+                raise ValueError("Official thumbnail repair reference changed after evidence sealing")
+            repair = {
+                "scope": "mission_thumbnail_variants",
+                "finding": "semantic_review_reference_required",
+                "policy": "chatgpt-pixel-review-reference-v1",
+                "reference_sha256": reference_sha256,
+                "review_image_sha256": verdict.get("image_sha256"),
+                "repair_instruction": verdict.get("repair_instruction"),
+            }
+            repair_path = self.context.artifact("thumbnail-reference-repair.json")
+            repair_path.write_text(json.dumps(repair, indent=2, sort_keys=True), encoding="utf-8")
+
         for index, variant in enumerate(variants):
             folder = self.context.artifact(f"thumbnail/variant-{index + 1}")
             checkpoint = folder / "experiment-checkpoint.json"
@@ -420,12 +461,42 @@ class ProductionServices:
                 if authored:
                     receipt['preupload_score'].update(scale='internal_design_readiness_0_100',score_purpose='design_readiness_only',not_actual_ctr=True)
                 folder.mkdir(parents=True, exist_ok=True)
-                checkpoint.write_text(json.dumps({"request_hash": request, "result": receipt,
-                    "sha256": hashlib.sha256(Path(receipt["path"]).read_bytes()).hexdigest()}, indent=2), encoding="utf-8")
+                persist_checkpoint(checkpoint, request, receipt)
             if authored and review is not None and not receipt.get('semantic_review'):
                 receipt['semantic_review'] = review(Path(receipt['path']), package, variant)
-                checkpoint.write_text(json.dumps({"request_hash": request, "result": receipt,
-                    "sha256": hashlib.sha256(Path(receipt["path"]).read_bytes()).hexdigest()}, indent=2), encoding="utf-8")
+                persist_checkpoint(checkpoint, request, receipt)
+            # A rejected generated image is repair guidance, not a reason to
+            # strand a completed production.  Retry a bounded two times using
+            # the independent pixel review.  Checkpoints retain every review
+            # hash and the image provider keeps versioned receipts.
+            attempts = int(receipt.get('semantic_repair_attempt', 0))
+            while (authored and review is not None
+                   and receipt.get('semantic_review', {}).get('accepted') is not True
+                   and attempts < 2):
+                verdict = receipt['semantic_review']
+                instruction = str(verdict.get('repair_instruction') or '').strip()
+                if not instruction:
+                    break
+                bind_verified_science_reference(verdict)
+                attempts += 1
+                repaired_variant = dict(variant)
+                repaired_variant['visual_direction'] = (
+                    str(variant.get('visual_direction') or '').strip()
+                    + " Independent pixel-review repair (mandatory): " + instruction
+                    + " Use the attached verified official observation as the factual visual anchor when provided; "
+                      "preserve the exact hook and one visual sentence."
+                ).strip()
+                repaired_variant['semantic_repair_attempt'] = attempts
+                package['thumbnail']['variants'][index] = repaired_variant
+                receipt = self.thumbnail(package, generate=generate, variant=index)
+                receipt.update(variant=variant['name'], text=variant['text'], creative=repaired_variant,
+                    semantic_repair_attempt=attempts,
+                    preupload_score=score_thumbnail(Path(receipt['path']), receipt['qc'], repaired_variant,
+                                                    portrait=False))
+                receipt['semantic_review'] = review(Path(receipt['path']), package, repaired_variant)
+                receipt['preupload_score'].update(scale='internal_design_readiness_0_100',
+                    score_purpose='design_readiness_only', not_actual_ctr=True)
+                persist_checkpoint(checkpoint, request, receipt)
             results.append(receipt)
         if len(results) != 3 or not all(r["qc"]["ok"] for r in results):
             raise RuntimeError("All three original thumbnail variants must pass QC before selection")

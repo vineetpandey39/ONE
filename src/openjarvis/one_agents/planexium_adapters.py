@@ -590,8 +590,13 @@ class ChatGPTAdapter:
             and (len(repair_jobs) >= 2
                  or (repair.get("policy") == "verified-provider-refusal-reference-v1"
                      and bool(repair_jobs))))
-        if (repair.get("finding") == "reference_required_no_image_generated"
-                and (current_failure_proved or mission_reference_mode)):
+        semantic_reference_mode = (repair.get("scope") == "mission_thumbnail_variants"
+            and repair.get("finding") == "semantic_review_reference_required"
+            and repair.get("policy") == "chatgpt-pixel-review-reference-v1"
+            and bool(repair.get("review_image_sha256"))
+            and bool(repair.get("repair_instruction")))
+        if ((repair.get("finding") == "reference_required_no_image_generated"
+                and (current_failure_proved or mission_reference_mode)) or semantic_reference_mode):
             # The retained provider screenshot/receipt proves text-only image
             # generation refused and requested the authentic observation.
             # Attach the mission's already verified official NASA/Webb image;
