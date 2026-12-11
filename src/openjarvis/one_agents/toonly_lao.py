@@ -6,6 +6,7 @@ NO text. praeco_seo.py then builds/audits the package and sets the exact Devanag
 
     python praeco_lao.py packaging <episode_dir>            -> seo/packaging.txt
     python praeco_lao.py thumbnails <episode_dir> [--n 2]   -> seo/thumbnail/variant-X-base.png + -final.jpg
+    python toonly_lao.py concept <episode_dir> <name> "<desc>" -> concept/<name>-front.png (Meshy input)
 
 Each episode supplies seo/brief.json: {"title_seed", "brief", "lyrics_chorus", "teaches", "setting"}.
 """
@@ -199,13 +200,51 @@ def thumbnails(episode: Path, n: int = 2) -> list[dict]:
     return results
 
 
+CONCEPT_PROMPT = (
+    "Generate an image. Character design for a NEW original supporting character in the SAME soft plush 3D render style "
+    "as the Toonly and Moonly reference sheet I sent (same materials, rounded proportions, big friendly eyes). "
+    "CHARACTER: {desc} VIEW: a single character, full body, straight FRONT view, centred, standing on all fours "
+    "in a neutral pose, whole body inside the frame with margin, square 1:1. BACKGROUND: plain pure white, no floor, "
+    "no shadow, no props, no other characters, no text. This image will be turned into a 3D model, so keep the "
+    "silhouette clean and every part clearly visible. It must be an original design, not like any existing cartoon.")
+
+
+def concept(episode: Path, name: str, desc: str) -> Path:
+    """One front-view character concept (input for Meshy image-to-3D) -> <episode>/concept/<name>-front.png"""
+    out = episode / "concept"; out.mkdir(parents=True, exist_ok=True)
+    target = out / f"{name}-front.png"
+    steps = LOGIN + [
+        {"action": "upload_image_to_chatgpt", "args": {"path": str(REFERENCE_SHEET), "as": "reference_attached"}},
+        {"action": "ask_chatgpt", "args": {"timeout_ms": 180000, "settle_ms": 4000, "expected_markers": ["READY"],
+                                           "as": "reference_ack",
+                                           "prompt": "This sheet shows our own 3D characters Toonly and Moonly. Use it "
+                                                     "only as the STYLE reference for a new character. Do not generate "
+                                                     "anything yet. Reply READY."}},
+        {"action": "generate_and_download_chatgpt_image", "args": {
+            "prompt": CONCEPT_PROMPT.format(desc=desc), "filename": str(target), "max_attempts": 3,
+            "always_nudge_fresh_image": True, "as": "concept"}},
+    ]
+    job, status = run_steps("toonly-concept", steps, max_wait=1800)
+    if not target.is_file():
+        alt = _artifact(job, target.name)
+        if alt:
+            target.write_bytes(alt.read_bytes())
+    if not target.is_file():
+        raise RuntimeError(f"Concept job {job} ended {status}; no image")
+    (out / f"{name}.receipt.json").write_text(json.dumps({"lao_job": job, "status": status, "desc": desc}), encoding="utf-8")
+    return target
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("packaging"); p.add_argument("episode", type=Path)
     t = sub.add_parser("thumbnails"); t.add_argument("episode", type=Path); t.add_argument("--n", type=int, default=2)
+    c = sub.add_parser("concept"); c.add_argument("episode", type=Path); c.add_argument("name"); c.add_argument("desc")
     a = ap.parse_args()
+    if a.cmd == "concept":
+        print("CONCEPT", concept(a.episode, a.name, a.desc)); return 0
     if a.cmd == "packaging":
         print("PACKAGING", packaging(a.episode)); return 0
     res = thumbnails(a.episode, a.n)
