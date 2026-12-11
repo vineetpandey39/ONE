@@ -847,12 +847,6 @@ def run_job(job: dict) -> dict:
     commission = payload.get("commission") or daily_commission(payload.get("production_date"))
     requested_commission = dict(commission)
     context = context_for(commission["mission_id"], config)
-    from openjarvis.one_agents.planexium_storage import sweep_finished_missions
-    storage_cleanup = sweep_finished_missions(
-        context.root.parent, commission["mission_id"],
-        segment_root=Path((config.get("resolve") or {}).get("segmented_work_root"))
-        if (config.get("resolve") or {}).get("segmented_work_root") else None,
-    )
     ledger_path = context.root.parent / "production-ledger.json"
     ledger = json.loads(ledger_path.read_text(encoding="utf-8")) if ledger_path.exists() else {}
     unfinished = next(iter(unfinished_for_commission(context, ledger, requested_commission)), None)
@@ -869,13 +863,21 @@ def run_job(job: dict) -> dict:
                 unfinished = None
     if unfinished:
         context = context_for(unfinished, config)
+    commission_path = context.artifact("commission.json")
+    storage_cleanup = {"freed_bytes": 0, "missions_cleaned": 0, "skipped": "checkpoint resume"}
+    if not commission_path.is_file():
+        from openjarvis.one_agents.planexium_storage import sweep_finished_missions
+        segment_root = (config.get("resolve") or {}).get("segmented_work_root")
+        storage_cleanup = sweep_finished_missions(
+            context.root.parent, context.mission_id,
+            segment_root=Path(segment_root) if segment_root else None,
+        )
     # Prove the whole downstream control plane before topic discovery, provider
     # spend or narration. A sealed render/package never reopens Resolve merely
     # to finish the independent SEO/private-delivery tail.
     bau_preflight(context, config, require_resolve=(
         payload.get("resume_stage") != "package"
         and not context.artifact("checkpoints/render.json").is_file()))
-    commission_path = context.artifact("commission.json")
     if commission_path.exists():
         commission = json.loads(commission_path.read_text(encoding="utf-8"))
         lineage = commission.get("topic_lineage") or {}
