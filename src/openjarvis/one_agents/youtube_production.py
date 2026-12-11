@@ -437,6 +437,53 @@ class ProductionServices:
             repair_path = self.context.artifact("thumbnail-reference-repair.json")
             repair_path.write_text(json.dumps(repair, indent=2, sort_keys=True), encoding="utf-8")
 
+        def exact_official_reference_fallback(variant, verdict, index):
+            """Build a truthful story-first candidate from sealed source pixels.
+
+            Two image-model repairs are enough.  If both still turn an official
+            false-colour observation into invented spectacle, retain the exact
+            NASA pixels and change only their layout plus the authored hook.
+            """
+            if verdict.get("scientific_relationship_truthful") is not False:
+                return None
+            manifest_path = self.context.artifact("media-manifest.json")
+            if not manifest_path.is_file():
+                return None
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            official = [asset for scene in manifest.get("scenes", {}).values()
+                        for asset in scene.get("assets", [])
+                        if asset.get("provider") == "NASA" and Path(asset.get("path", "")).is_file()]
+            if len(official) != 1:
+                return None
+            reference = Path(official[0]["path"])
+            if hashlib.sha256(reference.read_bytes()).hexdigest() != official[0].get("sha256"):
+                raise ValueError("Official thumbnail fallback reference changed after evidence sealing")
+            from PIL import Image
+            from openjarvis.one_agents.thumbnail_compose import compose
+            folder = self.context.artifact(f"thumbnail/variant-{index + 1}-official-reference")
+            folder.mkdir(parents=True, exist_ok=True)
+            canvas = Image.new("RGB", (1280, 720), (2, 5, 10))
+            with Image.open(reference) as source:
+                source = source.convert("RGB")
+                source.thumbnail((850, 650), Image.Resampling.LANCZOS)
+                canvas.paste(source, (430 + (850 - source.width) // 2, (720 - source.height) // 2))
+            base = folder / "base.png"
+            canvas.save(base)
+            receipt = compose(base, variant["text"], folder / "final.png",
+                              primary=(255, 255, 255), accent=(255, 214, 0),
+                              text_zone=.46, min_font=84, max_words=4,
+                              side="left", vertical_anchor="adaptive", typography="minimal")
+            if not receipt.get("qc", {}).get("ok"):
+                raise RuntimeError("Exact official reference thumbnail failed composition QC")
+            receipt.update(brand="planexium", mission_id=self.context.mission_id,
+                           generator="sealed_official_reference_fallback", portrait_used=False,
+                           typography="minimal", text_side="left", vertical_anchor="adaptive",
+                           creative_bible="planexium-story-first-v2",
+                           story_visual=variant.get("left_usp"), text_renderer="compositor",
+                           official_reference_sha256=official[0]["sha256"])
+            (folder / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+            return receipt
+
         for index, variant in enumerate(variants):
             folder = self.context.artifact(f"thumbnail/variant-{index + 1}")
             checkpoint = folder / "experiment-checkpoint.json"
@@ -497,6 +544,20 @@ class ProductionServices:
                 receipt['preupload_score'].update(scale='internal_design_readiness_0_100',
                     score_purpose='design_readiness_only', not_actual_ctr=True)
                 persist_checkpoint(checkpoint, request, receipt)
+            if (authored and review is not None and attempts >= 2
+                    and receipt.get('semantic_review', {}).get('accepted') is not True):
+                fallback = exact_official_reference_fallback(variant, receipt['semantic_review'], index)
+                if fallback is not None:
+                    receipt = fallback
+                    receipt.update(variant=variant['name'], text=variant['text'], creative=variant,
+                        semantic_repair_attempt=attempts,
+                        semantic_fallback='sealed_official_reference_pixels',
+                        preupload_score=score_thumbnail(Path(receipt['path']), receipt['qc'], variant,
+                                                        portrait=False))
+                    receipt['semantic_review'] = review(Path(receipt['path']), package, variant)
+                    receipt['preupload_score'].update(scale='internal_design_readiness_0_100',
+                        score_purpose='design_readiness_only', not_actual_ctr=True)
+                    persist_checkpoint(checkpoint, request, receipt)
             results.append(receipt)
         if len(results) != 3 or not all(r["qc"]["ok"] for r in results):
             raise RuntimeError("All three original thumbnail variants must pass QC before selection")
