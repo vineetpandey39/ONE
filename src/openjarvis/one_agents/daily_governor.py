@@ -289,12 +289,19 @@ def obligation_agent(item):
 def choose_batch(now=None):
     now = now or time.time()
     day, _, _ = day_bounds(now)
+    previous_day = (datetime.fromtimestamp(now, IST).date() - timedelta(days=1)).isoformat()
     with store() as db:
         db.execute('BEGIN IMMEDIATE')
+        # A dated production can legitimately run past midnight. Keep only the
+        # immediately preceding day's unresolved runtime jobs eligible so a
+        # completed provider child or a dead render owner cannot strand the
+        # mission when the IST business date rolls over. Scheduled slots and
+        # manual requests remain day-scoped and are never replayed here.
         # Fair across floor heads: a long failing floor cannot starve another head.
         candidates = [dict(r) for r in db.execute("SELECT o.*,COALESCE((SELECT MAX(started) FROM runs r WHERE r.head=o.head),0) last_run "
-            "FROM obligations o WHERE o.day=? AND o.state IN ('pending','blocked','waiting') AND (o.next_at<=? OR EXISTS (SELECT 1 FROM repair_gates g WHERE g.key=o.key AND g.mode='hold')) "
-            "ORDER BY CASE WHEN o.kind='manual' AND o.attempts=0 THEN 0 ELSE 1 END,last_run,o.attempts,o.updated",(day,now))]
+            "FROM obligations o WHERE (o.day=? OR (o.day=? AND o.kind='runtime')) "
+            "AND o.state IN ('pending','blocked','waiting') AND (o.next_at<=? OR EXISTS (SELECT 1 FROM repair_gates g WHERE g.key=o.key AND g.mode='hold')) "
+            "ORDER BY CASE WHEN o.kind='manual' AND o.attempts=0 THEN 0 ELSE 1 END,last_run,o.attempts,o.updated",(day,previous_day,now))]
         actionable=[]
         for item in candidates:
             payload=json.loads(item['payload'])
