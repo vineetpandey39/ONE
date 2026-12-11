@@ -7439,11 +7439,12 @@ def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None, *
     for sha, entry, missing in pending[:ECHO_LANGUAGE_UPLOADS_PER_SWEEP]:
         try:
             package = Path(entry["package"])
+            checkpoint = None
             if checkpoint_revision:
-                raw = package.read_bytes()
-                if hashlib.sha256(raw).hexdigest() != checkpoint_revision:
+                checkpoint = package.read_bytes()
+                if hashlib.sha256(checkpoint).hexdigest() != checkpoint_revision:
                     raise ValueError("Localization checkpoint changed after reservation")
-                if set(missing) - json.loads(raw).get("localizations", {}).keys():
+                if set(missing) - json.loads(checkpoint).get("localizations", {}).keys():
                     raise ValueError("Localization checkpoint is missing required translations")
                 added, failed = [], {}
             else:
@@ -7453,7 +7454,12 @@ def _echo_missing_languages(uploader: Any, video_ids: list[str] | None = None, *
             # A previous attempt can save translations and fail before the API
             # update. Resume that checkpoint even when nothing new was generated.
             ready = set(missing) - set(failed)
-            applied = uploader.apply_localizations(sha, fresh) if added or ready else {"localized": []}
+            if checkpoint is not None:
+                if fresh.get("video_id") != entry.get("video_id") or fresh.get("package") != entry.get("package"):
+                    raise ValueError("Localization ledger target changed after checkpoint validation")
+                applied = uploader.apply_localizations(sha, fresh, checkpoint=checkpoint)
+            else:
+                applied = uploader.apply_localizations(sha, fresh) if added or ready else {"localized": []}
             results.append({"video_id": entry.get("video_id"), "translated": sorted(added),
                             "localized": applied.get("localized"), "still_missing": sorted(failed),
                             "translation_errors": failed})
