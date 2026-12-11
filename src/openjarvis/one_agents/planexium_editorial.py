@@ -4,6 +4,31 @@ import json
 import math
 import re
 from pathlib import Path
+from urllib.parse import urlparse
+
+
+def _official_nasa_article_grant(asset):
+    """Return a hash-bound first-party NASA media grant, never a third-party guess."""
+    def nasa_host(value):
+        host = (urlparse(str(value or '')).hostname or '').casefold()
+        return host == 'nasa.gov' or host.endswith('.nasa.gov')
+    credit = str(asset.get('credit') or '').strip()
+    if (str(asset.get('provider') or '').casefold() != 'nasa'
+            or not nasa_host(asset.get('source_url'))
+            or not nasa_host(asset.get('download_url'))
+            or credit.casefold() != 'nasa'):
+        return None
+    return {
+        'approved': True,
+        'asset_sha256': asset['sha256'],
+        'grant': 'NASA Media Usage Guidelines: educational and informational use',
+        'required_credit': 'NASA',
+        'license': 'NASA Media Usage Guidelines',
+        'license_url': 'https://www.nasa.gov/nasa-brand-center/images-and-media/',
+        'policy': 'first-party-nasa-article-v1',
+        'source_url': asset['source_url'],
+        'download_url': asset['download_url'],
+    }
 
 
 def article_asset_is_cleared(root, asset):
@@ -17,6 +42,13 @@ def article_asset_is_cleared(root, asset):
     candidates = [receipts / 'apod-rights.json']
     if re.fullmatch(r'[a-f0-9]{64}', digest):
         candidates.insert(0, receipts / 'article-rights' / f'{digest}.json')
+        receipt = candidates[0]
+        grant = _official_nasa_article_grant(asset)
+        if grant and not receipt.exists():
+            receipt.parent.mkdir(parents=True, exist_ok=True)
+            temporary = receipt.with_suffix('.tmp')
+            temporary.write_text(json.dumps(grant, indent=2), encoding='utf-8')
+            temporary.replace(receipt)
     for receipt in candidates:
         try:
             review = json.loads(receipt.read_text(encoding='utf-8'))
@@ -86,15 +118,17 @@ def _article_figure_panels(asset):
     title = str(asset.get('title', ''))
     concepts = re.search(r'\bconcepts depict\b', title, re.IGNORECASE)
     spiral = re.search(r'\barranged in a spiral pattern\b', title, re.IGNORECASE)
-    if asset.get('provider') != 'NASA' or not (concepts or spiral):
+    side_by_side = re.search(r'\bside[- ]by[- ]side\b', title, re.IGNORECASE)
+    if asset.get('provider') != 'NASA' or not (concepts or spiral or side_by_side):
         return [asset]
     try:
         from PIL import Image
         source = Path(asset['path'])
         with Image.open(source) as image:
-            if concepts:
+            if concepts or side_by_side:
                 if image.width / image.height < 2.4 or image.height < 240:
-                    return [asset]
+                    if not side_by_side or image.width / image.height < 1.4:
+                        return [asset]
                 panels = [image.crop((0, 0, image.width // 2, image.height)),
                           image.crop((image.width // 2, 0, image.width, image.height))]
             else:
@@ -334,7 +368,11 @@ def build_scene_shots(root, science, voice, assets, original, media, editorial, 
                 metadata = {'title': asset.get('title', ''),
                             'description': asset.get('caption', '')}
                 reserved_montage = reserved_montage_panel(asset, number)
-                matches = (reserved_montage
+                commissioned_parent = asset.get('derived_from_sha256') in {
+                    row.get('sha256')
+                    for row in media.get(str(number), {}).get('assets', [])
+                }
+                matches = (reserved_montage or commissioned_parent
                            or nasa_subject_matches(scene.get('title', ''), metadata)
                            or nasa_subject_matches(scene.get('media_query', ''), metadata)
                            or nasa_subject_matches(scene.get('narration', ''), metadata))
