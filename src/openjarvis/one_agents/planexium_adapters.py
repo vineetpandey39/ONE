@@ -407,6 +407,11 @@ class ChatGPTAdapter:
             correction=('The previous response could not be decoded. Emit strict JSON between the markers. '
                         'Do not add Markdown escapes inside strings. Use plain punctuation and words.'),
         )
+        return self.validate_editorial(result, science)
+
+    @staticmethod
+    def validate_editorial(result, science):
+        """Validate authored editorial output before sealing or repairing a plan."""
         if not isinstance(result.get('music_query'),str) or not 16<=len(result.get('stock_requests',[]))<=24:
             raise ValueError('Editorial plan needs music and 16-24 relevant footage briefs')
         for request in result['stock_requests']:
