@@ -108,10 +108,10 @@ def _artifact(job: str, filename: str) -> Path | None:
     return None
 
 
+# Toonly uses the ChatGPT account the Chairman signed in to inside its own persistent profile (toonly-chatgpt,
+# port 9351). The shared vault login (chatgptLogin) is deliberately NOT used: it would replace that account.
 LOGIN = [
     {"action": "open_browser"},
-    {"action": "get_credential", "args": {"assetName": "chatgptLogin", "as": "chatgpt_credential"}},
-    {"action": "chatgpt_login_with_credential", "args": {"credential": "{{chatgpt_credential}}", "timeout_ms": 180000}},
     {"action": "navigate", "args": {"url": "https://chatgpt.com/"}},
     {"action": "wait_for_any_selector", "args": {"selectors": ["#prompt-textarea", "[contenteditable='true']", "textarea"],
                                                  "timeout_ms": 120000, "as": "composer_ready"}},
