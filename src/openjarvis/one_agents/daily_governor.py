@@ -304,6 +304,11 @@ def choose_batch(now=None):
             "ORDER BY CASE WHEN o.kind='manual' AND o.attempts=0 THEN 0 ELSE 1 END,last_run,o.attempts,o.updated",(day,previous_day,now))]
         actionable=[]
         for item in candidates:
+            # Known external prerequisites and routine native-Meta handoffs
+            # are local state checks, not a fresh model repair per queue ID.
+            from .governor_prerequisites import hold as prerequisite_hold
+            if prerequisite_hold(db,item,ROOT):
+                continue
             payload=json.loads(item['payload'])
             job=payload.get('job') or payload
             if job.get('status') in {'queued','running','accepted'}:

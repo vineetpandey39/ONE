@@ -54,8 +54,35 @@ def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
     completed=[]
     try:
         with service_lock(home):
-            head=enqueue('helios',json.dumps(payload),mode='execute',
-                         dedupe_key=f'shloka-meta-mobile:{slot}:{probe_only}')
+            if not probe_only:
+                # Inspect local durable state before buying new queue IDs.
+                # Account holds, absent recipes and unchanged completed posts
+                # do not need HELIOS/ECHO or a governor/model investigation.
+                from .mobile_queue import ingest, status
+                blocked=[]
+                for path in sorted(Path(p['outputs']).glob('*/publishing/meta-crosspost-ready.json')):
+                    try:ingest(home,path)
+                    except Exception as exc:blocked.append({'manifest':str(path),'reason':type(exc).__name__})
+                queue=status(home)
+                due=[r for r in queue['deliveries'] if r['state'] in {'READY','RETRY'}
+                     and float(r.get('next_attempt') or 0)<=time.time()
+                     and not p.get('holds',{}).get(r['platform'])]
+                with runtime._connect() as db:
+                    active=db.execute("""SELECT id,status FROM jobs WHERE status IN ('reserved','queued','running')
+                        AND json_extract(CASE WHEN json_valid(task) THEN task ELSE '{}' END,'$.execution_lane')=?
+                        LIMIT 1""",(LANE,)).fetchone()
+                resume=bool(active and active['status']=='reserved' and p.get('enabled'))
+                if not p.get('enabled') or (not due and not resume) or (active and not resume):
+                    receipt={'status':'WAITING_EXISTING_JOB' if active else 'LOCAL_PREREQUISITE_MONITOR',
+                             'queue':queue,'blocked_inputs':blocked,'enqueued':False,
+                             'model_calls':0,'chat_session_required':False,
+                             'existing_job':active['id'] if active else None,
+                             'at_ist':datetime.now(timezone(timedelta(hours=5,minutes=30))).isoformat()}
+                    write(Path(home)/'service-last-run.json',receipt)
+                    return receipt
+            head=({'id':active['id']} if not probe_only and resume else
+                  enqueue('helios',json.dumps(payload),mode='execute',
+                          dedupe_key=f'shloka-meta-mobile:{slot}:{probe_only}'))
             deadline=time.monotonic()+seconds
             while time.monotonic()<deadline:
                 with runtime._connect() as db:
