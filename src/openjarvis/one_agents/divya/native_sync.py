@@ -11,7 +11,8 @@ def clock(path):
 
 
 def evaluate(rows,target):
-    valid=[r['excerpt'] for r in rows if r['visual_correlation']>.8 and r['audio_correlation']>=.8]
+    valid=[r['excerpt'] for r in rows if r['visual_correlation']>.8 and r['audio_correlation']>=.8
+           and not r.get('visual_time_ambiguous',False)]
     return {'checks':rows,'target_excerpt_start':target,
         'excerpt_start_median':float(np.median(valid)) if valid else None,
         'sync_verified':bool(len(valid)>=5 and max(abs(v-target) for v in valid)<.18),
@@ -65,6 +66,14 @@ def audit_preview(master, reference, capture, target, geometry):
         timestamp=float(at)+co+.75
         capture_index=int(np.argmin(np.abs(captured_times-timestamp)))
         visual=refs@captured[capture_index];idx=int(visual.argmax())
+        # A preserved still image can match several seconds equally well.
+        # Its visual content cannot identify one presentation timestamp. Keep
+        # it as diagnostic evidence but don't treat the first tied frame as
+        # proof of a growing audio offset. Moving, identifiable samples must
+        # still independently meet the original five-sample /180ms gate.
+        aliases=np.flatnonzero((refs@refs[idx])>.99995)
+        ambiguous=bool(len(aliases)>1 and times[int(aliases[-1])]-times[int(aliases[0])]>.35)
         rows.append({'capture_time':timestamp,'visual_correlation':float(visual[idx]),
-                     'audio_correlation':audio_score,'excerpt':where/sr+ro+.75-times[idx]})
+                     'audio_correlation':audio_score,'excerpt':where/sr+ro+.75-times[idx],
+                     'visual_time_ambiguous':ambiguous})
     return evaluate(rows,target)
