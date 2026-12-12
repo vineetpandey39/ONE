@@ -1,10 +1,13 @@
 """Vocal-first devotional edits. Measured cues are evidence, not certification."""
 import math
+import unicodedata
 from .core import Blocked, read, write, digest
 
 POLICY = 'vocals_first_retention_hooks_v2'
 
 HOOK_RULES = (
+    (('साहस','भय','डर','निर्भय'), ('साहस कैसे जागे?', 'मन का साहस जगाएँ')),
+    (('सेवा','समर्पण'), ('भक्ति का असली बल?', 'सेवा का भाव जगाएँ')),
     (('भोर','शुभ कर्म'), ('दिन शुभ कैसे बने?', 'उत्तर अगली पंक्ति में')),
     (('मंगल के दाता','प्रथम पुकार'), ('हर शुरुआत शुभ कैसे हो?', 'गणपति का संदेश सुनें')),
     (('विघ्न',), ('विघ्न कैसे दूर हों?', 'उत्तर अगली पंक्ति में')),
@@ -26,6 +29,8 @@ def retention_hook_copy(cut, cues):
         if positions:matches.append((min(positions),rule_index,hooks))
     pair=min(matches,key=lambda item:(item[0],item[1]))[2] if matches else (
         'यह पंक्ति क्यों खास है?', 'अगले शब्द ध्यान से सुनें')
+    if pair[0]=='साहस कैसे जागे?' and {'राम','नाम'}<=_lyric_words(cut,cues):
+        pair=(pair[0], 'राम नाम का सहारा')
     return [
         {'text':pair[0],'start_offset':0.0,'end_offset':5.0,'role':'curiosity'},
         {'text':pair[1],'start_offset':5.0,'end_offset':10.0,'role':'payoff_bridge'},
@@ -67,6 +72,20 @@ def validate_cut(cut, cues, beats, duration):
             'tail_seconds':round(end-selected[-1]['end'],3),'caption_count':len(selected),
             'human_pronunciation_review':'PENDING','motion_review':'PENDING'}
 
+def _lyric_words(cut, cues):
+    # Keep Indic vowel marks; Python's \w would discard them. Punctuation,
+    # whitespace and refrain repetition must not disguise the same lyric set.
+    text=' '.join(c['text'] for c in cues if c['end']>cut['start'] and c['start']<cut['end'])
+    normalized=unicodedata.normalize('NFC',text).casefold()
+    return frozenset(''.join(ch if unicodedata.category(ch)[0] in 'LMN' else ' '
+                             for ch in normalized).split())
+
+
+def _same_lyrics(first, second):
+    # Also reject a chorus padded with a small amount of new material.
+    return not first or not second or len(first & second)/min(len(first),len(second))>=0.8
+
+
 def select_cuts(cues, beats, duration, count=2):
     if not cues or not beats:
         raise Blocked('Measured sung cues and beat map required')
@@ -89,18 +108,28 @@ def select_cuts(cues, beats, duration, count=2):
             cut={'start':start,'end':min(ends)}
             try:qa=validate_cut(cut,cues,beats,duration)
             except Blocked:continue
-            candidates.append((abs((cut['end']-start)-30),start,cut,qa))
-    chosen=[]
-    for _,_,cut,qa in sorted(candidates,key=lambda x:(x[0],x[1])):
-        if any(cut['start']<s['end'] and s['start']<cut['end'] for s in chosen):continue
-        chosen.append({**cut,'qa':qa})
-        if len(chosen)==count:break
-    if len(chosen)!=count:
-        raise Blocked('Not enough complete, non-overlapping vocal-first phrases; review timing manually')
+            candidates.append((abs((cut['end']-start)-30),start,{**cut,'qa':qa},_lyric_words(cut,cues)))
+    candidates.sort(key=lambda x:(x[0],x[1]))
+
+    def choose(offset, selected):
+        if len(selected)==count:return selected
+        for index in range(offset,len(candidates)):
+            candidate=candidates[index]
+            cut,words=candidate[2:]
+            if any((cut['start']<s[2]['end'] and s[2]['start']<cut['end'])
+                   or _same_lyrics(words,s[3]) for s in selected):continue
+            found=choose(index+1,[*selected,candidate])
+            if found is not None:return found
+        return None
+
+    selected=choose(0,[])
+    if selected is None:
+        raise Blocked('Not enough lyrically diverse, complete, non-overlapping vocal-first phrases; review timing manually')
+    chosen=[candidate[2] for candidate in selected]
     result=[]
     for i,cut in enumerate(sorted(chosen,key=lambda c:c['start']),1):
         item=dict(cut,id=f'short-{i:02}',
-                  rationale='Complete sung sentences, vocal entry under one second, measured beats')
+                  rationale='Distinct lyric sets, complete sung sentences, vocal entry under one second, measured beats')
         item['hook_overlays']=retention_hook_copy(item,cues)
         validate_retention_hooks(item)
         result.append(item)
