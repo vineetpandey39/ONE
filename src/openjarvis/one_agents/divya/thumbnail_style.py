@@ -11,13 +11,14 @@ from .render import cards_module
 from . import thumbnail_bible
 
 STYLE = {
-    'id': 'SHLOKA_STORY_FIRST_V2',
+    'id': 'SHLOKA_STORY_FIRST_V3',
     'creative_bible': thumbnail_bible.VERSION,
     'composition': 'one canonical deity hero; one lyric-grounded story moment; short Hindi hook in clean opposite lane',
     'palette': {'blue': '#043c79', 'cyan': '#23c9f5', 'gold': '#ffd65c'},
     'rules': ['Original deity artwork for each topic', 'Two to four Hindi title words',
               'Correct Nirmala UI shaping; no AI lettering',
               'No opaque hook card or divider stripe; preserve the artwork copy lane',
+              'Portrait covers use one short hook opposite the deity; no full-width banner or title over the body',
               'No invented view counts, scripture claims or duration badges',
               'Inspect at 320x180 before upload; retain title safe space',
               'Shorts use portrait crop and a truthful curiosity hook, never PART labels',
@@ -89,8 +90,12 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     cards.launch_chromium=software_chromium
     with cards.CardRenderer() as r:
         p=r.page
+        page_errors=[]
+        p.on('pageerror',lambda error:page_errors.append(str(error)))
         def capture(name, markup, w, h):
+            page_errors.clear()
             p.set_viewport_size({'width':w,'height':h});p.set_content(markup);p.evaluate('document.fonts.ready')
+            if page_errors:raise RuntimeError('Thumbnail typography script failed: '+page_errors[0])
             (out/(name+'.html')).write_text(markup,encoding='utf-8')
             target=out/(name+'.jpg');p.screenshot(path=str(target),type='jpeg',quality=100)
             files.append({'path':str(target),'sha256':digest(target),'width':w,'height':h})
@@ -121,6 +126,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
             capture(f'short-{n}-thumbnail-golden-blue-v2',portrait,1080,1920)
     canonical=out/'thumbnail-golden-blue-v2.jpg'
     manifest={'style':STYLE,'creative':creative or {},'art_path':str(art_path),'art_sha256':digest(art_path),'outputs':files,
+              'typography_source_sha256':digest(Path(__file__)),
               'canonical_upload':{'path':str(canonical),'sha256':digest(canonical),'width':1280,'height':720},
               'preview_only':{'path':str(out/'thumbnail-mobile-preview-only.jpg'),'upload_allowed':False},
               'visual_review':'PENDING','published':False,'additional_music_credits':0}
