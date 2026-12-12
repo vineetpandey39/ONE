@@ -1,0 +1,98 @@
+"""Suno UI adapter, executed by the existing LAO browser owner/lease.
+
+Only ordinary rendered controls are used. No private endpoints, auth copying,
+provider fallback, or repeated Create after an uncertain result.
+"""
+from pathlib import Path
+import re,time
+from .core import Blocked,read,write,fingerprint,require_review
+from .suno_music import request,SETTINGS
+
+def _radio(page,label,value):
+    group=page.get_by_text(label,exact=True).evaluate('''el=>{
+      for(let p=el;p;p=p.parentElement){const inputs=p.querySelectorAll('input[type="radio"]');
+        if(inputs.length===2)return inputs[0].name;if(inputs.length>2)break;}
+      return null;}''')
+    if not group:raise Blocked('SUNO_CONTROL_CHANGED: '+label)
+    return page.locator(f'input[type="radio"][name="{group}"][value="{value}"]')
+
+def fill_and_verify(page,payload,account_handle):
+    if not page.url.startswith('https://suno.com/create'):
+        raise Blocked('Suno create page required')
+    if not page.get_by_role('link',name=account_handle,exact=True).is_visible():
+        raise Blocked('SUNO_ACCOUNT_REQUIRED: existing authorized account not visible')
+    model=payload['settings']['model']
+    if not page.get_by_role('button',name=model+' Model',exact=True).is_visible():
+        raise Blocked('SUNO_MODEL_REQUIRED: select '+model+'; no model fallback')
+    if page.get_by_role('tab',name='Advanced',exact=True).get_attribute('aria-selected')!='true':
+        page.get_by_role('tab',name='Advanced',exact=True).click()
+    lyrics=page.locator('[contenteditable="true"][aria-label="Lyrics editor"]')
+    lyrics.fill(payload['lyrics']);page.get_by_label('Styles',exact=True).fill(payload['styles'])
+    page.get_by_placeholder('Song Title (Optional)',exact=True).fill(payload['title'])
+    more=page.get_by_role('button',name=re.compile('^More Options'))
+    if more.get_attribute('aria-expanded')=='false':more.click()
+    page.get_by_role('checkbox',name=payload['settings']['vocal_gender'],exact=True).check()
+    _radio(page,'Duration','auto').check();_radio(page,'Max Mode','off').check()
+    _radio(page,'Personalize','off').check()
+    for label,key in [('Weirdness','weirdness'),('Style Influence','style_influence')]:
+        field=page.locator(f'input[type="text"][aria-label="{label}"]')
+        field.fill(str(payload['settings'][key]));field.press('Tab')
+        if field.input_value()!=str(payload['settings'][key]):raise Blocked('SUNO_SETTING_READBACK: '+label)
+    variety=page.get_by_role('combobox',name='Variety',exact=True)
+    if variety.inner_text().strip()!='Normal':raise Blocked('SUNO_SETTING_READBACK: Variety must be Normal')
+    actual=lyrics.inner_text().strip()
+    if actual!=payload['lyrics'].strip() or page.get_by_label('Styles',exact=True).input_value()!=payload['styles']:
+        raise Blocked('Suno Lyrics/Styles exact readback differs; refuse Create')
+    if any(not _radio(page,label,value).is_checked() for label,value in [('Duration','auto'),('Max Mode','off'),('Personalize','off')]):
+        raise Blocked('Suno option readback differs')
+    return dict(payload['settings'])
+
+def run(engine,args):
+    root=Path(args['root']).resolve();mode=args.get('mode','prepare')
+    if mode not in {'prepare','generate'}:raise Blocked('Unknown Suno browser action')
+    m=read(root/'mission.json');payload=request(m)
+    if m.get('selected_suno_song'):
+        raise Blocked('Existing owner-selected song: do not prepare or regenerate it')
+    session=engine.session
+    if getattr(session,'binding_key','')!='shloka-suno':raise Blocked('Suno browser owner lease required')
+    matching=[p for p in session.context.pages if p.url.startswith('https://suno.com/create')]
+    if len(matching)>1:raise Blocked('Multiple Suno drafts; choose one before automation')
+    page=matching[0] if matching else session.context.new_page()
+    if not matching:page.goto('https://suno.com/create',wait_until='domcontentloaded')
+    session.page=page
+    write(root/'runtime/suno-browser-preflight.json',{'url':page.url,'title':page.title(),
+        'binding_key':getattr(session,'binding_key',''),'context_page_urls':[p.url for p in session.context.pages]})
+    settings=fill_and_verify(page,payload,read(root/'config.json').get('suno_account_handle','vineet_niittech'))
+    status=root/'runtime/suno-browser-readback.json'
+    write(status,{'status':'FORM_VERIFIED','request_sha256':fingerprint(payload),'settings_readback':settings,
+        'account':read(root/'config.json').get('suno_account_handle','vineet_niittech'),'url':page.url,
+        'new_provider_requests':0,'mode':mode})
+    if mode=='prepare':return {'status':'FORM_VERIFIED','files':[str(status)],'new_provider_requests':0}
+    # Preparation never implies spend permission. A hash-bound one-click review
+    # is separate from the account balance and from an earlier ElevenLabs cap.
+    approval=require_review(root,'suno-create',{'mission_id':m['mission_id'],'request':payload})
+    if (approval.get('maximum_credits')!=10 or approval.get('attempts_authorized')!=1
+        or approval.get('commercial_music_rights_confirmed') is not True):
+        raise Blocked('Exact one-Create10-credit Suno approval and paid rights required')
+    if not page.get_by_role('link',name='Upgrade to Platinum',exact=True).is_visible():
+        raise Blocked('SUNO_PLAN_REQUIRED: approved Premier account not confirmed')
+    receipt=root/'runtime/suno-create-request.json'
+    if receipt.exists():raise Blocked('Suno Create already has a receipt; reconcile without another Create')
+    before=set(page.locator('a[href*="/song/"]').evaluate_all('(els)=>els.map(e=>e.href)'))
+    write(receipt,{'status':'SUBMITTING','request_sha256':fingerprint(payload),'create_click_count':1,
+        'maximum_credits':10,'estimated_credits':10,'actual_credits':None,'existing_song_urls':sorted(before),
+        'automatic_paid_retry':False,'settings_readback':settings,'created_under_paid_plan':True})
+    try:
+        page.get_by_role('button',name='Create song',exact=True).click()
+        deadline=time.monotonic()+90
+        while time.monotonic()<deadline:
+            now=set(page.locator('a[href*="/song/"]').evaluate_all('(els)=>els.map(e=>e.href)'))
+            new=sorted(now-before)
+            if len(new)==2:
+                data=read(receipt);data.update(status='GENERATION_SUBMITTED',song_urls=new);write(receipt,data)
+                return {'status':'GENERATION_SUBMITTED','song_urls':new,'files':[str(receipt)],'new_provider_requests':1}
+            if len(new)>2:raise Blocked('Concurrent Suno creation detected; reconcile exact songs')
+            time.sleep(2)
+        raise Blocked('Suno result unknown after Create; do not click again')
+    except Exception:
+        data=read(receipt);data['status']='OUTCOME_UNKNOWN';write(receipt,data);raise

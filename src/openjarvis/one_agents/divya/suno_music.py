@@ -75,6 +75,29 @@ def prepare(root):
         str(target.parent/'suno-lyrics.txt'),str(target.parent/'suno-styles.txt'),str(ticket)],
         'new_provider_requests':0,'music_created':False}
 
+def browser_job(root,config,mode='prepare'):
+    """Hand off to the existing LAO CDP lease; no direct API/session copying."""
+    root=Path(root)
+    if mode not in {'prepare','generate'}:raise Blocked('Unknown Suno browser mode')
+    mission=read(root/'mission.json')
+    if mission.get('selected_suno_song'):raise Blocked('Use the selected recording; no new Suno browser creation')
+    prepare(root)
+    if mode=='generate':
+        from .core import require_review
+        require_review(root,'suno-create',{'mission_id':mission['mission_id'],'request':request(mission)})
+    from openjarvis.one_agents.planexium_adapters import LaoDraft
+    from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
+    provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
+    checkpoint=root/f'runtime/providers/suno-browser-{mode}-v1.json'
+    if mode=='prepare' and checkpoint.exists() and read(checkpoint).get('terminal_status')=='Failed':
+        checkpoint=checkpoint.with_name(checkpoint.stem+'-readback-recovery1.json')
+    result,job_id=provider.run('SHLOKA - Suno Music '+mode,
+        [{'action':'open_browser','args':{'start_url':ROUTE['start_url']}},
+         {'action':'suno_music_browser','args':{'root':str(root),'mode':mode,'as':'suno'}}],{},
+         checkpoint,timeout=600)
+    value=result.get('suno') or result
+    return {**value,'provider_job':job_id,'provider':'Suno'}
+
 def compose(root,config,mission):
     root=Path(root);receipt=root/'runtime/music-request.json';audio=root/'audio/composition.mp3'
     payload=selection_request(mission) if mission.get('selected_suno_song') else request(mission)
