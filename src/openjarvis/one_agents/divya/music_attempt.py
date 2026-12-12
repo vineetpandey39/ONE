@@ -20,6 +20,12 @@ def submit(root, config, mission, payload, budget, *, receipt_path, target,
         raise Blocked('Existing Music attempt must be reconciled; no automatic retry')
     if target.exists() or target.with_suffix('.pending.mp3').exists():
         raise Blocked('Existing audio without a request receipt; do not replace or spend again')
+    hold=config.get('music_generation_hold')
+    if hold:
+        raise Blocked('Music generation held pending diagnosis; no provider request: '+str(hold))
+    release_hold=root/'reviews/release-hold.json'
+    if release_hold.exists() and read(release_hold).get('active') is True:
+        raise Blocked('Mission has an active rejection/release hold; no new Music spending')
     key=vault_key(config)
     policy=load_policy(Path(config['autonomy_policy_path']))
     reservation_id=reservation_id or mission['mission_id']
