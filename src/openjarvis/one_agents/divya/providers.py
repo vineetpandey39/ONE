@@ -375,15 +375,67 @@ def generate_images_batch_fallback(root, config, scenes, reference):
     return {'files':files+[str(receipt)],'completed':completed,'failed':failed,'chat_url':result.get('episode_chat_url')}
 
 
-def unsent_image_recovery_receipt(receipt):
+def _verified_owner_preflight_failure(receipt,evidence):
+    """Accept operator-inspected complete LAO logs bound to this failed request.
+
+    This is deliberately narrower than matching a timeout string: the owner
+    probe must have failed in the very first open_browser step, with no image
+    action or artifact. The evidence is local review input, never an inferred
+    assertion that an unknown image request was unsent.
+    """
+    import re
+    try:
+        previous=read(receipt);proof=read(evidence)
+        job=proof.get('job') or {};error=str(previous.get('provider_error') or '')
+        if not (previous.get('terminal_status')=='Failed'
+                and previous.get('job_id') and previous.get('request_hash')
+                and proof.get('schema')=='divya.image-unsent-evidence/v1'
+                and proof.get('source')=='lao_orchestrator.logs'
+                and proof.get('complete_logs') is True
+                and proof.get('verified_by') and proof.get('verification_reference')
+                and proof.get('receipt_sha256')==digest(receipt)
+                and proof.get('request_hash')==previous.get('request_hash')
+                and proof.get('job_id')==previous.get('job_id')==job.get('id')
+                and job.get('status')=='Failed' and job.get('error_message')==error
+                and proof.get('artifacts')==[]):
+            return False
+        if not all(part in error for part in ('Get-CimInstance Win32_Process',
+                'chrome.exe','--remote-debugging-port=9310','timed out after 15 seconds')):
+            return False
+        logs=proof.get('logs')
+        if not isinstance(logs,list) or len(logs)<4:
+            return False
+        if any(not isinstance(row,dict) or not row.get('id') for row in logs):
+            return False
+        if len({row['id'] for row in logs})!=len(logs):
+            return False
+        messages=[str(row.get('message') or '') for row in logs]
+        starts=[message for message in messages if re.match(r'^Step\s+\d+:',message)]
+        failures=[message for message in messages if re.match(r'^Step\s+\d+ failed:',message)]
+        return (starts==['Step 1: open_browser {}']
+                and failures==['Step 1 failed: '+error]
+                and 'Job failed: '+error in messages
+                and messages.index(starts[0])<messages.index(failures[0]))
+    except (OSError,ValueError,TypeError,KeyError):
+        return False
+
+
+def unsent_image_recovery_receipt(receipt,verified_evidence=None):
     """One fresh job only when the shared transport proved no prompt was sent.
 
-    Unknown outcomes, timeouts, rate limits and a second failed recovery are
-    never retried here. Keep the original failed receipt for reconciliation.
+    Unknown outcomes, rate limits and a second failed recovery are never
+    retried here. A generic owner-probe timeout additionally requires complete
+    reviewed logs in the hash-bound sibling pre-generation evidence file.
+    Keep the original failed receipt for reconciliation.
     """
     if receipt.exists():
+        if receipt.stem.endswith('-owner-preflight-recovery1'):
+            return receipt
         previous=read(receipt)
         error=str(previous.get('provider_error',''))
+        evidence=Path(verified_evidence) if verified_evidence else receipt.with_name(receipt.stem+'-pre-generation-evidence.json')
+        if evidence.is_file() and _verified_owner_preflight_failure(receipt,evidence):
+            return receipt.with_name(receipt.stem+'-owner-preflight-recovery1.json')
         if (previous.get('terminal_status')=='Failed'
             and error.startswith('Timed out waiting for selectors')
             and '#prompt-textarea' in error):
