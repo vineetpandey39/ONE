@@ -49,7 +49,7 @@ def validate(plan,expected,kind):
 
 def prepare(root,*,kind='full',http_factory=None):
     if kind not in KINDS:raise Blocked('Only full or pilot free planning is allowed')
-    if read(Path(root)/'mission.json').get('brand') in {'divya','shloka_by_shloka'}:
+    if read(root/'mission.json').get('brand') in {'divya','shloka_by_shloka'}:
         raise Blocked('DIVYA ElevenLabs planning retired; use Suno music_plan')
     from .providers import vault_key
     from openjarvis.speech.elevenlabs_tts import _API_ROOT

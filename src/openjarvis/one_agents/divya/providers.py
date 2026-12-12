@@ -66,6 +66,8 @@ def approved_music_budget(mission, review):
 
 def compose(root, config, mission):
     """Only the Suno browser/intake adapter can complete DIVYA music creation."""
+    if mission.get('production_mode')=='DRAFT_NOT_COMMISSIONED':
+        raise Blocked('Full song is a review draft; full-generation authorization is still missing')
     from .suno_music import compose as suno_compose
     return suno_compose(root, config, mission)
 
