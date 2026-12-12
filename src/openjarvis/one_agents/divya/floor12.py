@@ -29,6 +29,7 @@ def _run_local(job):
     allowed['alankaar'].add('thumbnail_art')
     allowed['alankaar'].add('prepare_edit')
     allowed['alankaar'].add('prepare_draft')
+    allowed['alankaar'].add('render_review')
     allowed['alankaar'].add('reframe_shorts')
     allowed['alankaar'].add('images')
     allowed['alankaar'].add('library_short_render')
@@ -145,9 +146,10 @@ def _run_local(job):
         elif action=='short_labels':
             from .short_labels import label_shorts
             result=label_shorts(root)
-        elif action in {'proof','render','reframe_shorts'}:
+        elif action in {'proof','render','reframe_shorts','render_review'}:
             cmd=[sys.executable,'-m','openjarvis.one_agents.divya.revision_v2','--root',str(root),'--unbranded']
             if action=='proof':cmd.append('--proof')
+            if action=='render_review':cmd.append('--review-export')
             if action=='reframe_shorts':cmd.append('--shorts-only')
             log=root/'runtime/floor12-render.log';log.parent.mkdir(exist_ok=True)
             with log.open('a',encoding='utf-8') as stream:
@@ -296,7 +298,7 @@ def head_job(job,enqueue):
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
     seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','publisher_preflight':'echo','analytics':'echo',
-                  'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
+                  'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
                   'finish_pipeline':'raag','thumbnail_art':'alankaar','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
                   'package_pipeline':'alankaar'}.get(action)
     if not seat:raise ValueError('Unknown devotional action')

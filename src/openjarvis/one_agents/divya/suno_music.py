@@ -93,7 +93,8 @@ def selection_request(mission):
     selection=mission['selected_suno_song']
     return {'provider':'Suno','operation':'reuse_owner_selected_existing_song',
         'song_url':selection['song_url'],'model':selection['model'],
-        'expected_duration':selection['expected_duration'],'lyrics_sha256':fingerprint(mission['lyrics'])}
+        'expected_duration':selection['expected_duration'],
+        'lyrics_sha256':fingerprint(mission.get('original_requested_lyrics') or mission['lyrics'])}
 
 def intake_selected(root,source,proof):
     """Lock an existing chosen recording without claiming a new generation."""

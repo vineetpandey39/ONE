@@ -220,11 +220,20 @@ def encode_frames(target,width,height,frames,seconds,log):
 
 def main():
     cv2.setNumThreads(1)
-    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--review-export',action='store_true');args=ap.parse_args()
     root=args.root.resolve()
     from .release_quality import require_no_hold
     require_no_hold(root)
-    if not args.proof:
+    if args.review_export:
+        from .core import selected_music,Blocked
+        receipt=read(root/'runtime/music-request.json')
+        if (receipt.get('provider')!='Suno' or receipt.get('owner_listening_approved') is not True
+                or receipt.get('operation')!='reuse_owner_selected_existing_song'
+                or receipt.get('audio_sha256')!=digest(selected_music(root))):
+            raise Blocked('Review export requires the exact owner-selected Suno recording')
+        write(root/'reviews/review-export.json',{'status':'PRIVATE_REVIEW_ONLY','public_release_allowed':False,
+              'audio_sha256':receipt['audio_sha256'],'caption_review':'ASR_ALIGNED_NOT_LISTENING_CERTIFIED'})
+    if not args.proof and not args.review_export:
         from .release_quality import require_music_content_review
         require_music_content_review(root)
     out=root/('edit/unbranded' if args.unbranded else 'edit/v2');out.mkdir(parents=True,exist_ok=True);motion=Revision(root,'' if args.unbranded else 'D I V Y A');beatmap=read(root/'edit/v2/beat-map.json')
@@ -305,7 +314,7 @@ def main():
     approval_path=root/'reviews/user-pronunciation-approval.json'
     approval=read(approval_path) if approval_path.exists() else {}
     listening_review='USER_APPROVED' if approval.get('approved') and approval.get('audio_sha256')==beatmap.get('source_sha256') else 'PENDING'
-    write(out/'qa.json',{'outputs':reports,'shorts_plan_sha256':digest(plan_path),'caption_renderer':'Chromium complex-script shaping','distinct_images':len(motion.bank),'shots':len(motion.order),'shorts':beatmap['shorts'],'listening_review':listening_review,'listening_review_receipt':str(approval_path.relative_to(root)) if listening_review=='USER_APPROVED' else None,'published':False,'additional_music_credits':0})
+    write(out/'qa.json',{'outputs':reports,'shorts_plan_sha256':digest(plan_path),'caption_renderer':'Chromium complex-script shaping','distinct_images':len(motion.bank),'shots':len(motion.order),'shorts':beatmap['shorts'],'listening_review':listening_review,'listening_review_receipt':str(approval_path.relative_to(root)) if listening_review=='USER_APPROVED' else None,'review_export':args.review_export,'public_release_allowed':False,'published':False,'additional_music_credits':0})
     print('V2 exports complete',flush=True)
 
 if __name__=='__main__':main()
