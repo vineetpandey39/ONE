@@ -18,7 +18,7 @@ def _radio(page,label,value):
 
 def fill_and_verify(page,payload,account_handle):
     if not page.url.startswith('https://suno.com/create'):
-        raise Blocked('Suno create page required')
+        raise Blocked('SUNO_ACCOUNT_REQUIRED: sign in to the persistent Suno create session')
     if not page.get_by_role('link',name=account_handle,exact=True).is_visible():
         raise Blocked('SUNO_ACCOUNT_REQUIRED: existing authorized account not visible')
     model=payload['settings']['model']
@@ -49,9 +49,9 @@ def fill_and_verify(page,payload,account_handle):
 
 def run(engine,args):
     root=Path(args['root']).resolve();mode=args.get('mode','prepare')
-    if mode not in {'prepare','generate'}:raise Blocked('Unknown Suno browser action')
-    m=read(root/'mission.json');payload=request(m)
-    if m.get('selected_suno_song'):
+    if mode not in {'prepare','generate','status'}:raise Blocked('Unknown Suno browser action')
+    m=read(root/'mission.json')
+    if mode!='status' and m.get('selected_suno_song'):
         raise Blocked('Existing owner-selected song: do not prepare or regenerate it')
     session=engine.session
     if getattr(session,'binding_key','')!='shloka-suno':raise Blocked('Suno browser owner lease required')
@@ -62,6 +62,15 @@ def run(engine,args):
     session.page=page
     write(root/'runtime/suno-browser-preflight.json',{'url':page.url,'title':page.title(),
         'binding_key':getattr(session,'binding_key',''),'context_page_urls':[p.url for p in session.context.pages]})
+    if mode=='status':
+        handle=read(root/'config.json').get('suno_account_handle','vineet_niittech')
+        if not page.get_by_role('link',name=handle,exact=True).is_visible():
+            raise Blocked('SUNO_ACCOUNT_REQUIRED: authorized persistent account not visible')
+        value={'status':'SESSION_AUTHENTICATED','account':handle,'session_key':'shloka-suno',
+               'url':page.url,'new_provider_requests':0,'form_modified':False,'create_clicked':False}
+        write(root/'runtime/suno-session-verification.json',value)
+        return value
+    payload=request(m)
     settings=fill_and_verify(page,payload,read(root/'config.json').get('suno_account_handle','vineet_niittech'))
     status=root/'runtime/suno-browser-readback.json'
     write(status,{'status':'FORM_VERIFIED','request_sha256':fingerprint(payload),'settings_readback':settings,

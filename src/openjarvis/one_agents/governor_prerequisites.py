@@ -28,6 +28,12 @@ def disposition(item, root):
     payload=object_value(item.get('payload'));job=payload.get('job') or payload
     task=object_value(job.get('task') or (payload.get('trigger') or {}).get('task'))
     if task.get('brand')!=BRAND:return None
+    if task.get('action') in {'music_browser_prepare','music_browser_generate','music_compose'}:
+        result=object_value(job.get('result'))
+        error=str(job.get('error') or result.get('blocked_reason') or '')
+        if any(code in error for code in ('SUNO_ACCOUNT_REQUIRED:','SUNO_MODEL_REQUIRED:',
+                                         'SUNO_PLAN_REQUIRED:','SUNO_BROWSER_REQUIRED:')):
+            return {'state':'blocked','reason':'Local Suno prerequisite hold: authorized session/model/plan readiness needs changed evidence; no repeated AI repair or paid retry.'}
     if task.get('action')=='daily_commission':
         path=Path(root)/'one-company/floors/floor_12_youtube_studio/shloka_autonomy.json'
         try:enabled=json.loads(path.read_text(encoding='utf-8')).get('enabled')

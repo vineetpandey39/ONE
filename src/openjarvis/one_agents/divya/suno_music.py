@@ -78,10 +78,11 @@ def prepare(root):
 def browser_job(root,config,mode='prepare'):
     """Hand off to the existing LAO CDP lease; no direct API/session copying."""
     root=Path(root)
-    if mode not in {'prepare','generate'}:raise Blocked('Unknown Suno browser mode')
+    if mode not in {'prepare','generate','status'}:raise Blocked('Unknown Suno browser mode')
     mission=read(root/'mission.json')
-    if mission.get('selected_suno_song'):raise Blocked('Use the selected recording; no new Suno browser creation')
-    prepare(root)
+    if mode!='status':
+        if mission.get('selected_suno_song'):raise Blocked('Use the selected recording; no new Suno browser creation')
+        prepare(root)
     if mode=='generate':
         from .core import require_review
         require_review(root,'suno-create',{'mission_id':mission['mission_id'],'request':request(mission)})

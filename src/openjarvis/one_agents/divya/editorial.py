@@ -56,6 +56,8 @@ def prepare(root, draft=False):
     from .render import _probe,cards_module
     m=read(root/'mission.json');config=read(root/'config.json')
     m['scenes']=scene_motion_defaults(m['scenes'])
+    from .visual_freshness import audit as visual_freshness
+    visual_freshness(root,m)
     audio=root/'audio/master.wav'
     duration=float(_probe(audio)['format']['duration'])
     cs=read(root/'lyrics-cues.json')

@@ -214,6 +214,9 @@ def release_public(root, *, public_release_authorized=False):
     root=Path(root)
     if not public_release_authorized:
         raise Blocked('Explicit public release authorization is required')
+    from .release_quality import require_no_hold
+    require_no_hold(root)
+    require_continuous_lyrics_release(root)
     receipt=read(root/'publishing/private-upload-receipt.json')
     items=receipt.get('items') or []
     if receipt.get('status')!='UPLOADED_PRIVATE' or len(items)!=3:
