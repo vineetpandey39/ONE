@@ -56,6 +56,19 @@ def _ok(result: subprocess.CompletedProcess[str], action: str) -> str:
 def discover(runner: Runner = _run) -> str:
     """Return the current TLS connection endpoint for the paired phone."""
     _ok(runner([str(ADB), "start-server"]), "ADB start")
+    # Windows mDNS can temporarily return no records even while the already
+    # paired device has a healthy ADB transport. Prefer that live connection,
+    # but verify the physical serial before returning it. No cached IP guess.
+    devices=runner([str(ADB),'devices','-l'])
+    if devices.returncode==0:
+        for line in (devices.stdout or '').splitlines():
+            fields=line.split()
+            if len(fields)<2 or fields[1]!='device':continue
+            endpoint=fields[0]
+            if not re.fullmatch(r'\d{1,3}(?:\.\d{1,3}){3}:\d+',endpoint):continue
+            serial=runner([str(ADB),'-s',endpoint,'shell','getprop','ro.serialno'])
+            if serial.returncode==0 and (serial.stdout or '').strip()==EXPECTED_SERIAL:
+                return endpoint
     output = _ok(runner([str(ADB), "mdns", "services"]), "ADB mDNS discovery")
     services = re.findall(r"(\S+)\s+_adb-tls-connect\._tcp\s+(\d{1,3}(?:\.\d{1,3}){3}:\d+)", output)
     matches = list(dict.fromkeys(endpoint for name,endpoint in services
