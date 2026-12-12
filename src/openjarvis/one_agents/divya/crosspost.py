@@ -245,7 +245,7 @@ def daily(home,outputs,*,publish_authorized=False):
     initialize(home);prepared=[];blocked=[]
     # Explicit clean-media commissions only. Private runs, raw draft files and
     # an arbitrary latest master never become sources merely because they exist.
-    for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready.json')):
+    for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready*.json')):
         try:prepared.extend(prepare(home,path))
         except Exception as exc:blocked.append({'manifest':str(path),'reason':type(exc).__name__})
     if publish_authorized:

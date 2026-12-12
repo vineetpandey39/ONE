@@ -73,7 +73,9 @@ class NativePhone:
             if self.package in resumed or chooser:break
             if attempt==3:raise GateError('Unexpected foreground phone app')
             time.sleep(.5)
-        self.phone.adb('shell','uiautomator','dump','/sdcard/one-meta-worker.xml')
+        result=self.phone.adb('shell','uiautomator','dump','/sdcard/one-meta-worker.xml')
+        if 'dumped to' not in result.casefold():
+            raise GateError('Fresh phone accessibility snapshot unavailable; never reuse stale XML after a moving-video idle error')
         xml=self.phone.adb('shell','cat','/sdcard/one-meta-worker.xml')
         nodes=[]
         for n in ET.fromstring(xml).iter('node'):

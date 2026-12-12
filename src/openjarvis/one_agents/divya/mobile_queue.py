@@ -77,8 +77,15 @@ def ingest(home, path):
         raise GateError('Clean master / approval hash mismatch')
     if read(bound_path(root,m.get('source_seo_receipt','publishing/youtube-seo-package.json'))).get('owner')!='ARES':
         raise GateError('ARES source package required')
-    if m.get('rights',{}).get('mode')!='platform_native' or m['rights'].get('youtube_audio_removed') is not True:
-        raise GateError('Native route needs a silent, clean master')
+    rights=m.get('rights',{})
+    if rights.get('mode')=='original_crossplatform':
+        evidence=read(bound_path(root,rights.get('evidence','')))
+        if (rights.get('verified') is not True or rights.get('media_sha256')!=sha
+                or evidence.get('verified') is not True or evidence.get('media_sha256')!=sha
+                or not set(PLATFORMS)<=set(evidence.get('platforms',[]))):
+            raise GateError('Original embedded audio needs hash-bound cross-platform rights evidence')
+    elif rights.get('mode')!='platform_native' or rights.get('youtube_audio_removed') is not True:
+        raise GateError('Native route needs a silent clean master or licensed embedded original audio')
     rows=[]
     for platform in PLATFORMS:
         binding=p['accounts'][platform]; meta=m['platform_metadata'][platform]
@@ -90,7 +97,7 @@ def ingest(home, path):
         plan=m.get('mobile_plans',{}).get(platform)
         payload={'root':str(root),'manifest':str(path),'media':str(media),
                  'platform':platform,'source':m['source_video_id'],'media_sha256':sha,
-                 'account':binding,'caption':meta['caption'],'plan':plan}
+                 'account':binding,'caption':meta['caption'],'plan':plan,'audio_mode':rights.get('mode')}
         state='BLOCKED_HUMAN' if p.get('holds',{}).get(platform) else ('READY' if plan else 'BLOCKED_PLAN')
         with database(home) as db:
             old=db.execute('SELECT state,checkpoint FROM deliveries WHERE id=?',(ident,)).fetchone()
@@ -222,7 +229,7 @@ def status(home):
 
 def daily(home, outputs, *, publish_authorized=False):
     result={'prepared':[],'blocked_inputs':[],'worker_results':[],'published':False}
-    for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready.json')):
+    for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready*.json')):
         try:result['prepared'].extend(ingest(home,path))
         except Exception as exc:result['blocked_inputs'].append({'manifest':str(path),'reason':type(exc).__name__})
     # One physical device, so platforms are deliberately serial.
