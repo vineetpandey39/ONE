@@ -105,7 +105,14 @@ def normalize_sections(sections: list[dict]) -> list[dict]:
                 part += 1
             continue
         groups = [lines[index:index + 8] for index in range(0, len(lines), 8)]
-        vocal_duration = min(duration, len(lines) * 8.0)
+        # An explicitly authored slow phrase must not silently lose vocal time
+        # to an instrumental chunk. Retain the existing default for legacy
+        # plans and validate the opt-in against the same 3-12s density gate.
+        if section.get('preserve_authored_vocal_duration') is True:
+            validate_section_density(section)
+            vocal_duration = duration
+        else:
+            vocal_duration = min(duration, len(lines) * 8.0)
         if vocal_duration / len(lines) < 3:
             raise Blocked(f"Not enough duration to sing {section.get('name')!r} clearly")
         consumed = 0.0

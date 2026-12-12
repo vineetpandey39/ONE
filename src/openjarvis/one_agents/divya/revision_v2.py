@@ -224,6 +224,9 @@ def main():
     root=args.root.resolve()
     from .release_quality import require_no_hold
     require_no_hold(root)
+    if not args.proof:
+        from .release_quality import require_music_content_review
+        require_music_content_review(root)
     out=root/('edit/unbranded' if args.unbranded else 'edit/v2');out.mkdir(parents=True,exist_ok=True);motion=Revision(root,'' if args.unbranded else 'D I V Y A');beatmap=read(root/'edit/v2/beat-map.json')
     from .core import selected_music
     music=selected_music(root)

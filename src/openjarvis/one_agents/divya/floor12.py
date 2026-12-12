@@ -26,6 +26,7 @@ def _run_local(job):
     agent=job.get('agent_id','naad');action=payload.get('action','status')
     allowed={'naad':{'status','audit','shorts_qa'},'raag':{'status','scripture','audio_audit','shorts_plan'},'alankaar':{'status','render','proof','short_labels'}}
     allowed['alankaar'].add('thumbnails')
+    allowed['alankaar'].add('thumbnail_art')
     allowed['alankaar'].add('prepare_edit')
     allowed['alankaar'].add('prepare_draft')
     allowed['alankaar'].add('reframe_shorts')
@@ -98,7 +99,7 @@ def _run_local(job):
                 and read(root/'mission.json').get('music_source')=='youtube_shorts_library'):
             from .library_short_render import render
             result=render(root)
-        elif action in {'metadata','thumbnails','assemble'}:
+        elif action in {'metadata','thumbnail_art','thumbnails','assemble'}:
             from . import packaging
             result=getattr(packaging,action)(root)
         elif action=='shorts_plan':
@@ -207,7 +208,8 @@ def handoff(job,payload,seat,enqueue):
         carrying_detail=f"Shloka / {payload['mission_id']}: handing {payload.get('action')} to {seat.upper()}",
         briefing_detail=f"{seat.upper()}: scoped Shloka mission; queue if occupied",
         awaiting_detail=f"Shloka / {payload['mission_id']}: queued with {seat.upper()}",
-        enqueue=lambda:enqueue(seat,json.dumps(payload,ensure_ascii=False),mode='execute',tier='fast',dedupe_key=key),
+        enqueue=lambda:enqueue(seat,json.dumps(payload,ensure_ascii=False),mode='execute',tier='fast',dedupe_key=key,
+            **({'reserved':True} if payload.get('execution_lane')=='shloka_manual_production_v1' else {})),
         announce_receiving=False,
             extra_awaiting={'job_id':job['id'],'brand':BRAND,'mission_id':payload['mission_id']})
     except Exception:
@@ -290,7 +292,7 @@ def head_job(job,enqueue):
     seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'lyric_audit':'raag','music_compose':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
-                  'finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
+                  'finish_pipeline':'raag','thumbnail_art':'alankaar','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
                   'package_pipeline':'alankaar'}.get(action)
     if not seat:raise ValueError('Unknown devotional action')
     follow=handoff(job,payload,seat,enqueue)

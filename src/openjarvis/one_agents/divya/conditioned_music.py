@@ -72,6 +72,10 @@ def compose(root,config,mission,*,http_factory=None):
         pending.replace(target)
         receipt.update(status='COMPLETE',audio_sha256=digest(target),duration=float(media['format']['duration']))
         write(receipt_path,receipt);mark_music_outcome(policy,mission['mission_id'],'COMPLETE')
+        write(root/'qa/music-content-gate.json',{'status':'REVIEW_REQUIRED','release_allowed':False,
+            'audio_sha256':digest(target),'lyrics_sha256':fingerprint(mission['lyrics']),
+            'note':'Composition generation completed; actual sung words, pronunciation, continuity and ending are not yet reviewed.',
+            'automatic_paid_retry':False})
         return {'status':'COMPLETE','files':[str(target),str(receipt_path)],'reused':False,
                 'estimated_music_credits':budget['estimated_credits'],'actual_music_credits':None,
                 'additional_music_credits':None,'new_provider_requests':1,'base_additional_credits':0}

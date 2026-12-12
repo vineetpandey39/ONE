@@ -118,7 +118,15 @@ def story_directions(mission: dict[str, Any], brief: dict[str, Any]) -> list[dic
 
 def generation_prompt(mission: dict[str, Any], brief: dict[str, Any]) -> str:
     concepts = story_directions(mission, brief)
-    return IMAGE_DIRECTION + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + "."
+    return (IMAGE_DIRECTION + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + "."
+            " LANDSCAPE COMPOSITOR CONTRACT: 16:9 canvas. Keep the complete deity face, crown, body, hands "
+            "and held attributes within the LEFT 0-52 percent of the frame; never cross the 52 percent boundary. "
+            "The Hindi compositor's copy lane begins at 55 percent and extends to 97 percent of frame width. "
+            "Keep that entire right lane low-detail sapphire background, with subdued story setting behind it, "
+            "not a second hero, foreground object, bright flame, high-contrast ornament or light beam. "
+            "The spiritual consequence must remain readable through depth and lighting without intruding into "
+            "the clean copy lane. Preserve the supplied canonical deity identity and correct anatomy. "
+            "Generate artwork only: absolutely no lettering, text, logos, hook boxes, dividers or watermarks.")
 
 
 def apply_to_package(package: dict[str, Any], mission: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any]:

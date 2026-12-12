@@ -2,6 +2,30 @@
 from .core import read, digest, Blocked
 
 
+def require_music_content_review(root):
+    """A new composition receipt is not proof that its sung words are correct.
+
+    Legacy exports without this gate keep their existing review route. New
+    conditioned tracks bind the actual recording to a listening review before
+    final rendering; visual proofs may still be prepared independently.
+    """
+    gate_path=root/'qa/music-content-gate.json'
+    if not gate_path.exists():
+        return
+    from .core import selected_music, fingerprint, require_review
+    source=selected_music(root);gate=read(gate_path)
+    if gate.get('audio_sha256')!=digest(source):
+        raise Blocked('Sung-word QA gate belongs to a different recording')
+    mission=read(root/'mission.json')
+    binding={'audio_sha256':digest(source),'lyrics_sha256':fingerprint(mission['lyrics'])}
+    try:
+        review=require_review(root,'music-and-pronunciation',binding)
+    except (Blocked,FileNotFoundError) as exc:
+        raise Blocked('Actual sung words and pronunciation require review before final rendering; no automatic paid retry') from exc
+    if not all(review.get(k) is True for k in ('pronunciation_verified','lyrics_match_verified')):
+        raise Blocked('Sung-word and pronunciation review is incomplete')
+
+
 def require_no_hold(root):
     path = root / 'reviews/release-hold.json'
     if path.exists() and read(path).get('active') is not False:

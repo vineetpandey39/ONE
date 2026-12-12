@@ -1,4 +1,5 @@
 """Channel-specific metadata and export packaging; no publishing side effects."""
+import math
 import re
 from .core import read, write, digest, artifact, Blocked
 from .seo_tags import valid_tags, tag_characters
@@ -28,6 +29,29 @@ _DEITY_MARKERS={
     'ganesh':('ganesh','ganpati','ganesha','गणेश','गणपति','गजानन'),
 }
 
+def _content_safe_tags(m,tags):
+    """An original Hanuman song must not be advertised as the Chalisa."""
+    if (str(m.get('deity') or '').casefold()=='hanuman'
+            and m.get('composition_type')=='original_bhajan'):
+        return [tag for tag in tags if not re.search(r'chalisa|chaalisa|चालीसा',str(tag),re.I)]
+    return tags
+
+
+def _section_starts(sections):
+    """Keep instrumental breaths and unequal composition chunks on their plan clock."""
+    starts=[];cursor=0.0
+    for section in sections:
+        try:
+            seconds=float(section['duration'])
+        except (KeyError,TypeError,ValueError) as exc:
+            raise Blocked('Chapter sections require explicit durations; equal spacing is not timing evidence') from exc
+        if not math.isfinite(seconds) or seconds<=0:
+            raise Blocked('Chapter section duration must be finite and positive')
+        starts.append(cursor)
+        cursor+=seconds
+    return starts
+
+
 def _topic_safe_tags(m,brief,generated):
     """Keep ARES discovery coverage while removing cross-deity leakage."""
     deity=str(m.get('deity') or '').casefold()
@@ -39,7 +63,7 @@ def _topic_safe_tags(m,brief,generated):
                'hindi devotional song','bhakti songs','morning bhajan','devotional music',
                'Shloka By Shloka','shlokabyshloka']
     additions+=list(brief.get('tags') or [])+_DEITY_TERMS.get(deity,[])
-    return valid_tags(additions+safe)
+    return valid_tags(_content_safe_tags(m,additions+safe))
 def _clean_hook(value):
     return re.sub(r'\s+',' ',str(value or '')).strip().rstrip('।.!? ')
 
@@ -112,8 +136,8 @@ def _ares_long_form(root,m,brief):
     sections=m.get('sections') or []
     duration=max(1,int(m.get('requested_duration_seconds') or 480))
     cues=[];scene_blocks=[]
-    for index,section in enumerate(sections):
-        seconds=round(index*duration/max(1,len(sections)))
+    for index,(section,start) in enumerate(zip(sections,_section_starts(sections))):
+        seconds=int(start)
         stamp=f'{seconds//60}:{seconds%60:02d}'
         body=' '.join(section.get('lines') or [])
         cues.append(f'[{stamp} – {section.get("name","Bhajan")} ]\n{body}')
@@ -202,7 +226,7 @@ def _short_tags(m,tags,keyword,hook,number):
     additions=[f'{keyword} shorts',hook,'devotional shorts','bhakti shorts','hindi devotional song',
                'morning bhajan','spiritual music','Shloka By Shloka','shlokabyshloka']
     additions+=_DEITY_TERMS.get(deity,[f'{deity} bhajan shorts','hindi bhajan shorts'])
-    return valid_tags(additions+tags)
+    return valid_tags(_content_safe_tags(m,additions+tags))
 
 def _validate_short_seo(item,hook,keyword,*,library_music=False):
     title=item['title'];description=item['description'];tags=item['tags']
@@ -278,6 +302,43 @@ def metadata(root):
         'channel_id':m['channel_id'],'language':'hi','category_id':'10','made_for_kids':False,
         'contains_synthetic_media':True,'privacy':'private','keyword':keyword,'status':'DRAFT','shorts':short_metadata})
     return {'status':'DRAFT','files':[str(p)]}
+
+def thumbnail_art(root):
+    """Explicit ALANKAAR image request in the mission's existing reference chat."""
+    from urllib.parse import urlsplit
+    from . import providers
+    from .core import fingerprint
+    m=read(root/'mission.json');config=read(root/'config.json')
+    b=read(root/'review-package/thumbnail-brief.json')
+    context=str(config.get('image_context_url') or '')
+    parsed=urlsplit(context)
+    if parsed.scheme!='https' or parsed.netloc!='chatgpt.com' or not parsed.path.startswith('/c/'):
+        raise Blocked('Thumbnail artwork requires the existing mission image conversation; generate the canonical scene first')
+    if not m.get('scenes'):
+        raise Blocked('Thumbnail artwork requires a canonical first scene')
+    reference=artifact(root,m['scenes'][0]['image'])
+    if not reference.is_file() or not reference.with_suffix('.json').is_file():
+        raise Blocked('Canonical thumbnail reference and provenance are missing')
+    if digest(reference)!=read(reference.with_suffix('.json')).get('sha256'):
+        raise Blocked('Canonical thumbnail reference provenance mismatch')
+    target=artifact(root,b['art'])
+    if target==reference:
+        raise Blocked('Thumbnail artwork must not replace the canonical deity reference')
+    prompt=thumbnail_bible.generation_prompt(m,b)
+    scene={'id':'thumbnail-art-'+fingerprint({'art':b['art'],'prompt':prompt})[:12],
+           'image':b['art'],'prompt':prompt,'reference_mode':'canonical'}
+    brief_path=root/'review-package/thumbnail-generation-brief.json'
+    write(brief_path,{**b,'creative_bible':thumbnail_bible.VERSION,'generation_prompt':prompt,
+                     'reference_sha256':digest(reference),'image_context_url':context})
+    result=providers.generate_image(root,config,scene,reference)
+    receipt_path=root/'runtime/thumbnail-art.json'
+    receipt={'status':'REVIEW_READY','art':str(target),'sha256':digest(target),
+             'reference_sha256':digest(reference),'image_context_url':context,
+             'creative_bible':thumbnail_bible.VERSION,'visual_review':'PENDING',
+             'reused':bool(result.get('reused')),'additional_music_credits':0}
+    write(receipt_path,receipt)
+    return {**receipt,'files':list(result.get('files') or [])+[str(brief_path),str(receipt_path)]}
+
 
 def thumbnails(root):
     from .thumbnail_style import render_thumbnails
