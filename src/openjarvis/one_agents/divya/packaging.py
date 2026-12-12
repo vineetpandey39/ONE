@@ -31,6 +31,7 @@ _DEITY_MARKERS={
 
 def _content_safe_tags(m,tags):
     """An original Hanuman song must not be advertised as the Chalisa."""
+    tags=[tag for tag in tags if str(tag).strip().casefold() not in {'shloka by','by shloka'}]
     if (str(m.get('deity') or '').casefold()=='hanuman'
             and m.get('composition_type')=='original_bhajan'):
         return [tag for tag in tags if not re.search(r'chalisa|chaalisa|चालीसा',str(tag),re.I)]
