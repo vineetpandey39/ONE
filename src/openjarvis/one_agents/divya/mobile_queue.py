@@ -143,7 +143,7 @@ def verify_plan(payload, plan):
     if not plan.get('steps') or not any(s.get('action')=='sync' for s in plan['steps']):
         raise GateError('Live preview sync stage required')
     # This is a replayable inspected app recipe, not arbitrary Python/shell.
-    allowed={'launch','share_media','tap','text','drag','back','sync','assert','publish','copy_link'}
+    allowed={'launch','share_media','tap','tap_visual','text','drag','back','sync','assert','publish','copy_link'}
     if any(s.get('action') not in allowed for s in plan['steps']):
         raise GateError('Unsupported native phone operation')
     if sum(s.get('action')=='publish' for s in plan['steps'])!=1:

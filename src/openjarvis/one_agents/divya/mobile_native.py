@@ -150,6 +150,24 @@ class NativePhone:
                 self.phone.adb('shell','am','force-stop',self.package)
             self.phone.adb('shell','monkey','-p',self.package,'-c','android.intent.category.LAUNCHER','1')
             time.sleep(1);return {}
+        if action=='tap_visual':
+            # Video playback can prevent Android's idle-based AX dump. An
+            # inspected stable control patch is the alternative; old XML is
+            # never a substitute for fresh screen evidence.
+            import cv2,numpy as np
+            reference=bound_path(self.item['root'],step['reference'])
+            if digest(reference)!=step['reference_sha256']:raise GateError('Phone visual guard changed')
+            activity=self.phone.adb('shell','dumpsys','activity','activities')
+            resumed='\n'.join(x for x in activity.splitlines() if 'ResumedActivity' in x or 'mResumed' in x)
+            if self.package not in resumed:raise GateError('Unexpected foreground phone app')
+            current=cv2.imdecode(np.frombuffer(self.phone.adb('exec-out','screencap','-p',binary=True),np.uint8),cv2.IMREAD_COLOR)
+            approved=cv2.imread(str(reference));x0,y0,x1,y1=step['rectangle'];x,y=step['point']
+            if not (0<=x0<=x<x1<=1080 and 0<=y0<=y<y1<=2400):raise GateError('Visual phone point escapes observed control')
+            if current.shape!=approved.shape:raise GateError('Phone display geometry changed')
+            error=float(np.mean(np.abs(current[y0:y1,x0:x1].astype(float)-approved[y0:y1,x0:x1].astype(float))))
+            if error>8:raise GateError('Phone visual control no longer matches inspected template')
+            self.tap(x,y)
+            return {'last_visual_guard_mean_error':error,'desktop_input':False}
         nodes=self.snapshot()
         if step.get('guard'):select(nodes,step['guard'])
         elif action not in {'assert','copy_link'}:
