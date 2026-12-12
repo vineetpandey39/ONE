@@ -54,6 +54,8 @@ def validate(root, mission):
 
 
 def compose(root, config, mission, *, http_factory=None):
+    if mission.get('brand') in {'divya','shloka_by_shloka'}:
+        raise Blocked('DIVYA ElevenLabs music creation is retired; Suno is the sole creation route')
     root=Path(root)
     payload,binding,estimate,duration=validate(root,mission)
     require_review(root,'pilot-lyrics',binding)

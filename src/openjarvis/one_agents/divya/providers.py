@@ -37,43 +37,10 @@ def validate_strict_lyric_plan(mission):
         raise Blocked('Strict lyric plan repeats unapproved lines: '+repr(unexpected[:6]))
 
 def music_payload(mission):
-    validate_strict_lyric_plan(mission)
-    style = VOCAL_STYLES[mission['vocal_style']]['direction']
-    direction=mission.get('music_direction')
-    if (mission.get('brand')=='shloka_by_shloka'
-            and sum(s['duration'] for s in mission['sections'])>=300 and not direction):
-        raise Blocked('Long-form Shloka composition requires reviewed lyrics plus music direction')
-    if direction:
-        required=('bpm','rhythm','phrasing','instruments','vocal_delivery','sync')
-        if any(not direction.get(k) for k in required):raise Blocked('Incomplete music direction')
-        musical_styles=[str(direction['bpm'])+' BPM',direction['rhythm'],direction['phrasing'],
-                        direction['vocal_delivery'],direction['sync']]+direction['instruments']
-    else:
-        musical_styles=['72 BPM','tanpura drone','natural acoustic instruments']
-    model=mission.get('music_model','music_v2_5')
-    if model in ('music_v2','music_v2_5'):
-        chunks=[]
-        sections=normalize_sections(mission['sections'])
-        for index,section in enumerate(sections):
-            duration=round(section['duration']*1000)
-            if not 3000<=duration<=120000:raise ValueError('Music v2 chunk duration must be 3–120 seconds')
-            positive, negative = chunk_styles(
-                section, first=index == 0, final=index == len(sections) - 1)
-            chunks.append({'text':chunk_text(section),'duration_ms':duration,
-                'positive_styles':list(dict.fromkeys([
-                    'original Hindu devotional music',style,'clear Hindi diction',
-                    *musical_styles,*positive])),
-                'negative_styles':negative,'context_adherence':'high'})
-        if len(chunks)>30 or not 3000<=sum(c['duration_ms'] for c in chunks)<=600000:
-            raise Blocked('Music plan exceeds supported chunk count or total duration')
-        return {'model_id':model,'composition_plan':{'chunks':chunks}}
-    if model!='music_v1':raise ValueError('Unsupported music model')
-    return {'model_id':model, 'composition_plan':{
-        'positive_global_styles':['original Hindu devotional music',style,'clear natural pronunciation']+musical_styles,
-        'negative_global_styles':['spoken narration','artist imitation','distorted vocals'],
-        'sections':[{'section_name':s['name'],'duration_ms':round(s['duration']*1000),
-                     'positive_local_styles':s['styles'],'negative_local_styles':[], 'lines':s['lines']}
-                    for s in mission['sections']]}}
+    """DIVYA now prepares separate Suno Lyrics and Styles, never Music API JSON."""
+    from .suno_music import request
+    return request(mission)
+
 
 def approved_music_budget(mission, review):
     """Validate either subscription credits or the legacy USD rate approval."""
@@ -98,93 +65,10 @@ def approved_music_budget(mission, review):
             'estimated_usd':estimate, 'maximum_usd':maximum}
 
 def compose(root, config, mission):
-    if mission.get('production_mode')=='DRAFT_NOT_COMMISSIONED':
-        raise Blocked('Full song is a review draft; full-generation authorization is still missing')
-    """Exactly one approved billable attempt. Unknown outcomes require reconciliation."""
-    if mission.get('music_architecture')=='stored_base_conditioning_v1':
-        from .conditioned_music import compose as conditioned_compose
-        return conditioned_compose(root,config,mission)
-    root = Path(root)
-    payload = music_payload(mission)
-    review = require_review(root, 'music-spend-and-rights', payload)
-    if review.get('commercial_music_rights_confirmed') is not True or not review.get('rights_evidence'):
-        raise Blocked('Music commercial rights have not been confirmed')
-    budget = approved_music_budget(mission, review)
-    receipt_path = root/'runtime/music-request.json'
-    target = root/'audio/composition.mp3'
-    if receipt_path.exists():
-        saved = read(receipt_path)
-        if saved['request_sha256'] != fingerprint(payload):
-            raise Blocked('Music request changed; preserve old result and commission a new mission')
-        if saved.get('status') == 'COMPLETE' and target.is_file() and digest(target) == saved.get('audio_sha256'):
-            return {'files':[str(target),str(receipt_path)],'reused':True}
-        raise Blocked('Previous Music attempt exists. Reconcile provider charge/result before any retry')
-    if target.exists():
-        raise Blocked('Music audio already exists without an API receipt. Reconcile imported song provenance; never spend again to replace it.')
-    key = vault_key(config)
-    target.parent.mkdir(parents=True,exist_ok=True)
-    autonomy_policy = None
-    credit_reservation = None
-    if config.get('autonomy_policy_path'):
-        from .autonomy import load_policy, reserve_music_credits
-        autonomy_policy = load_policy(Path(config['autonomy_policy_path']))
-        credits = int(mission.get('estimated_music_credits') or
-                      autonomy_policy.get('estimated_music_credits_per_job') or 0)
-        credit_reservation = reserve_music_credits(autonomy_policy, mission['mission_id'], credits)
-    receipt = {'status':'SUBMITTING','request_sha256':fingerprint(payload),**budget,
-               'actual_usd':None,'started_at':time.time(),'provider':'ElevenLabs Music',
-               'music_bible_version':MUSIC_BIBLE_VERSION,
-               'architecture':'single_continuous_generation','provider_request_count':1,
-               'expected_lyric_occurrences':sum(len(s.get('lines') or []) for s in mission.get('sections',[])),
-               'credit_reservation':credit_reservation}
-    write(receipt_path,receipt)
-    import httpx
-    from openjarvis.speech.elevenlabs_tts import _API_ROOT
-    try:
-        with httpx.Client(timeout=900) as http:
-            response = http.post(_API_ROOT+'/music',params={'output_format':'mp3_48000_192'},
-                                 headers={'xi-api-key':key,'accept':'audio/mpeg'},json=payload)
-        receipt['http_status'] = response.status_code
-        receipt['song_id'] = response.headers.get('song-id')
-        if not response.is_success:
-            receipt['status'] = 'BLOCKED'
-            try:
-                detail=response.json().get('detail')
-                if isinstance(detail,list):
-                    receipt['validation_errors']=[{k:v for k,v in item.items() if k in ('loc','msg','type')} for item in detail]
-                elif isinstance(detail,dict):
-                    receipt['provider_error_code']=str(detail.get('status',''))[:120]
-            except (ValueError,AttributeError):
-                pass
-            write(receipt_path,receipt)
-            raise Blocked('Music API refused approved request; HTTP '+str(response.status_code))
-        if not response.headers.get('content-type','').startswith(('audio/','application/octet-stream')):
-            raise Blocked('Music response was not audio; reconcile before retry')
-        pending = target.with_suffix('.pending.mp3')
-        pending.write_bytes(response.content)
-        from openjarvis.one_agents.chandan_render import _probe
-        media = _probe(pending)
-        if not any(s['codec_type']=='audio' for s in media['streams']):
-            raise Blocked('Music response contains no valid audio')
-        pending.replace(target)
-        receipt.update(status='COMPLETE',audio_sha256=digest(target),duration=float(media['format']['duration']),actual_usd=None)
-        write(receipt_path,receipt)
-        if autonomy_policy:
-            from .autonomy import mark_music_outcome
-            mark_music_outcome(autonomy_policy, mission['mission_id'], 'COMPLETE')
-        return {'files':[str(target),str(receipt_path)],**budget,'actual_usd':None}
-    except Blocked:
-        if autonomy_policy:
-            from .autonomy import mark_music_outcome
-            mark_music_outcome(autonomy_policy, mission['mission_id'], 'BLOCKED')
-        raise
-    except Exception as exc:
-        receipt.update(status='OUTCOME_UNKNOWN',error_type=type(exc).__name__)
-        write(receipt_path,receipt)
-        if autonomy_policy:
-            from .autonomy import mark_music_outcome
-            mark_music_outcome(autonomy_policy, mission['mission_id'], 'OUTCOME_UNKNOWN')
-        raise Blocked('Music outcome unknown; do not resubmit until reconciled') from None
+    """Only the Suno browser/intake adapter can complete DIVYA music creation."""
+    from .suno_music import compose as suno_compose
+    return suno_compose(root, config, mission)
+
 
 def image_steps(prompt, filename, marker, reference=None, reuse_session=False, context_url=None):
     from openjarvis.one_agents.chandan_reference import CHATGPT_IMAGE_RETRY

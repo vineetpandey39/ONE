@@ -1,0 +1,110 @@
+"""DIVYA's sole active music provider: authorized Suno browser workflow.
+
+No unofficial API, ElevenLabs fallback, or autonomous paid retry. Request
+preparation and audio intake are local; a browser worker owns the Create click.
+"""
+from pathlib import Path
+import re,shutil
+from .core import Blocked,read,write,fingerprint,digest
+
+VERSION='divya-suno-v1'
+STYLE=('Hindi Hanuman devotional bhajan, 72 BPM, gentle steady keherwa taal, '
+       'warm clear solo male vocal, slow syllabic singing with natural breaths, '
+       'memorable flowing melody, acoustic harmonium, tanpura drone, soft tabla '
+       'and light dholak, intimate lead vocal above restrained accompaniment. '
+       'One consistent singer, key and groove throughout. Short instrumental '
+       'answers between verses, with harmonium carrying the melody. Sing the '
+       'supplied Hindi lyrics in order with complete phrases. Gentle final vocal '
+       'resolution followed by a soft instrumental outro and natural fade.')
+SETTINGS={'model':'v6','vocal_gender':'Male','duration':'Auto','max_mode':False,
+          'weirdness':50,'style_influence':50,'variety':'Normal','personalize':False}
+ROUTE={'session_key':'shloka-suno','start_url':'https://suno.com/create',
+       'transport':'existing_authorized_chrome_cdp','fallback_sessions':[],
+       'process_name':'SHLOKA - Suno Music'}
+
+def request(mission):
+    sections=[s for s in mission.get('sections',[]) if s.get('lines')]
+    lines=list(mission.get('lyrics') or [])
+    if not lines:raise Blocked('Suno requires reviewed devotional lyrics')
+    # A provider plan cannot silently drop, add or reorder written occurrences.
+    if sections and [x for s in sections for x in s['lines']]!=lines:
+        raise Blocked('Suno lyric sections differ from approved sung-line order')
+    if not sections:sections=[{'name':'Verse 1','lines':lines}]
+    chunks=[];sung=[];verse=0
+    for s in sections:
+        name=s.get('name','')
+        chorus=bool(re.search(r'मुखड़ा|chorus|refrain',name,re.I))
+        ending=bool(re.search(r'समापन|closing|coda|outro',name,re.I))
+        if chorus:label='Chorus'
+        elif ending:label='Outro'
+        else:
+            verse+=1;label=f'Verse {verse}'
+        chunks.append('['+label+']\n'+'\n'.join(s['lines']))
+        sung.extend(s['lines'])
+        if not chorus and not ending:chunks.append('[Instrumental Break]')
+    chunks.append('[Instrumental Outro]')
+    deity=str(mission.get('deity') or 'Hindu')
+    style=mission.get('suno_style_prompt') or STYLE.replace('Hanuman',deity)
+    if not isinstance(style,str) or len(style)>1000:raise Blocked('Suno Styles must be a separate prompt of at most1000characters')
+    text='\n\n'.join(chunks)
+    if len(text)>5000:raise Blocked('Suno Lyrics exceed the current5000character editor limit')
+    return {'schema':VERSION,'provider':'Suno','title':mission.get('title','Devotional bhajan'),
+        'lyrics':text,'styles':style,'settings':dict(SETTINGS),'browser_route':dict(ROUTE),
+        'lyrics_sha256':fingerprint(sung),'expected_sung_lines':sung,
+        'standard_create_credits':10,'expected_versions':2,'automatic_paid_retry':False,
+        'commercial_plan_required':True,'automatic_model_fallback':False}
+
+def prepare(root):
+    root=Path(root);payload=request(read(root/'mission.json'))
+    target=root/'review-package/suno-request.json'
+    if target.exists() and read(target)!=payload:
+        raise Blocked('Existing Suno package changed; preserve it and create a reviewed revision')
+    write(target,payload)
+    for filename,value in [('suno-lyrics.txt',payload['lyrics']),('suno-styles.txt',payload['styles'])]:
+        (target.parent/filename).write_text(value,encoding='utf-8')
+    ticket=root/'runtime/suno-browser-task.json'
+    if not ticket.exists():write(ticket,{'status':'AWAITING_AUTHORIZED_BROWSER_WORKER',
+        'request_sha256':fingerprint(payload),'request':str(target),'route':ROUTE,
+        'paid_create_submitted':False,'automatic_paid_retry':False})
+    return {'status':read(ticket)['status'],'provider':'Suno','files':[str(target),
+        str(target.parent/'suno-lyrics.txt'),str(target.parent/'suno-styles.txt'),str(ticket)],
+        'new_provider_requests':0,'music_created':False}
+
+def compose(root,config,mission):
+    root=Path(root);receipt=root/'runtime/music-request.json';audio=root/'audio/composition.mp3'
+    payload=request(mission)
+    if receipt.exists():
+        prior=read(receipt)
+        if (prior.get('provider')=='Suno' and prior.get('status')=='COMPLETE'
+            and prior.get('request_sha256')==fingerprint(payload) and audio.is_file()
+            and digest(audio)==prior.get('audio_sha256')):
+            return {'status':'COMPLETE','provider':'Suno','files':[str(audio),str(receipt)],
+                    'reused':True,'additional_music_credits':0}
+        raise Blocked('Existing music receipt belongs to a different/held attempt; never substitute old audio')
+    prepare(root)
+    raise Blocked('SUNO_BROWSER_REQUIRED: prepared Suno request awaits authorized browser generation/intake; ElevenLabs is retired for DIVYA')
+
+def intake(root,source,proof):
+    """Accept a downloaded authorized Suno song, with immutable provenance."""
+    root=Path(root);payload=request(read(root/'mission.json'));source=Path(source)
+    if (proof.get('request_sha256')!=fingerprint(payload) or proof.get('created_under_paid_plan') is not True
+            or proof.get('settings_readback')!=payload['settings'] or not proof.get('authorization_reference')):
+        raise Blocked('Exact Suno request, settings, paid creation rights and owner authorization required')
+    url=str(proof.get('song_url') or '')
+    if not re.fullmatch(r'https://suno\.com/song/[a-fA-F0-9-]{36}',url):
+        raise Blocked('Canonical Suno song URL required')
+    from openjarvis.one_agents.chandan_render import _probe
+    media=_probe(source)
+    if not any(s.get('codec_type')=='audio' for s in media['streams']):raise Blocked('Suno download contains no audio')
+    target=root/'audio/composition.mp3';receipt=root/'runtime/music-request.json'
+    if receipt.exists() or target.exists():raise Blocked('Existing music must not be overwritten')
+    if source.suffix.lower()!='.mp3':raise Blocked('Use a verified MP3 intake; do not relabel other formats')
+    target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
+    saved={**proof,'provider':'Suno','status':'COMPLETE','request_sha256':fingerprint(payload),
+        'audio_sha256':digest(target),'duration':float(media['format']['duration']),
+        'lyrics_sha256':payload['lyrics_sha256'],'automatic_paid_retry':False}
+    write(receipt,saved)
+    write(root/'qa/music-content-gate.json',{'status':'REVIEW_REQUIRED','release_allowed':False,
+        'audio_sha256':saved['audio_sha256'],'lyrics_sha256':saved['lyrics_sha256'],
+        'note':'Actual sung words, pronunciation, continuity and ending still require review.'})
+    return {'provider':'Suno','status':'COMPLETE','files':[str(target),str(receipt)],'additional_generation_requests':0}

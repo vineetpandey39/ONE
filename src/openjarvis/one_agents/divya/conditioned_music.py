@@ -8,6 +8,8 @@ from .core import Blocked,read,fingerprint,require_review
 
 
 def compose(root,config,mission,*,http_factory=None):
+    if mission.get('brand') in {'divya','shloka_by_shloka'}:
+        raise Blocked('DIVYA ElevenLabs music creation is retired; Suno is the sole creation route')
     from .providers import approved_music_budget,validate_strict_lyric_plan
     from .worker import scripture
     root=Path(root);scripture(root,mission);validate_strict_lyric_plan(mission)

@@ -128,11 +128,10 @@ def _run_local(job):
             mission=read(root/'mission.json')
             result=audit(root,mission)
         elif action=='music_plan':
-            from .music_plan import prepare
-            result=prepare(root,kind=payload.get('plan_kind','full'))
+            from .suno_music import prepare
+            result=prepare(root)
         elif action=='music_pilot':
-            from .music_pilot import compose
-            result=compose(root,read(root/'config.json'),read(root/'mission.json'))
+            raise Blocked('DIVYA ElevenLabs pilot creation retired; use Suno music_plan and the authorized browser workflow')
         elif action=='music_compose':
             from .providers import compose
             mission=read(root/'mission.json');config=read(root/'config.json')
