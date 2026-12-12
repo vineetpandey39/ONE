@@ -4,7 +4,7 @@ No unofficial API, ElevenLabs fallback, or autonomous paid retry. Request
 preparation and audio intake are local; a browser worker owns the Create click.
 """
 from pathlib import Path
-import re,shutil
+import re,shutil,json,subprocess
 from .core import Blocked,read,write,fingerprint,digest
 
 VERSION='divya-suno-v1'
@@ -21,6 +21,11 @@ SETTINGS={'model':'v6','vocal_gender':'Male','duration':'Auto','max_mode':False,
 ROUTE={'session_key':'shloka-suno','start_url':'https://suno.com/create',
        'transport':'existing_authorized_chrome_cdp','fallback_sessions':[],
        'process_name':'SHLOKA - Suno Music'}
+
+def _probe_utf8(path):
+    result=subprocess.run(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(path)],
+        capture_output=True,check=True)
+    return json.loads(result.stdout.decode('utf-8'))
 
 def request(mission):
     sections=[s for s in mission.get('sections',[]) if s.get('lines')]
@@ -72,7 +77,7 @@ def prepare(root):
 
 def compose(root,config,mission):
     root=Path(root);receipt=root/'runtime/music-request.json';audio=root/'audio/composition.mp3'
-    payload=request(mission)
+    payload=selection_request(mission) if mission.get('selected_suno_song') else request(mission)
     if receipt.exists():
         prior=read(receipt)
         if (prior.get('provider')=='Suno' and prior.get('status')=='COMPLETE'
@@ -84,6 +89,36 @@ def compose(root,config,mission):
     prepare(root)
     raise Blocked('SUNO_BROWSER_REQUIRED: prepared Suno request awaits authorized browser generation/intake; ElevenLabs is retired for DIVYA')
 
+def selection_request(mission):
+    selection=mission['selected_suno_song']
+    return {'provider':'Suno','operation':'reuse_owner_selected_existing_song',
+        'song_url':selection['song_url'],'model':selection['model'],
+        'expected_duration':selection['expected_duration'],'lyrics_sha256':fingerprint(mission['lyrics'])}
+
+def intake_selected(root,source,proof):
+    """Lock an existing chosen recording without claiming a new generation."""
+    root=Path(root);m=read(root/'mission.json');binding=selection_request(m);source=Path(source)
+    if not proof.get('authorization_reference') or proof.get('song_url')!=binding['song_url']:
+        raise Blocked('Owner selection and exact existing Suno song required')
+    if not re.fullmatch(r'https://suno\.com/song/[a-fA-F0-9-]{36}',binding['song_url']):
+        raise Blocked('Invalid selected Suno URL')
+    media=_probe_utf8(source);seconds=float(media['format']['duration'])
+    if media['format'].get('format_name')!='mp3' or abs(seconds-binding['expected_duration'])>2:
+        raise Blocked('Downloaded audio does not match selected song duration/format')
+    target=root/'audio/composition.mp3';receipt=root/'runtime/music-request.json'
+    if receipt.exists() or target.exists():
+        return compose(root,{},m)
+    target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
+    saved={**proof,'provider':'Suno','status':'COMPLETE','operation':binding['operation'],
+        'request_sha256':fingerprint(binding),'audio_sha256':digest(target),'duration':seconds,
+        'lyrics_sha256':binding['lyrics_sha256'],'model':binding['model'],
+        'new_provider_requests':0,'additional_generation_credits':0,'automatic_paid_retry':False}
+    write(receipt,saved)
+    write(root/'qa/music-content-gate.json',{'status':'OWNER_SELECTED_LISTENING_APPROVED',
+        'audio_sha256':saved['audio_sha256'],'lyrics_sha256':saved['lyrics_sha256'],
+        'release_allowed':False,'note':'Selected listening approval recorded; align actual sung words before export.'})
+    return {'status':'COMPLETE','provider':'Suno','files':[str(target),str(receipt)],'additional_generation_credits':0}
+
 def intake(root,source,proof):
     """Accept a downloaded authorized Suno song, with immutable provenance."""
     root=Path(root);payload=request(read(root/'mission.json'));source=Path(source)
@@ -93,8 +128,7 @@ def intake(root,source,proof):
     url=str(proof.get('song_url') or '')
     if not re.fullmatch(r'https://suno\.com/song/[a-fA-F0-9-]{36}',url):
         raise Blocked('Canonical Suno song URL required')
-    from openjarvis.one_agents.chandan_render import _probe
-    media=_probe(source)
+    media=_probe_utf8(source)
     if not any(s.get('codec_type')=='audio' for s in media['streams']):raise Blocked('Suno download contains no audio')
     target=root/'audio/composition.mp3';receipt=root/'runtime/music-request.json'
     if receipt.exists() or target.exists():raise Blocked('Existing music must not be overwritten')
