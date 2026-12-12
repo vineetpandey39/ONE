@@ -19,6 +19,33 @@ def evaluate(rows,target):
         'clock_basis':'container_presentation_timestamps','diagnostic_only':True}
 
 
+def evaluate_regions(reports,target):
+    """Require agreement on timestamps independently identifiable in every ROI.
+
+    An image/line plateau cannot identify one instant. Preserve such windows
+    as unresolved diagnostics; never turn them into positive sync evidence.
+    All jointly identifiable windows retain the original 180ms limit.
+    """
+    if len(reports)<2:raise ValueError('At least two independent regions required')
+    indexed=[{round(row['capture_time'],5):row for row in report['checks']} for report in reports]
+    common=sorted(set.intersection(*(set(rows) for rows in indexed)))
+    clear=[];ambiguous=[]
+    for at in common:
+        rows=[region[at] for region in indexed]
+        if any(row.get('visual_time_ambiguous') for row in rows):
+            ambiguous.append(at);continue
+        if all(row['visual_correlation']>.8 and row['audio_correlation']>=.8 for row in rows):
+            clear.append({'capture_time':at,'offsets':[row['excerpt'] for row in rows]})
+    coverage=clear[-1]['capture_time']-clear[0]['capture_time'] if clear else 0
+    passed=bool(len(clear)>=5 and coverage>=10 and
+                all(abs(offset-target)<.18 for row in clear for offset in row['offsets']))
+    return {'sync_verified':passed,'jointly_identifiable_samples':clear,
+            'ambiguous_windows_not_counted_as_pass':ambiguous,'supported_seconds_span':coverage,
+            'maximum_allowed_error_seconds':.18,'target_excerpt_start':target,
+            'method':'Independent caption and lower-frame regions; shared unambiguous timestamp intersection',
+            'raw_region_reports_retained':True,'diagnostic_only':True}
+
+
 def audit_preview(master, reference, capture, target, geometry):
     import cv2
     from scipy.signal import correlate
