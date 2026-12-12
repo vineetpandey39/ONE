@@ -133,11 +133,12 @@ def short_schedule(seconds: float, *, click_at=1.8) -> dict:
             'local_sfx_only':True,'official_library_music_embedded':False}
 
 
-def apply_short(root, movie, width=1080, height=1920, *, seconds=None) -> dict:
+def apply_short(root, movie, width=1080, height=1920, *, seconds=None,
+                preserve_source_audio=False) -> dict:
     """Return a distinct portrait export with shared cursor/bell and own SFX.
 
-    Never mix a captured library song. YouTube Create attaches the official
-    recording afterwards while retaining this clip's original bell audio.
+    Library clips default to bell audio only; YouTube attaches their licensed
+    music later. Original-song renders explicitly preserve their own soundtrack.
     """
     movie=Path(movie);root=Path(root)
     if (width,height)!=(1080,1920):raise Blocked('Short CTA requires the approved portrait canvas')
@@ -151,10 +152,15 @@ def apply_short(root, movie, width=1080, height=1920, *, seconds=None) -> dict:
     asset={'id':'original-bell-click-animation','path':str(animation),'duration':HOLD,
            'license_policy':'original artwork','source':'yatra-edit/subscribe_overlay.py'}
     for placement in schedule['placements']:placement['asset']=asset
-    silence=work/'silence.wav'
-    subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','anullsrc=r=48000:cl=stereo',
-                    '-t',str(seconds),'-c:a','pcm_s16le',str(silence)],check=True)
-    mixed=_mix_bells(shared,silence,schedule['placements'],work)
+    input_hash=digest(movie)
+    if preserve_source_audio:
+        audio=movie
+        schedule['local_sfx_only']=False
+    else:
+        audio=work/'silence.wav'
+        subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','anullsrc=r=48000:cl=stereo',
+                        '-t',str(seconds),'-c:a','pcm_s16le',str(audio)],check=True)
+    mixed=_mix_bells(shared,audio,schedule['placements'],work)
     output=movie.with_name(movie.stem+'-with-subscribe.mp4');version=2
     while output.exists():
         output=movie.with_name(movie.stem+f'-with-subscribe-v{version}.mp4');version+=1
@@ -165,9 +171,38 @@ def apply_short(root, movie, width=1080, height=1920, *, seconds=None) -> dict:
                     '-crf','19','-pix_fmt','yuv420p','-threads','2','-filter_complex_threads','1',
                     '-c:a','aac','-b:a','192k','-t',str(seconds),'-movflags','+faststart',str(output)],check=True)
     report={**schedule,'file':str(output),'master_sha256':digest(output),
-            'input_visual_sha256':digest(movie),'width':width,'height':height,
+            'input_visual_sha256':input_hash,'width':width,'height':height,
             'mouse_hover_click':True,'bell_sound':True,
-            'mobile_audio_instruction':'Keep original audio enabled; attach official Shorts library music separately'}
+            'source_audio_preserved':bool(preserve_source_audio),
+            'source_audio_sha256':input_hash if preserve_source_audio else None,
+            'mobile_audio_instruction':('Original devotional soundtrack and local bell are embedded; do not replace audio'
+                if preserve_source_audio else
+                'Keep original audio enabled; attach official Shorts library music separately')}
     write(output.with_suffix('.subscribe.json'),report)
     write(root/'qa/short-subscribe-overlay-report.json',report)
+    return report
+
+
+def apply_original_short(root, movie, *, seconds=None) -> dict:
+    """Finish a canonical original-song Short once, retaining its music.
+
+    A hash-bound receipt makes a resumed call a no-op. A newly rendered source
+    at the same path must receive a fresh card, rather than inheriting stale QA.
+    Library clip callers continue using the bell-only ``apply_short`` default.
+    """
+    movie=Path(movie)
+    receipt=movie.with_suffix('.subscribe.json')
+    if receipt.exists():
+        saved=read(receipt)
+        if (saved.get('master_sha256')==digest(movie)
+                and saved.get('policy')==SHORT_POLICY
+                and saved.get('source_audio_preserved') is True
+                and saved.get('mouse_hover_click') is True
+                and saved.get('bell_sound') is True):
+            return {**saved,'reused':True}
+    report=apply_short(root,movie,seconds=seconds,preserve_source_audio=True)
+    Path(report['file']).replace(movie)
+    report={**report,'file':str(movie),'master_sha256':digest(movie),'reused':False}
+    write(receipt,report)
+    write(Path(root)/'qa'/f'{movie.stem}-subscribe-overlay-report.json',report)
     return report

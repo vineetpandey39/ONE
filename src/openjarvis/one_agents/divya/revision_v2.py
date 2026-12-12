@@ -277,6 +277,11 @@ def main():
             fade_seconds=min(.65,tail)
             af+=f',afade=t=out:st={duration-fade_seconds}:d={fade_seconds}'
         _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(start),'-i',str(root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
+        # Original songs keep their vocals and music under the shared cursor,
+        # subscribe button and bell; the library workflow's SFX-only path is
+        # deliberately separate.
+        from .subscribe_cta import apply_original_short
+        apply_original_short(root,dest,seconds=duration)
         outputs.append(dest)
     reports=[]
     for p in outputs:
