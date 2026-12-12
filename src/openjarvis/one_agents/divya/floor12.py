@@ -38,7 +38,7 @@ def _run_local(job):
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
     allowed['echo'].add('library_seo_verify')
     allowed['echo'].update({'meta_crosspost_daily','meta_crosspost_status'})
-    allowed['raag'].update({'lyric_audit','songwriting_audit','music_compose'})
+    allowed['raag'].update({'lyric_audit','songwriting_audit','music_compose','music_plan','music_pilot'})
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
     journal=Journal(root)
@@ -127,6 +127,12 @@ def _run_local(job):
             from .songwriting import audit
             mission=read(root/'mission.json')
             result=audit(root,mission)
+        elif action=='music_plan':
+            from .music_plan import prepare
+            result=prepare(root,kind=payload.get('plan_kind','full'))
+        elif action=='music_pilot':
+            from .music_pilot import compose
+            result=compose(root,read(root/'config.json'),read(root/'mission.json'))
         elif action=='music_compose':
             from .providers import compose
             mission=read(root/'mission.json');config=read(root/'config.json')
@@ -290,7 +296,7 @@ def head_job(job,enqueue):
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
     seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
-                  'lyric_audit':'raag','music_compose':'raag','publisher_preflight':'echo','analytics':'echo',
+                  'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
                   'finish_pipeline':'raag','thumbnail_art':'alankaar','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
                   'package_pipeline':'alankaar'}.get(action)

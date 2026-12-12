@@ -98,6 +98,8 @@ def approved_music_budget(mission, review):
             'estimated_usd':estimate, 'maximum_usd':maximum}
 
 def compose(root, config, mission):
+    if mission.get('production_mode')=='DRAFT_NOT_COMMISSIONED':
+        raise Blocked('Full song is a review draft; full-generation authorization is still missing')
     """Exactly one approved billable attempt. Unknown outcomes require reconciliation."""
     if mission.get('music_architecture')=='stored_base_conditioning_v1':
         from .conditioned_music import compose as conditioned_compose
