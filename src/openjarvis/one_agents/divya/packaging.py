@@ -78,6 +78,13 @@ def _short_hook(root,m,number):
             if hooks:return re.sub(r'\s+',' ',str(hooks[0]['text'])).strip()
             inside=[c for c in cues if float(c['start'])>=float(cut['start'])-0.05 and float(c['start'])<float(cut['end'])]
             if inside:return _clean_hook(min(inside,key=lambda c:float(c['start']))['text'])
+    brief_path=root/'review-package/thumbnail-brief.json'
+    if brief_path.exists():
+        hooks=read(brief_path).get('hooks') or []
+        if len(hooks)>=number:
+            text=re.sub(r'\s+',' ',str(hooks[number-1])).strip()
+            if 1<=len(text.split())<=4 and not re.search(r'\bpart\s*\d+\b',text,re.I):
+                return text
     lyrics=m.get('lyrics') or []
     if lyrics:return _clean_hook(lyrics[min(number-1,len(lyrics)-1)])
     return _clean_hook(m.get('display_title') or m['title'].split('|',1)[0])
