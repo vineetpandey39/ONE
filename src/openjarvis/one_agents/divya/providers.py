@@ -99,6 +99,9 @@ def approved_music_budget(mission, review):
 
 def compose(root, config, mission):
     """Exactly one approved billable attempt. Unknown outcomes require reconciliation."""
+    if mission.get('music_architecture')=='stored_base_conditioning_v1':
+        from .conditioned_music import compose as conditioned_compose
+        return conditioned_compose(root,config,mission)
     root = Path(root)
     payload = music_payload(mission)
     review = require_review(root, 'music-spend-and-rights', payload)

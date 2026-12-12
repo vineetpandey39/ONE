@@ -37,7 +37,7 @@ def _run_local(job):
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
     allowed['echo'].add('library_seo_verify')
     allowed['echo'].update({'meta_crosspost_daily','meta_crosspost_status'})
-    allowed['raag'].update({'lyric_audit','songwriting_audit'})
+    allowed['raag'].update({'lyric_audit','songwriting_audit','music_compose'})
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
     journal=Journal(root)
@@ -126,6 +126,11 @@ def _run_local(job):
             from .songwriting import audit
             mission=read(root/'mission.json')
             result=audit(root,mission)
+        elif action=='music_compose':
+            from .providers import compose
+            mission=read(root/'mission.json');config=read(root/'config.json')
+            result=journal.stage('MUSIC_COMPOSITION',{'request':digest(root/'review-package/music-request.json')},
+                                 lambda:compose(root,config,mission))
         elif action=='audio_audit':
             from .render import _probe
             from .core import selected_music
@@ -154,7 +159,9 @@ def _run_local(job):
                     raise Blocked('Render missing, changed, outside mission, or QA failed')
             result={'status':'REVIEW_READY','files':[i['path'] for i in qa['outputs']], 'pronunciation_review':qa.get('listening_review'),'qa':str(root/'edit/unbranded/qa.json')}
         did_publish=bool(result.get('published')) if action=='meta_crosspost_daily' else False
-        result.update(agent=agent.upper(),brand=BRAND,channel_id=CHANNEL,cost_usd=0,additional_music_credits=0,published=did_publish)
+        result.setdefault('cost_usd',0)
+        result.setdefault('additional_music_credits',0)
+        result.update(agent=agent.upper(),brand=BRAND,channel_id=CHANNEL,published=did_publish)
         write(root/f'runtime/floor12-{agent}-{action}.json',result)
         return result
 
@@ -281,7 +288,7 @@ def head_job(job,enqueue):
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
     seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
-                  'lyric_audit':'raag','publisher_preflight':'echo','analytics':'echo',
+                  'lyric_audit':'raag','music_compose':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
                   'finish_pipeline':'raag','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
                   'package_pipeline':'alankaar'}.get(action)
