@@ -5,6 +5,7 @@ commission are covered. Unexpected worker failures and other brands retain
 the governor's normal repair path.
 """
 import json
+import hashlib
 from pathlib import Path
 
 BRAND='shloka_by_shloka'
@@ -32,7 +33,7 @@ def disposition(item, root):
         try:enabled=json.loads(path.read_text(encoding='utf-8')).get('enabled')
         except (OSError,ValueError):return None
         if enabled is False:
-            return {'state':'blocked','reason':'Local prerequisite hold: Shloka production policy is disabled; owner/host readiness change required, no AI retry.'}
+            return {'state':'blocked','watch_paths':[str(path)],'reason':'Local prerequisite hold: Shloka production policy is disabled; owner/host readiness change required, no AI retry.'}
         return None
     if task.get('execution_lane')!=LANE or task.get('action') not in {'meta_crosspost_daily','meta_crosspost_status'}:
         return None
@@ -52,7 +53,11 @@ def hold(db,item,root):
     db.execute('UPDATE obligations SET state=?,reason=? WHERE key=?',
                (decision['state'],decision['reason'],item['key']))
     prior=db.execute('SELECT tier,rounds FROM repair_gates WHERE key=?',(item['key'],)).fetchone()
+    watched={}
+    for raw in decision.get('watch_paths',[]):
+        path=Path(raw)
+        watched[str(path.resolve())]=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else 'missing'
     db.execute('INSERT OR REPLACE INTO repair_gates VALUES(?,?,?,?,?,?,?)',
         (item['key'],item['fingerprint'],'hold',prior['tier'] if prior else 'light',
-         prior['rounds'] if prior else 0,'{}',decision['reason']))
+         prior['rounds'] if prior else 0,json.dumps(watched),decision['reason']))
     return True
