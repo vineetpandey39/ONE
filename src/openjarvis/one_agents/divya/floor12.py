@@ -155,6 +155,8 @@ def _run_local(job):
             if action=='proof':cmd.append('--proof')
             if action=='render_review':cmd.append('--review-export')
             if action=='reframe_shorts':cmd.append('--shorts-only')
+            if action=='reframe_shorts' and payload.get('private_review_only') is True:
+                cmd.append('--review-export')
             log=root/'runtime/floor12-render.log';log.parent.mkdir(exist_ok=True)
             with log.open('a',encoding='utf-8') as stream:
                 subprocess.run(cmd,stdout=stream,stderr=stream,check=True)

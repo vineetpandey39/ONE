@@ -29,6 +29,13 @@ class Revision(Motion):
             self.atlas[item['text']]=tile
         super().__init__(root,self.mission,read(root/'edit/v2/caption-cues.json'))
         self.portrait_scenes=self.mission['scenes']
+        self.portrait_follow={}
+        follow_path=root/'reviews/portrait-framing.json'
+        if follow_path.exists():
+            for item in read(follow_path).get('images',[]):
+                path=root/item['image']
+                if item.get('image_sha256')==digest(path):
+                    self.portrait_follow[item['image']]=item.get('head_bounds')
         self.profile=read(root/'edit/v2/editorial-profile.json') if (root/'edit/v2/editorial-profile.json').exists() else None
         if root.name!='shiva-pilot' and not self.profile:
             from .core import Blocked
@@ -60,6 +67,15 @@ class Revision(Motion):
         self.smallgray=np.zeros((270,480),np.float32)
 
     def camera(self,index,t):
+        if getattr(self,'_portrait_follow_active',False):
+            from .portrait_follow import tracked_camera
+            scene=self.portrait_scenes[self.order[index]]
+            preserve=bool(self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame')
+            source=tracked_camera(self.images[self.order[index]],self.portrait_follow.get(scene['image']),
+                                  *self.bounds[index:index+2],t,index,preserve=preserve)
+            # Both sides of a dissolve are independently centered. Interpolating
+            # landscape crop centers between shots clips both faces mid-change.
+            return cv2.resize(source,(W,H),interpolation=cv2.INTER_LINEAR)
         if self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame':
             return self.images[self.order[index]].copy()
         if not self.profile and self.order[index]==6:
@@ -146,19 +162,12 @@ class Revision(Motion):
         return frame
 
     def portrait(self,t):
-        frame=self.frame(t,False)
-        scenes=self.portrait_scenes
-        idx=min(np.searchsorted(self.bounds,t,side='right')-1,len(self.order)-1)
-        def focal(shot):
-            asset=self.order[shot]
-            return float(scenes[asset].get('portrait_focus_x',.5)) if asset<len(scenes) else .5
-        focus=focal(idx)
-        if idx and t-self.bounds[idx]<1.2:
-            u=(t-self.bounds[idx])/1.2;u=u*u*(3-2*u)
-            prior=focal(idx-1)
-            focus=prior*(1-u)+focus*u
-        left=int(np.clip(W*focus-304,0,W-608))
-        frame=cv2.resize(frame[:,left:left+608],(1080,1920),interpolation=cv2.INTER_LANCZOS4)
+        self._portrait_follow_active=True
+        try:
+            frame=self.frame(t,False)
+        finally:
+            self._portrait_follow_active=False
+        frame=cv2.resize(frame,(1080,1920),interpolation=cv2.INTER_LANCZOS4)
         # Shaped glyphs float over artwork, above app controls, without a black panel.
         current=next((c for c in self.cues if c['start']<=t<c['end']),None)
         if current:

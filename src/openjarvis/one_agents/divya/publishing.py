@@ -103,6 +103,32 @@ def require_continuous_lyrics_release(root):
             'lyrics_sha256':binding['lyrics_sha256']}
 
 
+def require_private_review_source(root):
+    """Permit Studio review of an exact owner-selected take, never public release."""
+    root=Path(root)
+    qa_path=root/'edit/unbranded/qa.json'
+    qa=read(qa_path) if qa_path.is_file() else {}
+    if qa.get('review_export') is not True:
+        return require_continuous_lyrics_release(root)
+    receipt=read(root/'runtime/music-request.json')
+    audio=selected_music(root)
+    if (receipt.get('provider')!='Suno' or receipt.get('status')!='COMPLETE'
+            or receipt.get('operation')!='reuse_owner_selected_existing_song'
+            or receipt.get('owner_listening_approved') is not True
+            or receipt.get('audio_sha256')!=digest(audio)
+            or receipt.get('parts') or receipt.get('assembled_from_parts')):
+        raise Blocked('Private review requires the exact owner-selected continuous Suno take')
+    manifest=read(root/'edit/unbranded/scene-manifest.json')
+    if manifest.get('source_music')!=digest(audio):
+        raise Blocked('Private review render source differs from the chosen recording')
+    for item in qa.get('outputs',[]):
+        if item.get('full_decode')!='PASS' or digest(Path(item['path']))!=item.get('sha256'):
+            raise Blocked('Private review export changed after decode QA')
+    if len(qa.get('outputs',[]))!=3 or qa.get('public_release_allowed') is not False:
+        raise Blocked('Private review requires three sealed exports and a public hold')
+    return {'status':'PRIVATE_REVIEW_ONLY','audio_sha256':digest(audio),'public_release_allowed':False}
+
+
 def upload_private(root, *, private_upload_authorized=False):
     """Upload the long video and two Shorts as PRIVATE, with resumable receipts.
 
@@ -115,7 +141,7 @@ def upload_private(root, *, private_upload_authorized=False):
         raise Blocked('Explicit private upload authorization is required')
     from .release_quality import require_no_hold
     require_no_hold(root)
-    require_continuous_lyrics_release(root)
+    require_private_review_source(root)
     package=read(root/'publishing/package.json')
     if package.get('privacy')!='private' or package.get('published') is not False:
         raise Blocked('Package is not locked to private review')
