@@ -303,6 +303,18 @@ def main():
             fade_seconds=min(.65,tail)
             af+=f',afade=t=out:st={duration-fade_seconds}:d={fade_seconds}'
         _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(start),'-i',str(root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
+        # Keep a clean original-audio social master BEFORE YouTube's subscribe
+        # treatment. Meta delivery must never remove/replace the song merely
+        # because a YouTube CTA needs different platform packaging.
+        if motion.mission.get('composition_type')=='original_bhajan':
+            import shutil
+            social=root/'edit/meta-original';social.mkdir(parents=True,exist_ok=True)
+            clean=social/f'reel-{short_number}.mp4';shutil.copy2(dest,clean)
+            write(social/f'clean-master-{short_number}.json',{
+                'media_sha256':digest(clean),'contains_youtube_subscribe':False,
+                'contains_youtube_library_audio':False,'platform_watermark_free':True,
+                'source_audio_sha256':digest(music),'source_cut':short,
+                'original_audio_preserved':True,'source':'canonical pre-CTA encoder output'})
         # Original songs keep their vocals and music under the shared cursor,
         # subscribe button and bell; the library workflow's SFX-only path is
         # deliberately separate.
