@@ -70,6 +70,8 @@ def scripture(root, mission):
     return {'files':[str(root/'reviews/lyrics.json')]}
 
 def images(root, config, mission, limit=None):
+    from .visual_freshness import audit as visual_freshness
+    visual_freshness(root,mission)
     files=[]
     scenes=mission['scenes'][:limit] if limit else mission['scenes']
     reference=None

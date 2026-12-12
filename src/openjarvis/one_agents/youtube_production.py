@@ -183,6 +183,8 @@ class ProductionServices:
 
     def narration(self, texts: list[str], *, rate: int = -1, cloud_adapter: Adapter | None = None) -> dict:
         """Explicit voice policy; an original channel cannot inherit the host clone."""
+        if self.context.channel.narration_backend=='suno':
+            raise ValueError('Suno songs require the DIVYA music worker; TTS narration is not sung music')
         if self.context.channel.narration_backend.startswith("windows_"):
             if cloud_adapter is not None:
                 raise ValueError("Local voice profiles cannot use a cloud narration adapter")

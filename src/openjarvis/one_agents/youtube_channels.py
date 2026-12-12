@@ -39,7 +39,7 @@ class ChannelProfile:
             raise ValueError("Channel name, topic and audience are required")
         if self.thumbnail_mode not in {"original", "portrait"}:
             raise ValueError("Unknown thumbnail mode")
-        if self.narration_backend not in {"windows_sapi", "windows_onecore", "elevenlabs"}:
+        if self.narration_backend not in {"windows_sapi", "windows_onecore", "elevenlabs", "suno"}:
             raise ValueError("Unknown narration backend")
         if self.narration_backend.startswith("windows_") and not self.voice_name.strip():
             raise ValueError("Local narration requires an explicit installed voice")
@@ -93,7 +93,7 @@ SHLOKA_BY_SHLOKA = ChannelProfile(
     audience="Hindi-speaking devotional listeners seeking prayer, meditation and peaceful bhajans",
     subscribe_url="https://www.youtube.com/@shlokabyshloka?sub_confirmation=1",
     category_id="10", metadata_language="hi", default_audio_language="hi",
-    thumbnail_mode="original", narration_backend="elevenlabs", voice_name="",
+    thumbnail_mode="original", narration_backend="suno", voice_name="",
     source_note=("This is an original devotional composition, not a scripture quotation. "
                  "Hindi lyrics and pronunciation require human review before release."),
     share_note="इस भजन को उस व्यक्ति के साथ साझा करें जिसे आज शांति और प्रार्थना की आवश्यकता है।",

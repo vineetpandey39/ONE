@@ -180,12 +180,14 @@ def _ares_long_form(root,m,brief):
             'source_note':source_note,
             'original_footage_required':False,'thumbnail_style':'story-first golden-blue devotional cinematic'}
     master=root/'edit/unbranded/master.mp4'
-    llm=None if m.get('seo_model')=='deterministic_test' else youtube_seo.ollama_json
+    llm=None if m.get('seo_model') in {'deterministic_test','reviewed_brief'} else youtube_seo.ollama_json
     package=youtube_seo.build_package(record,master=master,plan_path=root/'mission.json',
                                       channel=SHLOKA_BY_SHLOKA,llm=llm)
     package=thumbnail_bible.apply_to_package(package,m,brief)
     package['tags']=_topic_safe_tags(m,brief,list(package.get('tags') or []))
     description=str(package.get('description') or '')
+    if brief.get('reviewed_description'):
+        description=str(brief['reviewed_description'])
     deity_repairs={
         'vishnu': [('राम भक्ति','विष्णु भक्ति'),('Ram devotional','Vishnu devotional'),
                    ('Original devotional text reviewed for pronunciation',
