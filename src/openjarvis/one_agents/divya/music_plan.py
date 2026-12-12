@@ -2,10 +2,18 @@
 
 This module can call only /music/plan. A valid plan never authorizes audio.
 """
-import re,time,unicodedata
+import copy,re,time,unicodedata
 from .core import Blocked,read,write,digest,fingerprint
 
 KINDS={'full','pilot'}
+
+def pilot_payload(plan):
+    cleaned=copy.deepcopy(plan)
+    for chunk in cleaned.get('chunks',[]):
+        for key in ('conditioning_ref','condition_strength'):
+            if key in chunk and chunk[key] is None:chunk.pop(key)
+    return {'model_id':'music_v2_5','composition_plan':cleaned,
+            'store_for_inpainting':True,'seed':12122028}
 
 def lyric_lines(plan):
     lines=[]
@@ -79,8 +87,7 @@ def prepare(root,*,kind='full',http_factory=None):
             plan_sha256=digest(plan_path),audit=audit,finished_at=time.time())
         if audit['ok'] and kind=='pilot':
             output=root/'review-package/pilot-music-request.json'
-            write(output,{'model_id':'music_v2_5','composition_plan':plan,
-                          'store_for_inpainting':True,'seed':12122028})
+            write(output,pilot_payload(plan))
         write(receipt_path,receipt)
         return {**receipt,'new_provider_calls':1,'files':[str(plan_path),str(audit_path),str(receipt_path)]}
     except Blocked:raise
