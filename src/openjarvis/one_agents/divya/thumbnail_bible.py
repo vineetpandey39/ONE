@@ -21,7 +21,8 @@ COMPOSITION_DIRECTION={
 }
 
 def choose_composition(recent):
-    return next((family for family in COMPOSITION_FAMILIES if family not in list(recent)[:2]),COMPOSITION_FAMILIES[0])
+    avoid=tuple(recent)[:2]
+    return next((family for family in COMPOSITION_FAMILIES if family not in avoid),COMPOSITION_FAMILIES[0])
 
 _GENERIC_PROP = re.compile(
     r"\b(?:calculators?|receipt|price\s+(?:stickers?|badges?|tags?)|currency\s+(?:collage|montage)|"

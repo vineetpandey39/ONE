@@ -333,7 +333,7 @@ def thumbnail_art(root):
                 try:
                     old=read(brief_path);binding=read(folder/'channel-binding.json')
                     if binding.get('channel_id')!=m['channel_id']:continue
-                    history.append((receipt.stat().st_mtime,old.get('composition_family','legacy_portrait')))
+                    history.append((receipt.stat().st_mtime,old.get('composition_family') or 'legacy_portrait'))
                 except (OSError,ValueError,KeyError):continue
             history.sort(reverse=True)
             b['composition_family']=thumbnail_bible.choose_composition([family for _,family in history])
