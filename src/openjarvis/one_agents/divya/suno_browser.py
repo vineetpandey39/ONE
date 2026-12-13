@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import re,time
 from .core import Blocked,read,write,fingerprint,require_review,digest
+from . import suno_quota
 from .suno_music import request,SETTINGS
 
 SELECTOR_VERSION='suno-composer-2026-12-13-v1'
@@ -89,6 +90,10 @@ def _download_versions(page,root,*,reconcile=False):
         page.on('download',listener)
         try:
             download.wait_for(state='visible',timeout=10000)
+            try:
+                suno_quota.reserve('shloka',create['song_urls'],url)
+            except ValueError as exc:
+                raise Blocked(str(exc)) from exc
             download.click()
             page.wait_for_timeout(1000)
             if not transfers:
@@ -134,6 +139,7 @@ def _download_versions(page,root,*,reconcile=False):
                     unlock.click()
                 transfers.append(transfer.value)
         except Exception as exc:
+            if isinstance(exc, Blocked):raise
             write(root/'runtime/suno-download-menu.json',{'song_url':url,'error':str(exc),'body':page.locator('body').inner_text()[-15000:],
                 'controls':page.locator('[role="menuitem"],button').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),text:e.innerText,aria:e.getAttribute('aria-label'),popup:e.getAttribute('aria-haspopup')}))''')})
             page.keyboard.press('Escape')
@@ -148,6 +154,7 @@ def _download_versions(page,root,*,reconcile=False):
         pending=audio.with_suffix('.mp3.pending');file.save_as(str(pending))
         if pending.stat().st_size<1000:raise Blocked('Downloaded audio is empty')
         pending.replace(audio)
+        suno_quota.complete(url,audio)
         manifest['versions'].append({'song_id':song_id,'song_url':url,'path':str(audio),'sha256':digest(audio),
             'suggested_filename':file.suggested_filename,'method':'official Suno menu MP3 download',
             'request_sha256':create['request_sha256']})
