@@ -2,6 +2,70 @@
 from pathlib import Path
 from .core import read,write,digest,Blocked
 
+def apply_portrait_review(root,payload):
+    import shutil
+    root=Path(root);m=read(root/'mission.json');rows=payload.get('annotations',[])
+    if payload.get('reviewer')!='Codex agent visual inspection' or len(rows)!=len(m['scenes']):
+        raise Blocked('Complete source-bound visual annotations required')
+    by_image={row['image']:row for row in rows}
+    if len(by_image)!=len(rows):raise Blocked('Duplicate visual annotation')
+    from .portrait_follow import camera_bounds
+    for scene in m['scenes']:
+        row=by_image.get(scene['image'])
+        if not row or row['image_sha256']!=digest(root/scene['image']):raise Blocked('Framing review source changed')
+        camera_bounds(row['head_bounds'],1920,1080,0,7,0,0,preserve=True)
+        scene['portrait_preserve_full_frame']=row.get('preserve_full_frame') is True
+    archive=root/'edit/revisions/before-deity-follow-v2';archive.mkdir(parents=True,exist_ok=True)
+    for name in ('short-01-v2.mp4','short-02-v2.mp4','part-1.mp4','part-2.mp4','qa.json'):
+        source=root/'edit/unbranded'/name
+        if source.exists() and not (archive/name).exists():shutil.copy2(source,archive/name)
+    write(root/'runtime/production-ready.json',{'status':'CORRECTING_SHORT_FRAMING','public_release_authorized':False})
+    write(root/'reviews/portrait-framing.json',{'reviewer':payload['reviewer'],'images':rows,
+        'source_crown_limitations':'Some finials touch/cross source top edge; no missing pixels claimed restored',
+        'scope':'Head tracking annotations, not certification of hidden fingers or limbs'})
+    write(root/'mission.json',m)
+    return {'status':'FRAMING_ANNOTATED','images':len(rows),'source_images_modified':False}
+
+def finalize_metadata(root):
+    root=Path(root);m=read(root/'mission.json');seo=read(root/'publishing/seo.json')
+    if m.get('deity')!='Surya' or m.get('composition_type')!='original_bhajan':
+        raise Blocked('This editorial package is for the approved original Surya bhajan')
+    seo['title']='नई सुबह नई आस ☀️ | हे सूर्यदेव किरणें बरसाओ | Surya Bhajan'
+    cursor=0;chapters=[]
+    for section in m['sections']:
+        minutes=int(cursor)//60;seconds=int(cursor)%60
+        chapters.append(f"{minutes}:{seconds:02d} {section['name']}")
+        cursor+=float(section['duration'])
+    seo['description']=(
+        'नई सुबह, नई आस — “हे सूर्यदेव, किरणें बरसाओ” एक मौलिक हिंदी सूर्य भजन है। '
+        'धीमे सुरों में सूर्यदेव की प्रार्थना के साथ धीरज, सच्चे कर्म, सेवा और आभार का भाव सुनें।\n\n'
+        'रविवार की सुबह, अपनी दैनिक प्रार्थना या शांत समय में इस Surya Bhajan के साथ जुड़ें।\n\n'
+        'हे सूर्यदेव, किरणें बरसाओ।\nसोए मन में आस जगाओ।\n'
+        'हर सुबह तुम्हारा ध्यान धरें।\nसच्चे मन से हम काम करें।\n\n'
+        'समय के अनुसार भजन\n'+'\n'.join(chapters)+'\n\n'
+        'मौलिक हिंदी भक्ति-गीत। प्रस्तुति: Shloka By Shloka।\n\n'
+        'आपके मन को कौन-सी पंक्ति छू गई? कमेंट में बताइए।\n'
+        'Shloka By Shloka से जुड़ें: https://www.youtube.com/@shlokabyshloka?sub_confirmation=1\n\n'
+        '#SuryaBhajan #रविवारभजन #ShlokaByShloka')
+    tags=['Surya Bhajan','सूर्य भजन','रविवार भजन','Surya Dev Bhajan','सूर्य देव भजन',
+        'हे सूर्यदेव किरणें बरसाओ','नई सुबह नई आस','Hindi Surya Bhajan','Sunday bhajan',
+        'morning bhajan','सुबह का भजन','हिंदी भजन','devotional song','bhakti songs','Shloka By Shloka','shlokabyshloka']
+    seo['tags']=tags;seo['tag_characters']=len(','.join(tags))
+    plan=read(root/'edit/v2/vocals-first-plan.json')
+    for item,cut in zip(seo['shorts'],plan['shorts']):
+        hook=cut['hook_overlays'][0]['text']
+        item['title']=f'{hook} ☀️ | Surya Bhajan #Shorts'
+        item['description']=(f'{hook}\n\n“हे सूर्यदेव, किरणें बरसाओ” — हमारे मौलिक हिंदी सूर्य भजन का अंश। '
+            'इस प्रार्थना में धीरज, सेवा, सच्चे कर्म और हर नई सुबह की आशा का भाव है।\n\n'
+            'पूरा भजन: https://www.youtube.com/@shlokabyshloka/videos\n'
+            'आपको कौन-सी पंक्ति पसंद आई? कमेंट में बताइए।\n\n'
+            '#SuryaBhajan #Bhakti #Shorts')
+        item['tags']=[hook,'Surya Bhajan shorts','सूर्य भजन shorts','Sunday devotional shorts','Shloka By Shloka']
+        item['privacy']='private'
+    seo['editorial_review']='Source-grounded description; no guaranteed benefits or internal QA notes'
+    write(root/'publishing/seo.json',seo)
+    return {'status':'REVIEW_READY','files':[str(root/'publishing/seo.json')],'published':False}
+
 def prepare(root):
     from .editorial import prepare as editorial
     from .scene_overlays import spec,scene_context

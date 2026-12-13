@@ -72,7 +72,11 @@ class Revision(Motion):
         if getattr(self,'_portrait_follow_active',False):
             from .portrait_follow import tracked_camera
             scene=self.portrait_scenes[self.order[index]]
-            preserve=bool(self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame')
+            preserve=bool(scene.get('portrait_preserve_full_frame') or
+                (self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame'))
+            if preserve:
+                from .portrait_follow import follow
+                return cv2.resize(follow(self.images[self.order[index]],None),(W,H),interpolation=cv2.INTER_LINEAR)
             source=tracked_camera(self.images[self.order[index]],self.portrait_follow.get(scene['image']),
                                   *self.bounds[index:index+2],t,index,preserve=preserve)
             # Both sides of a dissolve are independently centered. Interpolating

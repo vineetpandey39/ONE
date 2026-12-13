@@ -11,6 +11,7 @@ HOOK_RULES = (
     (('साहस','भय','डर','निर्भय'), ('साहस कैसे जागे?', 'मन का साहस जगाएँ')),
     (('सेवा','समर्पण'), ('भक्ति का असली बल?', 'सेवा का भाव जगाएँ')),
     (('भोर','शुभ कर्म'), ('दिन शुभ कैसे बने?', 'उत्तर अगली पंक्ति में')),
+    (('आस','सुबह','किरण'), ('मन में आस कैसे जागे?', 'सुबह की यह प्रार्थना सुनें')),
     (('मंगल के दाता','प्रथम पुकार'), ('हर शुरुआत शुभ कैसे हो?', 'गणपति का संदेश सुनें')),
     (('विघ्न',), ('विघ्न कैसे दूर हों?', 'उत्तर अगली पंक्ति में')),
     (('संकट',), ('संकट कैसे दूर हों?', 'उत्तर अगली पंक्ति में')),
@@ -88,7 +89,7 @@ def _same_lyrics(first, second):
     return not first or not second or len(first & second)/min(len(first),len(second))>=0.8
 
 
-def select_cuts(cues, beats, duration, count=2):
+def select_cuts(cues, beats, duration, count=2, sections=None):
     if not cues or not beats:
         raise Blocked('Measured sung cues and beat map required')
     if any(not math.isfinite(float(c[k])) for c in cues for k in ('start','end')):
@@ -96,15 +97,25 @@ def select_cuts(cues, beats, duration, count=2):
     if any(c['end']<=c['start'] for c in cues) or any(a['end']>b['start'] for a,b in zip(cues,cues[1:])):
         raise Blocked('Cues must be ordered and non-overlapping')
     beats=sorted(set(float(b) for b in beats if math.isfinite(float(b)) and 0<=b<=duration))
+    section_starts=section_ends=None
+    if sections:
+        if [line for s in sections for line in s.get('lines',[])] != [c['text'] for c in cues]:
+            raise Blocked('Complete-section Shorts require measured cues for every authored line in order')
+        section_starts=set();section_ends=set();cursor=0
+        for section in sections:
+            if not section.get('lines'):continue
+            section_starts.add(cursor);cursor+=len(section['lines']);section_ends.add(cursor-1)
     candidates=[]
     for i,first in enumerate(cues):
+        if section_starts is not None and i not in section_starts:continue
         # Never start halfway through a sentence merely because a caption changed.
         if i and not cues[i-1]['text'].rstrip().endswith(('।','॥','.','!','?')):
             continue
         starts=[b for b in beats if first['start']-1<=b<=first['start']]
         if not starts:continue
         start=max(starts)
-        for last in cues[i:]:
+        for j,last in enumerate(cues[i:],i):
+            if section_ends is not None and j not in section_ends:continue
             ends=[b for b in beats if last['end']<=b<=last['end']+1]
             if not ends:continue
             cut={'start':start,'end':min(ends)}
@@ -131,7 +142,9 @@ def select_cuts(cues, beats, duration, count=2):
     result=[]
     for i,cut in enumerate(sorted(chosen,key=lambda c:c['start']),1):
         item=dict(cut,id=f'short-{i:02}',
-                  rationale='Distinct lyric sets, complete sung sentences, vocal entry under one second, measured beats')
+                  rationale=('Distinct lyric sets, complete lyrical sections, measured beats' if sections else
+                             'Distinct lyric sets, complete sung sentences, vocal entry under one second, measured beats'))
+        if sections:item['complete_lyrical_sections']=True
         item['hook_overlays']=retention_hook_copy(item,cues)
         validate_retention_hooks(item)
         result.append(item)
@@ -146,7 +159,8 @@ def plan(root):
     if beatmap.get('source_sha256')!=digest(audio):
         raise Blocked('Beat map belongs to different audio')
     duration=float(_probe(audio)['format']['duration'])
-    shorts=select_cuts(cues,beatmap['beats'],duration)
+    mission=read(root/'mission.json')
+    shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'))
     result={**beatmap,'shorts':shorts,'shorts_policy':POLICY,'cue_sha256':digest(root/'edit/v2/caption-cues.json')}
     # Separate proposal: preserve published pilot source and its historic receipts.
     write(root/'edit/v2/vocals-first-plan.json',result)
