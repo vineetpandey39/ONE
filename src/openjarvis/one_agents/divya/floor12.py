@@ -189,6 +189,10 @@ def bound_payload(job):
     if not payload.get('root'):
         raise ValueError('Explicit mission root required')
     root=Path(payload['root']).resolve()
+    if payload.get('action')=='manual_daily_prepare':
+        from .manual_commission import validate_scope
+        validate_scope(payload)
+        return {**payload,'root':str(root),'mission_id':root.name,'channel_id':CHANNEL}
     mission=read(root/'mission.json')
     binding=read(root/'channel-binding.json')
     if binding.get('brand')!=BRAND or binding.get('channel_id')!=CHANNEL:
@@ -299,6 +303,13 @@ def run_job(job):
 
 def head_job(job,enqueue):
     raw=json.loads(job.get('task') or '{}')
+    if raw.get('brand')==BRAND and raw.get('action')=='manual_daily_prepare':
+        from .manual_commission import prepare
+        result=prepare(raw)
+        payload=bound_payload({**job,'task':json.dumps({**raw,'action':'songwriting_audit'})})
+        follow=handoff(job,payload,'raag',enqueue)
+        return {'agent':'HELIOS','brand':BRAND,'mission_id':result['mission_id'],
+                'draft':result,'handed_to':{'agent':'RAAG','job_id':follow['id']},'published':False}
     if raw.get('brand')==BRAND and raw.get('action')=='daily_commission':
         from .autonomy import commission_daily
         return commission_daily(job,enqueue)
