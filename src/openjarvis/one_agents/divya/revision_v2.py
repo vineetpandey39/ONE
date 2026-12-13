@@ -242,9 +242,12 @@ def main():
         from .core import selected_music,Blocked
         receipt=read(root/'runtime/music-request.json')
         if (receipt.get('provider')!='Suno' or receipt.get('owner_listening_approved') is not True
-                or receipt.get('operation')!='reuse_owner_selected_existing_song'
+                or receipt.get('operation') not in {'reuse_owner_selected_existing_song','generated_owner_approved_song'}
                 or receipt.get('audio_sha256')!=digest(selected_music(root))):
             raise Blocked('Review export requires the exact owner-selected Suno recording')
+        if receipt.get('operation')=='generated_owner_approved_song':
+            from .release_quality import require_music_content_review
+            require_music_content_review(root)
         write(root/'reviews/review-export.json',{'status':'PRIVATE_REVIEW_ONLY','public_release_allowed':False,
               'audio_sha256':receipt['audio_sha256'],'caption_review':'ASR_ALIGNED_NOT_LISTENING_CERTIFIED'})
     if not args.proof and not args.review_export:
@@ -288,6 +291,8 @@ def main():
         # Three YATRA-style bell-click subscribe cards on the long-form only.
         from .subscribe_cta import apply as apply_subscribe_cta
         apply_subscribe_cta(root,target,W,H,audio=root/'audio/master.wav')
+        from .subscribe_cta import apply as apply_long_subscribe
+        apply_long_subscribe(root,target,W,H)
     elif not target.exists():raise Blocked('Existing long-form required for Shorts-only correction')
     outputs=[target]
     for short_number,short in enumerate(beatmap['shorts'],1):
