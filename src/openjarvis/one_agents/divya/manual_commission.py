@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from .core import Blocked, Journal, read, write, fingerprint, STAGES
+from .core import Blocked, Journal, read, write, fingerprint, STAGES, digest
 from .songwriting import commission_fields
 from .suno_music import request
 from .worker import lyrics_binding
@@ -64,11 +64,27 @@ EXTRA_SCENES = [
 ]
 
 
-def visual_brief(root):
+def visual_brief(root, payload=None):
     """ALANKAAR seals fresh scene directions before the first image request."""
     root=Path(root);m=read(root/'mission.json')
     if m.get('deity')!='Surya':raise Blocked('Surya visual direction belongs to the Surya collection')
-    if list((root/'images-quality-v2').glob('*.png')):
+    existing=list((root/'images-quality-v2').glob('*.png'))
+    if existing:
+        if len(m['scenes'])==30 and payload and payload.get('canonical_qc'):
+            canonical=root/m['scenes'][0]['image'];qc=payload['canonical_qc']
+            if digest(canonical)!=qc.get('sha256') or qc.get('reviewer')!='Codex visual inspection':
+                raise Blocked('Canonical visual review must bind the inspected source image')
+            if not all(qc.get(k) for k in ('face_complete','two_hands','two_lotuses','no_self_worship')):
+                raise Blocked('Canonical anatomy/identity review incomplete')
+            for scene in m['scenes'][1:]:
+                if (root/scene['image']).exists():raise Blocked('Do not edit an already-generated scene prompt')
+                prefix='16:9 landscape cinematic frame, 1920x1080 composition; preserve complete deity face and crown. '
+                if not scene['prompt'].startswith(prefix):scene['prompt']=prefix+scene['prompt']
+            write(root/'mission.json',m)
+            write(root/'qa/canonical-visual-review.json',{**qc,'status':'PASS_REFERENCE',
+                'role':'Portrait canonical identity reference; future scene images landscape',
+                'feet_review':'Not visible; no claim made','new_provider_requests':0})
+            return {'status':'CANONICAL_REVIEWED','scene_count':30,'new_provider_requests':0}
         if len(m['scenes'])==30:return {'status':'EXISTING','scene_count':30}
         raise Blocked('Images already exist; do not alter their bound visual prompts')
     bible=m['visual_consistency_bible']+' Surya has one consistent clean-shaven face and red-gold royal attire; no blue patches or pasted anatomy. '

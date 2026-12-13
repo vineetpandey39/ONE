@@ -78,9 +78,9 @@ def prepare(root):
 def browser_job(root,config,mode='prepare'):
     """Hand off to the existing LAO CDP lease; no direct API/session copying."""
     root=Path(root)
-    if mode not in {'prepare','generate','status'}:raise Blocked('Unknown Suno browser mode')
+    if mode not in {'prepare','generate','status','inspect'}:raise Blocked('Unknown Suno browser mode')
     mission=read(root/'mission.json')
-    if mode!='status':
+    if mode not in {'status','inspect'}:
         if mission.get('selected_suno_song'):raise Blocked('Use the selected recording; no new Suno browser creation')
         prepare(root)
     if mode=='generate':
@@ -91,7 +91,8 @@ def browser_job(root,config,mode='prepare'):
     provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     checkpoint=root/f'runtime/providers/suno-browser-{mode}-v1.json'
     if mode=='prepare' and checkpoint.exists() and read(checkpoint).get('terminal_status')=='Failed':
-        checkpoint=checkpoint.with_name(checkpoint.stem+'-readback-recovery1.json')
+        revision=digest(Path(__file__).with_name('suno_browser.py'))[:12]
+        checkpoint=checkpoint.with_name(checkpoint.stem+'-readiness-'+revision+'.json')
     result,job_id=provider.run('SHLOKA - Suno Music '+mode,
         [{'action':'open_browser','args':{'start_url':ROUTE['start_url']}},
          {'action':'suno_music_browser','args':{'root':str(root),'mode':mode,'as':'suno'}}],{},

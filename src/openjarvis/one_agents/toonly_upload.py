@@ -120,8 +120,25 @@ def make_public(mod, access: str, video_id: str) -> dict:
     return after
 
 
+def verify_visual_review(master: Path) -> None:
+    """Require the reviewed Titli v1 master before a new upload."""
+    import subprocess
+    # Vineet approved only these two pre-benchmark S01E02 cuts on 13 December 2026.
+    legacy = {
+        "S01E02_short1_keechad_v001.mp4": "2649b614f00c785ddef100e2753697b441f21ccf8e67a1fcbc6cee6cc81ba705",
+        "S01E02_short5_jaala_v001.mp4": "fac3a176acf9bdab7e07d74b590001d47ce1238cabd2ac807cb766fa71cf6a09",
+    }
+    if master.name in legacy and _sha(master) == legacy[master.name]:
+        return
+    result = subprocess.run([sys.executable, str(HERE / "scene_review.py"), "check", str(master)],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode:
+        raise GateFailed("Titli v1 visual review required. " + (result.stderr or result.stdout).strip()[-500:])
+
+
 def check(episode: Path, variant: str) -> dict:
     g = gates(episode, variant)
+    verify_visual_review(g["master"])
     mod = uploader()
     report = mod.run(upload_package(episode, g), video=g["master"], thumbnail=g["thumbnail"],
                      synthetic="yes", execute=False)
@@ -131,6 +148,7 @@ def check(episode: Path, variant: str) -> dict:
 
 def publish(episode: Path, variant: str) -> dict:
     g = gates(episode, variant)
+    verify_visual_review(g["master"])
     mod = uploader()
     report = mod.run(upload_package(episode, g), video=g["master"], thumbnail=g["thumbnail"],
                      synthetic="yes", execute=True)
