@@ -11367,6 +11367,9 @@ def _yatra_run_tool(script: Path, args: list[str], minutes: int) -> dict[str, An
     # default (cp1252) crashed the reader thread and lost the whole output, so a
     # failing motion_v2 render left no trace of why (2026-10-06).
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    # Production media tools should not inherit TLS session-key logging from
+    # the launcher. An inaccessible key log also breaks urllib opener setup.
+    env.pop("SSLKEYLOGFILE", None)
     try:
         finished = subprocess.run(
             [sys.executable, str(script), *args],

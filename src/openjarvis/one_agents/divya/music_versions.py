@@ -28,7 +28,7 @@ def approve_selected(root,payload):
         'reviewer':'Owner','authorization_reference':payload['authorization_reference'],
         'pronunciation_verified':True,'lyrics_match_verified':True,'review_source':'Owner listened to the exact linked MP3 and accepted flagged words'})
     result=prepare(root)
-    return {**result,'status':'OWNER_APPROVED_AUDIO_PREPARED','source_sha256':row['sha256']}
+    return {**result,'status':'OWNER_APPROVED_AUDIO_PREPARED','pronunciation_review':'OWNER_APPROVED','source_sha256':row['sha256']}
 
 
 def audit_versions(root):

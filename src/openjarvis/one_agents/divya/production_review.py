@@ -6,7 +6,10 @@ def prepare(root):
     from .editorial import prepare as editorial
     from .scene_overlays import spec,scene_context
     from .suno_music import _probe_utf8
-    root=Path(root);m=read(root/'mission.json');cues=read(root/'lyrics-cues.json')
+    root=Path(root)
+    from .release_quality import require_music_content_review
+    require_music_content_review(root)
+    m=read(root/'mission.json');cues=read(root/'lyrics-cues.json')
     if len(cues)!=len(m['lyrics']):raise Blocked('Every approved sung line needs measured caption timing')
     for scene in m['scenes']:
         p=root/scene['image']
