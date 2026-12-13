@@ -308,8 +308,30 @@ def _check_browser_open_failure(api, parent, previous, payload):
         raise RuntimeError("LAO logs or artifacts do not support a pre-generation browser retry")
 
 
+def _complete_yatra_scene_checkpoint(parent, checkpoint, scene):
+    """Attach the reviewed final scene to the preserved reconciliation prefix."""
+    variables = checkpoint["vars"]
+    recovery = variables.get("__scene_plan_recovery__") or {}
+    scenes = recovery.get("scenes") or {}
+    expected = recovery.get("expected_scene_count")
+    if (parent.get("status") != "Failed"
+            or recovery.get("target") != "yatra_reconciled_scene_response"
+            or not isinstance(expected, int) or expected < 2
+            or set(scenes) != {str(i) for i in range(1, expected)}
+            or recovery.get("end_received")
+            or not variables.get("yatra_scene_response")):
+        raise RuntimeError("Expected a failed YATRA reconciliation with only its final scene missing")
+    headers = re.findall(r"(?im)^\s*scene_(\d+):", scene)
+    if (headers != [f"{expected:02d}"] or not scene.startswith(f"scene_{expected:02d}:\n")
+            or "===" in scene):
+        raise RuntimeError("Reviewed scene must contain only the missing final scene")
+    return {**checkpoint, "vars": {**variables, "__scene_plan_recovery__": {
+        **recovery, "scenes": {**scenes, str(expected): scene}, "end_received": True,
+    }}}
+
+
 def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_user_stopped=False,
-                  retry_browser_open=False):
+                  retry_browser_open=False, reviewed_final_scene=""):
     """Retry the existing LAO checkpoint once and attach ONE to its successor."""
     from openjarvis.one_agents.floor_watch import _enqueue_collection
     payload = json.loads(previous.get("task") or "{}")
@@ -320,6 +342,10 @@ def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_use
         raise RuntimeError("No external checkpoint to resume")
     api = client()
     parent = api.get(f"/jobs/{external}")
+    if reviewed_final_scene and (reviewed_conversation_url or resume_user_stopped or retry_browser_open
+                                 or previous.get("agent_id") != "fabula" or previous.get("status") != "failed"
+                                 or payload.get("brand") != "sonia_travel_vlogs" or not payload.get("rewrite_of")):
+        raise RuntimeError("Reviewed final scene requires the original failed FABULA rewrite")
     if retry_browser_open:
         if reviewed_conversation_url or resume_user_stopped:
             raise RuntimeError("Browser-open retry requires the original failed job and inputs")
@@ -343,12 +369,17 @@ def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_use
                   and j.get("status") in {"Pending", "Assigned", "Running"}]
         if active:
             raise RuntimeError("LAO production already active; recovery deferred")
+        if reviewed_final_scene:
+            checkpoint = _complete_yatra_scene_checkpoint(parent, checkpoint, reviewed_final_scene)
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.close(fd)
         except FileExistsError:
             raise RuntimeError("Earlier LAO retry outcome needs reconciliation; no duplicate POST")
-        if reviewed_conversation_url:
+        if reviewed_final_scene:
+            inputs = {**(parent.get("input_args") or {}), "__resume_checkpoint__": checkpoint}
+            successor = api.post("/jobs", {"process_id": parent["process_id"], "input_args": inputs})
+        elif reviewed_conversation_url:
             # Legacy checkpoints predate browser provenance. A human-reviewed
             # exact conversation may enrich it, never change saved vars/step.
             enriched = {**checkpoint, "browser_context": {
