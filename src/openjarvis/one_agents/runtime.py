@@ -10686,7 +10686,7 @@ def _iris_report_revenue(job: dict[str, Any], payload: dict[str, Any]) -> dict[s
         message = (
             f"Sir, {display}'s daily pulse.\n\n"
             f"Followers: {count(payload.get('followers'))}"
-            + (f" ({'+' if change >= 0 else ''}{change} since yesterday)" if isinstance(change, int) else "")
+            + (f" ({'+' if change >= 0 else ''}{change} since the last pulse)" if isinstance(change, int) else "")
             + f"\nLast 24h: reach {count(payload.get('reach_1d'))}, profile visits "
             f"{count(payload.get('profile_views_1d'))}, link taps {count(payload.get('link_taps_1d'))}\n"
             f"Bio: collab email {revenue.pulse_presence(payload.get('has_contact'))}, "
