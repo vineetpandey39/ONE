@@ -76,8 +76,8 @@ def _paid_promotion(uploader, video_id: str, *, expected_privacy: str = "private
 
 def _location_field(page):
     field = page.get_by_role("textbox", name="Video location", exact=True)
-    more = page.get_by_role("button", name=re.compile(r"^show more$", re.I))
-    more.or_(field).first.wait_for(state="visible")
+    more = page.get_by_role("button", name=re.compile(r"^show (?:advanced settings|more)$", re.I))
+    more.or_(field).filter(visible=True).first.wait_for(state="visible")
     if not field.is_visible():
         more.click()
     field.wait_for(state="visible")
