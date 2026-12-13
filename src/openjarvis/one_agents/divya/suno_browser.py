@@ -64,33 +64,55 @@ def _download_versions(page,root):
         raise Blocked('Two source-bound generated song URLs required for download')
     target=root/'runtime/suno-downloads.json'
     manifest=read(target) if target.exists() else {'versions':[],'new_provider_requests':0}
-    for url in create['song_urls']:
+    if len(manifest['versions'])>1:raise Blocked('Shared allowance requires reconciliation: more than one saved alternative')
+    page.keyboard.press('Escape')
+    # Owner limit: one downloaded alternative per Create; Suno's monthly
+    # allowance is shared with Toonly/Moonly. A resume never downloads version 2.
+    chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else create['song_urls'][:1]
+    if any(url not in create['song_urls'] for url in chosen):raise Blocked('Saved download belongs to another Create')
+    for url in chosen:
         song_id=urlsplit(url).path.rsplit('/',1)[-1]
         prior=next((x for x in manifest['versions'] if x['song_url']==url),None)
         if prior:
             if digest(Path(prior['path']))!=prior['sha256']:raise Blocked('Downloaded audio changed')
             continue
+        click_receipt=root/'runtime/suno-download-click.json'
+        if click_receipt.exists():raise Blocked('Download unlock already attempted; reconcile without consuming another allowance')
         anchor=page.locator('a[href="'+urlsplit(url).path+'"]').or_(page.locator('a[href="'+url+'"]'))
         anchor.wait_for(state='visible',timeout=60000)
         row=anchor.locator('xpath=ancestor::*[.//button[@aria-label="More options"]][1]')
         row.get_by_role('button',name='More options',exact=True).click()
         download=page.get_by_role('menuitem',name='Download',exact=True)
+        transfers=[]
+        listener=lambda item:transfers.append(item)
+        page.on('download',listener)
         try:
             download.wait_for(state='visible',timeout=10000)
-            download.hover()
-            mp3=page.get_by_role('menuitem',name=re.compile(r'^MP3(?: Audio)?$',re.I))
-            mp3.wait_for(state='visible',timeout=10000)
+            download.click()
+            page.wait_for_timeout(1000)
+            if not transfers:
+                mp3=page.get_by_role('menuitem',name=re.compile('MP3',re.I)).or_(page.get_by_role('button',name=re.compile('MP3',re.I)))
+                mp3.wait_for(state='visible',timeout=10000)
+                mp3.click()
+                unlock=page.get_by_role('button',name='Unlock & Download',exact=True)
+                unlock.wait_for(state='visible',timeout=10000)
+                write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'MP3',
+                    'unlock_click_count':1,'maximum_versions':1,'automatic_retry':False,
+                    'visible_dialog':page.locator('body').inner_text()[-1200:]})
+                with page.expect_download(timeout=120000) as transfer:
+                    unlock.click()
+                transfers.append(transfer.value)
         except Exception as exc:
             write(root/'runtime/suno-download-menu.json',{'song_url':url,'body':page.locator('body').inner_text()[-15000:],
                 'controls':page.locator('[role="menuitem"],button').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),text:e.innerText,aria:e.getAttribute('aria-label'),popup:e.getAttribute('aria-haspopup')}))''')})
             page.keyboard.press('Escape')
             raise Blocked('SUNO_DOWNLOAD_CONTROL_REVIEW_REQUIRED: inspect saved visible menu') from exc
+        finally:
+            page.remove_listener('download',listener)
         audio=root/'audio/suno-versions'/f'{song_id}.mp3'
         if audio.exists():raise Blocked('Unreceipted audio exists; reconcile before another download')
         audio.parent.mkdir(parents=True,exist_ok=True)
-        with page.expect_download(timeout=120000) as transfer:
-            mp3.click()
-        file=transfer.value
+        file=transfers[0]
         if file.failure():raise Blocked('Official Suno MP3 download failed')
         pending=audio.with_suffix('.mp3.pending');file.save_as(str(pending))
         if pending.stat().st_size<1000:raise Blocked('Downloaded audio is empty')
@@ -99,7 +121,9 @@ def _download_versions(page,root):
             'suggested_filename':file.suggested_filename,'method':'official Suno menu MP3 download',
             'request_sha256':create['request_sha256']})
         write(target,manifest)
-    return {'status':'VERSIONS_DOWNLOADED','files':[x['path'] for x in manifest['versions']]+[str(target)],
+        if click_receipt.exists():
+            data=read(click_receipt);data.update(status='DOWNLOADED',sha256=digest(audio));write(click_receipt,data)
+    return {'status':'SELECTED_VERSION_DOWNLOADED','files':[x['path'] for x in manifest['versions']]+[str(target)],
         'new_provider_requests':0,'create_clicked':False}
 
 def fill_and_verify(page,payload,account_handle):

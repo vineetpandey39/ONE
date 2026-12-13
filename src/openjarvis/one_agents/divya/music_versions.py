@@ -2,22 +2,25 @@
 from pathlib import Path
 from .core import Blocked, read, write, digest, fingerprint
 from .lyric_audit import occurrence_audit
+from .suno_music import request
 
 
 def audit_versions(root):
-    from faster_whisper import WhisperModel
     root=Path(root)
     manifest=read(root/'runtime/suno-downloads.json')
     create=read(root/'runtime/suno-create-request.json')
     mission=read(root/'mission.json')
-    if len(manifest.get('versions',[]))!=2:
-        raise Blocked('Two downloaded Suno versions required')
+    if create.get('request_sha256')!=fingerprint(request(mission)):
+        raise Blocked('Generated audio request differs from the approved lyric package')
+    if len(manifest.get('versions',[]))!=1:
+        raise Blocked('Exactly one downloaded Suno version required by the shared allowance policy')
     model_path=Path('C:/Users/pc/.cache/huggingface/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf')
     if not (model_path/'model.bin').is_file():raise Blocked('Cached offline ASR model missing')
     model=None;results=[]
     for row in manifest['versions']:
         audio=Path(row['path']).resolve()
-        if not audio.is_relative_to(root) or row['song_url'] not in create['song_urls'] or digest(audio)!=row['sha256']:
+        if (not audio.is_relative_to(root) or row['song_url'] not in create['song_urls']
+                or row.get('request_sha256')!=create['request_sha256'] or digest(audio)!=row['sha256']):
             raise Blocked('Downloaded version provenance mismatch')
         target=root/'qa/suno-versions'/f"{row['song_id']}-transcript.json"
         source_hash=digest(audio)
@@ -25,7 +28,9 @@ def audit_versions(root):
             transcript=read(target)
             if transcript['audio_sha256']!=source_hash:raise Blocked('Transcript source mismatch')
         else:
-            if model is None:model=WhisperModel(str(model_path),device='cpu',compute_type='int8',cpu_threads=6,local_files_only=True)
+            if model is None:
+                from faster_whisper import WhisperModel
+                model=WhisperModel(str(model_path),device='cpu',compute_type='int8',cpu_threads=6,local_files_only=True)
             segments,info=model.transcribe(str(audio),language='hi',word_timestamps=True,
                 vad_filter=False,beam_size=5,condition_on_previous_text=False)
             rows=[]
