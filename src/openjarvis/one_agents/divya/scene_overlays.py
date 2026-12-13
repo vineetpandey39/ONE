@@ -29,6 +29,13 @@ def spec(scene):
         'face_protected':True,'lyrics_protected':True,'transition_seconds':.55,
         'source':'deterministic animated graphics; no stock footage claimed'}
 
+def protection(scene):
+    bounds=scene.get('overlay_face_region',(.18,.02,.82,.67))
+    if len(bounds)!=4 or not all(math.isfinite(float(v)) for v in bounds):raise ValueError('Invalid overlay face region')
+    a,b,c,d=map(float,bounds)
+    if not (0<=a<c<=1 and 0<=b<d<=1):raise ValueError('Overlay face region must be normalized')
+    return [(a,b,c,d),(0,.78,1,1)]
+
 def rgba(t,scene,size=(480,270),envelope=1.0):
     w,h=size;yy,xx=np.mgrid[:h,:w].astype(np.float32);x=xx/w;y=yy/h
     rgb=np.zeros((h,w,3),np.float32);alpha=np.zeros((h,w),np.float32)
@@ -75,7 +82,7 @@ def rgba(t,scene,size=(480,270),envelope=1.0):
             add(layer,color)
     # Every layer is masked after compositing. A scene-specific face rectangle
     # may replace the conservative central head/crown safe region after QC.
-    protected=[scene.get('overlay_face_region',(.18,.02,.82,.67)),(0,.78,1,1)]
+    protected=protection(scene)
     for xa,ya,xb,yb in protected:
         dx=np.maximum(np.maximum(xa-x,x-xb),0);dy=np.maximum(np.maximum(ya-y,y-yb),0)
         fade=np.clip(np.sqrt(dx*dx+dy*dy)/.065,0,1)
@@ -92,6 +99,6 @@ def apply(frame,t,scene,local_time,shot_duration):
     alpha=cv2.resize(layer[:,:,3],(frame.shape[1],frame.shape[0]),interpolation=cv2.INTER_LINEAR).astype(np.float32)[:,:,None]/255
     # Reapply precise protection at output resolution, avoiding interpolation bleed.
     h,w=frame.shape[:2]
-    for xa,ya,xb,yb in [scene.get('overlay_face_region',(.18,.02,.82,.67)),(0,.78,1,1)]:
+    for xa,ya,xb,yb in protection(scene):
         alpha[int(ya*h):math.ceil(yb*h),int(xa*w):math.ceil(xb*w)]=0
     return np.clip(frame+(255-frame)*(rgb.astype(np.float32)/255)*alpha,0,255).astype(np.uint8)

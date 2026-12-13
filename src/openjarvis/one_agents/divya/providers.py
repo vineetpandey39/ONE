@@ -147,7 +147,21 @@ def generate_image(root, config, scene, reference=None):
             receipt=receipt.with_name(receipt.stem+'-registered.json')
     receipt=unsent_image_recovery_receipt(receipt)
     steps, receipt = attachment_recovery(steps, receipt, reference, context_url)
-    result, job = provider.run('DIVYA - '+scene['id'],steps,{},receipt,timeout=1800)
+    recovered=False
+    prior=read(receipt) if receipt.exists() else {}
+    if (prior.get('terminal_status')=='Failed' and context_url
+            and prior.get('provider_error')=='Page.bring_to_front: Target page, context or browser has been closed'):
+        from openjarvis.one_agents.planexium_adapters import fingerprint as draft_fingerprint
+        if prior.get('request_hash')!=draft_fingerprint({'steps':steps,'inputs':{}}):
+            raise Blocked('Closed-browser recovery request differs from the original job')
+        job=prior['job_id']
+        source=provider.artifact({},job,target.name)
+        if job not in source.resolve().parts:
+            raise Blocked('Recovery image must come from the exact failed job artifact directory')
+        result={'episode_chat_url':context_url,'image_path':str(source)}
+        recovered=True
+    else:
+        result, job = provider.run('DIVYA - '+scene['id'],steps,{},receipt,timeout=1800)
     source = provider.artifact(result,job,target.name)
     from PIL import Image
     with Image.open(source) as image:
@@ -160,7 +174,8 @@ def generate_image(root, config, scene, reference=None):
     shutil.copy2(source,target)
     write(sidecar,{'provider':'ChatGPT via existing LAO','provider_job':job,'sha256':source_hash,
                    'request_sha256':fingerprint(request),'request':request,'chat_url':result.get('episode_chat_url'),
-                   'visual_review':'PENDING','incremental_api_cost_usd':0,'cost_basis':'existing ChatGPT subscription workflow; quota usage not measured'})
+                   'visual_review':'PENDING','recovered_completed_download':recovered,
+                   'incremental_api_cost_usd':0,'cost_basis':'existing ChatGPT subscription workflow; quota usage not measured'})
     return {'files':[str(target),str(sidecar),str(receipt)],
             'chat_url':result.get('episode_chat_url')}
 
