@@ -32,6 +32,7 @@ def _run_local(job):
     allowed['alankaar'].add('render_review')
     allowed['alankaar'].add('reframe_shorts')
     allowed['alankaar'].add('images')
+    allowed['alankaar'].add('surya_visual_brief')
     allowed['alankaar'].add('library_short_render')
     allowed['alankaar'].add('library_image_intake')
     allowed.update(ares={'metadata'},lyra={'assemble'})
@@ -42,6 +43,7 @@ def _run_local(job):
     allowed['raag'].update({'lyric_audit','songwriting_audit','music_compose','music_plan','music_pilot'})
     allowed['raag'].update({'music_browser_prepare','music_browser_generate'})
     allowed['raag'].add('music_browser_status')
+    allowed['raag'].add('approve_lyric_expansion')
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
     journal=Journal(root)
@@ -76,6 +78,9 @@ def _run_local(job):
         elif action in {'prepare_edit','prepare_draft'}:
             from .editorial import prepare
             result=prepare(root,draft=action=='prepare_draft')
+        elif action=='surya_visual_brief':
+            from .manual_commission import visual_brief
+            result=visual_brief(root)
         elif action=='images':
             from .worker import images
             mission=read(root/'mission.json')
@@ -126,6 +131,9 @@ def _run_local(job):
         elif action=='lyric_audit':
             from .lyric_audit import audit
             result=audit(root)
+        elif action=='approve_lyric_expansion':
+            from .manual_commission import approve_expansion
+            result=approve_expansion(root,payload)
         elif action=='songwriting_audit':
             from .songwriting import audit
             mission=read(root/'mission.json')
@@ -316,7 +324,7 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
-    seat=seat or {'mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
+    seat=seat or {'surya_visual_brief':'alankaar','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',

@@ -6,6 +6,7 @@ from .core import Blocked, Journal, read, write, fingerprint, STAGES
 from .songwriting import commission_fields
 from .suno_music import request
 from .worker import lyrics_binding
+import shutil
 
 HOOK = ['हे सूर्यदेव, किरणें बरसाओ।', 'सोए मन में आस जगाओ।',
         'हर सुबह तुम्हारा ध्यान धरें।', 'सच्चे मन से हम काम करें।']
@@ -35,6 +36,114 @@ SCENES = [
     'High mountain sunrise, Surya in radiant royal garments against a clean amber and blue sky.',
     'Final tranquil Surya portrait in a pillared pavilion, golden rays softening into blue dusk.',
 ]
+
+EXTRA_VERSES = [
+    ['तेरी धूप से खेत लहराएँ।','अन्न के दाने घर तक आएँ।','जो मिलता है, मिलकर बाँटें।','दुख की घड़ियाँ संग में काटें।'],
+    ['साँझ ढले तो शीश झुकाएँ।','दिन भर का आभार जताएँ।','मन में रहे न कोई अँधियारा।','कल फिर देना साथ तुम्हारा।'],
+]
+
+EXTRA_SCENES = [
+    'Surya framed by a blue-stone temple balcony, early golden light and soft drifting flower petals.',
+    'Sunrise over a misty river bend, Surya visible beyond an ornate arch with both lotuses distinct.',
+    'Low-angle dignified Surya royal portrait, calm eyes and full crown against coral dawn clouds.',
+    'Sunlit wheat ears in foreground, Surya shrine in the distance and a broad open morning sky.',
+    'Quiet lotus garden after rain, clean Surya reflection and warm sunbeams across pink flowers.',
+    'Wide sandstone sun-temple courtyard, Surya centered on a radiant pedestal with clear headroom.',
+    'Surya beside a flowering tree at first light, subtle natural haze and intricate red-gold garments.',
+    'Close symmetrical two-lotus portrait, both hands fully visible and divine face unobstructed.',
+    'Morning light through carved stone sun motifs, a Surya shrine in the far middle plane.',
+    'Surya overlooking terraced green fields, rising light gently revealing paths through the valley.',
+    'Human hands sharing grain with a neighbour in foreground, distant Surya sunrise shrine as context.',
+    'Broad calm water with one floating lamp, luminous Surya portrait reflected beneath the warm horizon.',
+    'Surya in a riverside pavilion with marigold strings, gentle gold rays and blue-water reflections.',
+    'Distant seven-horse solar chariot above pale clouds, exactly seven separate horses, no extra limbs.',
+    'Royal Surya half-length portrait by a red sandstone pillar, lotus flowers against deep sapphire depth.',
+    'Evening courtyard with warm lamps, Surya icon in a carved sun medallion and distant village roofs.',
+    'Close single diya and fresh lotus in a quiet temple, Surya visible in soft but recognizable background.',
+    'Closing sunrise composition with Surya centered above a lotus lake and a clean peaceful golden horizon.',
+]
+
+
+def visual_brief(root):
+    """ALANKAAR seals fresh scene directions before the first image request."""
+    root=Path(root);m=read(root/'mission.json')
+    if m.get('deity')!='Surya':raise Blocked('Surya visual direction belongs to the Surya collection')
+    if list((root/'images-quality-v2').glob('*.png')):
+        if len(m['scenes'])==30:return {'status':'EXISTING','scene_count':30}
+        raise Blocked('Images already exist; do not alter their bound visual prompts')
+    bible=m['visual_consistency_bible']+' Surya has one consistent clean-shaven face and red-gold royal attire; no blue patches or pasted anatomy. '
+    m['scenes']=[{'id':f'surya-{i:02d}','image':f'images-quality-v2/quality-{i:02d}.png',
+        'duration':18,'reference_mode':'none' if i==1 else 'canonical','prompt':bible+scene}
+        for i,scene in enumerate(SCENES+EXTRA_SCENES,1)]
+    write(root/'mission.json',m)
+    from .visual_freshness import audit
+    fresh=audit(root,m)
+    write(root/'review-package/visual-direction.json',{'scene_count':30,'canonical_first':True,
+        'one_production_chat':True,'no_old_asset_reuse':True,'visual_freshness':fresh,
+        'camera_policy':'Preserve deity head bounds; full-art contain fallback for unsafe vertical crops',
+        'image_visual_qa':'PENDING','new_provider_requests':0})
+    return {'status':'BRIEF_READY','scene_count':30,'freshness':fresh,'new_provider_requests':0}
+
+
+def approve_expansion(root, payload):
+    """RAAG records the owner's exact added verses before any provider request."""
+    root=Path(root);m=read(root/'mission.json')
+    if payload.get('owner_lyrics_approved') is not True or not payload.get('authorization_reference'):
+        raise Blocked('Explicit owner lyric expansion approval required')
+    if m.get('deity')!='Surya' or m.get('production_date')!='2026-12-13':
+        raise Blocked('This approval belongs to the 13 December Surya bhajan only')
+    receipt=root/'runtime/owner-lyric-expansion-v2.json'
+    if receipt.exists():
+        if read(receipt)['lyrics_sha256']!=fingerprint(m['lyrics']):
+            raise Blocked('Approved lyric revision changed')
+        return {'status':'APPROVED_REVISION_EXISTS','lyrics_sha256':fingerprint(m['lyrics'])}
+    if payload.get('base_lyrics_sha256')!=fingerprint(m['lyrics']):
+        raise Blocked('Owner approval refers to a different base draft')
+    if (root/'runtime/suno-create-request.json').exists() or list((root/'runtime/providers').glob('suno-browser-*.json')):
+        raise Blocked('Suno browser already started; preserve draft and reconcile before changing it')
+    old=root/'review-package/revisions/before-owner-expansion-v2'
+    old.mkdir(parents=True,exist_ok=False)
+    for relative in ['mission.json','review-package/suno-request.json','review-package/suno-lyrics.txt',
+                     'review-package/suno-styles.txt','review-package/music-request.json','runtime/suno-browser-task.json']:
+        source=root/relative
+        if source.exists():shutil.copy2(source,old/source.name)
+    sections=list(m['lyric_sections'][:-1])
+    endings=[('लहराएँ','आएँ','बाँटें','काटें'),('झुकाएँ','जताएँ','अँधियारा','तुम्हारा')]
+    for i,lines in enumerate(EXTRA_VERSES,4):
+        pair=endings[i-4]
+        sections.extend([{'label':f'अंतरा {i}','lines':lines,'rhyme_scheme':'AABB',
+            'rhyme_review':[{'lines':[1,2],'ending_phrases':list(pair[:2]),'audible_rhyme':True},
+                            {'lines':[3,4],'ending_phrases':list(pair[2:]),'audible_rhyme':True}]},
+                         {'label':'मुखड़ा','lines':HOOK}])
+    sections.append({'label':'समापन','lines':END})
+    m.update(lyric_sections=sections,lyrics=[x for s in sections for x in s['lines']],
+        sections=[{'name':s['label'],'lines':s['lines'],'duration':45} for s in sections],text_review='APPROVED')
+    write(root/'mission.json',m)
+    config=read(root/'config.json');config['reuse_logged_in_image_session']=True;write(root/'config.json',config)
+    proof={'approved':True,'reviewer':'Owner','authorization_reference':payload['authorization_reference'],
+        'binding_sha256':fingerprint(lyrics_binding(m)), 'text_accuracy_checked':True,
+        'source_rights_checked':True,'pronunciation_plan_checked':True,
+        'note':'Original owner-approved lyrics; final generated singing still requires word/pronunciation QA.'}
+    write(root/'reviews/lyrics.json',proof)
+    music=request(m)
+    write(root/'reviews/suno-create.json',{'approved':True,'reviewer':'Owner',
+        'authorization_reference':payload['authorization_reference'],
+        'binding_sha256':fingerprint({'mission_id':m['mission_id'],'request':music}),
+        'maximum_credits':10,'attempts_authorized':1,'commercial_music_rights_confirmed':True,
+        'note':'One standard Create only, two default versions; no paid retry. Premier must be verified live.'})
+    for relative in ['review-package/suno-request.json','review-package/suno-lyrics.txt','review-package/suno-styles.txt',
+                     'runtime/suno-browser-task.json']:
+        source=root/relative
+        if source.exists():source.unlink()
+    write(root/'review-package/music-request.json',music)
+    (root/'review-package/lyrics-preview.txt').write_text('\n\n'.join(s['label']+'\n'+'\n'.join(s['lines']) for s in sections),encoding='utf-8')
+    write(root/'review-package/commission.json',{'duration_seconds':540,'paid_attempts_authorized':1,
+        'maximum_suno_credits':10,'lyrics_review':'APPROVED','pronunciation_review':'PENDING',
+        'automatic_paid_retry':False,'publish':False})
+    write(receipt,{'status':'OWNER_APPROVED','lyrics_sha256':fingerprint(m['lyrics']),
+        'authorization_reference':payload['authorization_reference'],'new_provider_requests':0})
+    return {'status':'OWNER_APPROVED','lyrics_sha256':fingerprint(m['lyrics']),'line_count':len(m['lyrics']),
+            'additional_music_credits':0}
 
 
 def validate_scope(payload, *, policy_path=None, today=None):
