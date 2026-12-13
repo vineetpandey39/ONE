@@ -58,7 +58,7 @@ def _radio(page,label,value):
     if not group:raise Blocked('SUNO_CONTROL_CHANGED: '+label)
     return page.locator(f'input[type="radio"][name="{group}"][value="{value}"]')
 
-def _download_versions(page,root):
+def _download_versions(page,root,*,reconcile=False):
     create=read(root/'runtime/suno-create-request.json')
     if create.get('status')!='GENERATION_SUBMITTED' or len(create.get('song_urls',[]))!=2:
         raise Blocked('Two source-bound generated song URLs required for download')
@@ -77,7 +77,8 @@ def _download_versions(page,root):
             if digest(Path(prior['path']))!=prior['sha256']:raise Blocked('Downloaded audio changed')
             continue
         click_receipt=root/'runtime/suno-download-click.json'
-        if click_receipt.exists():raise Blocked('Download unlock already attempted; reconcile without consuming another allowance')
+        pending_unlock=click_receipt.exists()
+        if pending_unlock and not reconcile:raise Blocked('Download unlock already attempted; reconcile without consuming another allowance')
         anchor=page.locator('a[href="'+urlsplit(url).path+'"]').or_(page.locator('a[href="'+url+'"]'))
         anchor.wait_for(state='visible',timeout=60000)
         row=anchor.locator('xpath=ancestor::*[.//button[@aria-label="More options"]][1]')
@@ -96,6 +97,36 @@ def _download_versions(page,root):
                 mp3.click()
                 unlock=page.get_by_role('button',name='Unlock & Download',exact=True)
                 unlock.wait_for(state='visible',timeout=10000)
+                # Format buttons toggle. MP3 is already selected on opening;
+                # clicking it can clear the only selection and disable Unlock.
+                if not unlock.is_enabled():mp3.click()
+                if not unlock.is_enabled():raise Blocked('Suno MP3 selection did not enable Unlock')
+                if pending_unlock:
+                    capture=root/'runtime/suno-download-reconciliation.json'
+                    write(capture,{'song_url':url,'body':page.locator('body').inner_text()[-2000:],
+                        'unlock_enabled':unlock.is_enabled(),'unlock_html':unlock.evaluate('e=>e.outerHTML'),
+                        'formats':page.get_by_role('button',name=re.compile('^(M4A|MP3|WAV)$')).evaluate_all('els=>els.map(e=>({text:e.innerText,html:e.outerHTML}))'),
+                        'unlock_repeated':False})
+                    page.screenshot(path=str(root/'runtime/suno-download-dialog.png'),full_page=False)
+                    prior=read(click_receipt)
+                    proof=read(root/'runtime/suno-download-reconciliation.json')
+                    prior_body=prior.get('visible_dialog','')
+                    current_body=page.locator('body').inner_text()
+                    quota=lambda body:re.search(r'Downloads\s+(\d+)',body)
+                    before=quota(prior_body);after=quota(current_body)
+                    # The prior click was prevented by the disabled control,
+                    # and the displayed allowance has not changed. Archive that
+                    # non-submission before performing the authorized unlock.
+                    disabled_proof=root/'runtime/suno-disabled-unlock-proof.json'
+                    if not disabled_proof.exists():
+                        raise Blocked('Pending unlock needs preserved disabled-control proof')
+                    if (read(disabled_proof).get('unlock_enabled') is not False or not before or not after
+                            or before.group(1)!=after.group(1)):
+                        raise Blocked('Pending unlock outcome uncertain; do not consume another allowance')
+                    archived=root/'runtime/suno-download-not-submitted-disabled.json'
+                    if archived.exists():raise Blocked('Later unlock outcome uncertain; disabled-control proof was already used')
+                    write(archived,{**prior,'status':'NOT_SUBMITTED_DISABLED_CONTROL',
+                        'quota_unchanged':int(after.group(1))})
                 write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'MP3',
                     'unlock_click_count':1,'maximum_versions':1,'automatic_retry':False,
                     'visible_dialog':page.locator('body').inner_text()[-1200:]})
@@ -103,7 +134,7 @@ def _download_versions(page,root):
                     unlock.click()
                 transfers.append(transfer.value)
         except Exception as exc:
-            write(root/'runtime/suno-download-menu.json',{'song_url':url,'body':page.locator('body').inner_text()[-15000:],
+            write(root/'runtime/suno-download-menu.json',{'song_url':url,'error':str(exc),'body':page.locator('body').inner_text()[-15000:],
                 'controls':page.locator('[role="menuitem"],button').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),text:e.innerText,aria:e.getAttribute('aria-label'),popup:e.getAttribute('aria-haspopup')}))''')})
             page.keyboard.press('Escape')
             raise Blocked('SUNO_DOWNLOAD_CONTROL_REVIEW_REQUIRED: inspect saved visible menu') from exc
@@ -187,7 +218,7 @@ def run(engine,args):
         write(root/'runtime/suno-browser-readiness.json',{'status':'ACCOUNT_READINESS_BLOCKED',
             'url':page.url,'title':page.title(),'create_clicked':False,'new_provider_requests':0})
         raise Blocked('SUNO_ACCOUNT_READINESS_REQUIRED: persistent session has not reached the authorized composer') from exc
-    if mode=='download':return _download_versions(page,root)
+    if mode=='download':return _download_versions(page,root,reconcile=True)
     if mode=='inspect':
         contract=_capture_controls(page,root)
         write(root/'runtime/suno-dialog-controls.json',{
