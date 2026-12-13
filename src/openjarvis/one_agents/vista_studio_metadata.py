@@ -85,7 +85,7 @@ def _location_field(page):
 
 
 def _set_country(video_id: str, country: str) -> None:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     launcher = studio._sonia_chrome()
     state = launcher.ensure()
@@ -99,20 +99,22 @@ def _set_country(video_id: str, country: str) -> None:
             page.goto(f"https://studio.youtube.com/video/{video_id}/edit", wait_until="domcontentloaded")
             studio._wait_for_sonia_channel(page)
             field = _location_field(page)
-            selected = page.get_by_role("button", name=f"Video location {country}", exact=True)
-            if selected.is_visible():
+            if field.input_value() == country:
                 return
             field.fill(country)
             options = page.get_by_role("listbox", name="Video location", exact=True)
             options.get_by_role("option", name=country, exact=True).click()
-            selected.wait_for(state="visible")
+            expect(options).to_be_hidden()
+            expect(field).to_have_value(country)
             save = page.get_by_role("button", name="Save", exact=True)
             save.click()
-            from playwright.sync_api import expect
+            # Save disables during the request. Wait for Studio's acknowledgement
+            # before reloading so the navigation cannot interrupt the write.
+            page.get_by_text("Changes saved", exact=True).filter(visible=True).first.wait_for()
             expect(save).to_be_disabled()
             page.reload(wait_until="domcontentloaded")
-            _location_field(page)
-            selected.wait_for(state="visible")
+            studio._wait_for_sonia_channel(page)
+            expect(_location_field(page)).to_have_value(country)
         finally:
             page.close()
 
