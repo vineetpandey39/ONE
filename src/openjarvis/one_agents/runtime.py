@@ -8190,25 +8190,25 @@ def _vista_spec_from_brief(brief: str, slot: str, lane: str, hook: str) -> dict[
             "expression": "genuinely surprised, raised brows and alert eyes; identity unchanged",
             "gesture": "one hand lightly covering the mouth in surprise; the other hand relaxed and visible",
             "posture": "front-facing close portrait with a slight lean toward the hook",
-            "outfit_colour": "emerald green",
+            "outfit_colour": "auto",
         },
         "1300": {
             "expression": "concerned warning expression, focused eyes; identity unchanged",
             "gesture": "open-palm STOP gesture beside the headline; no pointing finger",
             "posture": "upright three-quarter portrait on the right, shoulders and full hand visible",
-            "outfit_colour": "royal blue",
+            "outfit_colour": "auto",
         },
         "1800": {
             "expression": "excited reveal, wide eyes and confident smile; identity unchanged",
             "gesture": "both palms open in a presenting reveal toward the destination; no pointing finger",
             "posture": "energetic three-quarter portrait on the right with both hands inside frame",
-            "outfit_colour": "bright red",
+            "outfit_colour": "auto",
         },
     }.get(slot, {
         "expression": "curious and skeptical, one eyebrow raised; identity unchanged",
         "gesture": "one hand at the chin in a thinking pose; no pointing finger",
         "posture": "upright three-quarter portrait on the right, shoulders visible",
-        "outfit_colour": "bright red",
+        "outfit_colour": "auto",
     })
     shopping_contract = None
     from openjarvis.one_agents import youtube_shopping, youtube_studio_shopping
