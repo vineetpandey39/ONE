@@ -320,6 +320,24 @@ def thumbnail_art(root):
     from .core import fingerprint
     m=read(root/'mission.json');config=read(root/'config.json')
     b=read(root/'review-package/thumbnail-brief.json')
+    if not b.get('composition_family'):
+        if (root/b['art']).exists():
+            b['composition_family']='legacy_portrait'
+        else:
+            history=[]
+            for folder in root.parent.glob('shloka-daily-*'):
+                if folder.resolve()==root.resolve():continue
+                brief_path=folder/'review-package/thumbnail-brief.json'
+                receipt=folder/'runtime/thumbnail-art.json'
+                if not brief_path.exists() or not receipt.exists():continue
+                try:
+                    old=read(brief_path);binding=read(folder/'channel-binding.json')
+                    if binding.get('channel_id')!=m['channel_id']:continue
+                    history.append((receipt.stat().st_mtime,old.get('composition_family','legacy_portrait')))
+                except (OSError,ValueError,KeyError):continue
+            history.sort(reverse=True)
+            b['composition_family']=thumbnail_bible.choose_composition([family for _,family in history])
+        write(root/'review-package/thumbnail-brief.json',b)
     context=str(config.get('image_context_url') or '')
     parsed=urlsplit(context)
     if parsed.scheme!='https' or parsed.netloc!='chatgpt.com' or not parsed.path.startswith('/c/'):
@@ -343,6 +361,7 @@ def thumbnail_art(root):
     result=providers.generate_image(root,config,scene,reference)
     receipt_path=root/'runtime/thumbnail-art.json'
     receipt={'status':'REVIEW_READY','art':str(target),'sha256':digest(target),
+             'composition_family':b.get('composition_family','legacy_portrait'),
              'reference_sha256':digest(reference),'image_context_url':context,
              'creative_bible':thumbnail_bible.VERSION,'visual_review':'PENDING',
              'reused':bool(result.get('reused')),'additional_music_credits':0}

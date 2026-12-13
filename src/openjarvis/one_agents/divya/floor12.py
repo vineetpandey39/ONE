@@ -35,6 +35,7 @@ def _run_local(job):
     allowed['alankaar'].add('surya_visual_brief')
     allowed['alankaar'].add('prepare_production_review')
     allowed['alankaar'].add('apply_portrait_review')
+    allowed['alankaar'].add('prepare_thumbnail_revision')
     allowed['alankaar'].add('library_short_render')
     allowed['alankaar'].add('library_image_intake')
     allowed.update(ares={'metadata'},lyra={'assemble'})
@@ -84,6 +85,9 @@ def _run_local(job):
         elif action in {'prepare_edit','prepare_draft'}:
             from .editorial import prepare
             result=prepare(root,draft=action=='prepare_draft')
+        elif action=='prepare_thumbnail_revision':
+            from .production_review import prepare_thumbnail_revision
+            result=prepare_thumbnail_revision(root,payload)
         elif action=='apply_portrait_review':
             from .production_review import apply_portrait_review
             result=apply_portrait_review(root,payload)
@@ -345,7 +349,7 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
-    seat=seat or {'surya_visual_brief':'alankaar','prepare_production_review':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
+    seat=seat or {'surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',

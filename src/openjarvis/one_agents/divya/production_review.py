@@ -66,6 +66,32 @@ def finalize_metadata(root):
     write(root/'publishing/seo.json',seo)
     return {'status':'REVIEW_READY','files':[str(root/'publishing/seo.json')],'published':False}
 
+def prepare_thumbnail_revision(root,payload):
+    import shutil
+    root=Path(root);m=read(root/'mission.json')
+    if m.get('deity')!='Surya' or payload.get('owner_revision_requested') is not True:
+        raise Blocked('Explicit owner Surya thumbnail revision required')
+    if not payload.get('authorization_reference'):raise Blocked('Thumbnail revision source instruction missing')
+    folder=root/'publishing/thumbnails';archive=folder/'revisions/before-chariot-v2'
+    archive.mkdir(parents=True,exist_ok=True)
+    for source in folder.iterdir():
+        if source.is_file() and not (archive/source.name).exists():shutil.copy2(source,archive/source.name)
+    brief=read(root/'review-package/thumbnail-brief.json')
+    brief.update(art='images-quality-v2/thumbnail-story-chariot-v2.png',composition_family='solar_chariot_action',
+        story_moments=['Surya and Aruna ride a seven-horse golden solar chariot diagonally toward the viewer, bringing dawn light through deep indigo clouds',
+            'A close low-angle golden chariot wheel and seven-horse team lead into sunrise with Surya visible above',
+            'The solar chariot emerges through a carved sun-temple gateway into new morning light'])
+    write(root/'review-package/thumbnail-brief.json',brief)
+    meta=read(root/'review-package/metadata-brief.json')
+    meta.update(composition_family=brief['composition_family'],story_moments=brief['story_moments'])
+    write(root/'review-package/metadata-brief.json',meta)
+    write(root/'runtime/thumbnail-owner-revision-v2.json',{'status':'ART_REQUEST_READY',
+        'authorization_reference':payload['authorization_reference'],'new_composition':'solar_chariot_action',
+        'frontal_bust_rejected':True,'requested_hook_font_px':146})
+    write(root/'runtime/production-ready.json',{'status':'REVISING_THUMBNAIL','public_release_authorized':False,
+        'complete_lyrical_sections':True})
+    return {'status':'READY_FOR_NEW_THUMBNAIL_ART','art':brief['art'],'new_provider_requests':0}
+
 def prepare(root):
     from .editorial import prepare as editorial
     from .scene_overlays import spec,scene_context

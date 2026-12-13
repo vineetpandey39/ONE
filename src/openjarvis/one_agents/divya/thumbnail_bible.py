@@ -13,6 +13,16 @@ from .seo_tags import tag_characters
 
 VERSION = "divya-story-first-v1"
 
+COMPOSITION_FAMILIES=('story_environment','three_quarter_story','foreground_detail_story')
+COMPOSITION_DIRECTION={
+    'story_environment':'Use an immersive wide or medium environmental story composition with a large recognisable deity and a large visible consequence. Avoid a standalone frontal portrait poster.',
+    'three_quarter_story':'Use a fresh low or three-quarter camera angle and a natural story-related pose. Make the supporting action large. Avoid reusing a symmetric frontal bust or oversized circular halo.',
+    'foreground_detail_story':'Use one large lyric-grounded sacred object or action in the near foreground, with the deity clearly recognisable in the middle plane. Build strong perspective and depth, not a portrait with decorative props.',
+}
+
+def choose_composition(recent):
+    return next((family for family in COMPOSITION_FAMILIES if family not in list(recent)[:2]),COMPOSITION_FAMILIES[0])
+
 _GENERIC_PROP = re.compile(
     r"\b(?:calculators?|receipt|price\s+(?:stickers?|badges?|tags?)|currency\s+(?:collage|montage)|"
     r"emoji\s+(?:overlay|collage)|generic\s+particles?|part\s*[12])\b",
@@ -118,7 +128,23 @@ def story_directions(mission: dict[str, Any], brief: dict[str, Any]) -> list[dic
 
 def generation_prompt(mission: dict[str, Any], brief: dict[str, Any]) -> str:
     concepts = story_directions(mission, brief)
-    return (IMAGE_DIRECTION + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + "."
+    if brief.get('composition_family')=='solar_chariot_action':
+        if str(mission.get('deity','')).casefold()!='surya':raise ValueError('Solar chariot composition is for Surya only')
+        return (IMAGE_DIRECTION+' PRIMARY STORY MOMENT: '+concepts[0]['left_usp']+'. '
+            'OWNER COMPOSITION REVISION: An energetic low three-quarter camera views the golden solar chariot '
+            'approaching diagonally from the lower left, bringing first morning light into an indigo dawn sky. '
+            'Show Surya seated on the chariot with exactly two lotus-holding hands, Aruna clearly driving in front, '
+            'and exactly seven separate white horses in a compact readable group. Use a large foreground chariot '
+            'wheel and the diagonal motion as the story cue. Keep Surya\'s face recognisable, with a clean-shaven '
+            'canonical face and the complete crown comfortably below the top edge. Keep the deity, chariot and '
+            'horses within the LEFT 0-52 percent; reserve the RIGHT 55-97 percent as clean dark indigo for very large '
+            'Hindi typography. No frontal bust, no giant circular halo filling the frame, no river-valley portrait '
+            'poster, no mirror of the previous thumbnail. Use a restrained solar aureole and saffron sunrise rim '
+            'light, bold action perspective and clear silhouettes. The chariot is a devotional visual metaphor '
+            'for the song\'s renewed morning hope, not a claim that the song narrates a scriptural incident. '
+            'Generate artwork only; no lettering, watermark, UI, fake figures or metrics.')
+    composition=COMPOSITION_DIRECTION.get(brief.get('composition_family'),'')
+    return (IMAGE_DIRECTION + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + ". " + composition +
             " LANDSCAPE COMPOSITOR CONTRACT: 16:9 canvas. Keep the complete deity face, crown, body, hands "
             "and held attributes within the LEFT 0-52 percent of the frame; never cross the 52 percent boundary. "
             "The Hindi compositor's copy lane begins at 55 percent and extends to 97 percent of frame width. "

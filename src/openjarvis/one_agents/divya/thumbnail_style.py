@@ -11,7 +11,7 @@ from .render import cards_module
 from . import thumbnail_bible
 
 STYLE = {
-    'id': 'SHLOKA_STORY_FIRST_V3',
+    'id': 'SHLOKA_STORY_FIRST_V4_LARGE_HOOK',
     'creative_bible': thumbnail_bible.VERSION,
     'composition': 'one canonical deity hero; one lyric-grounded story moment; short Hindi hook in clean opposite lane',
     'palette': {'blue': '#043c79', 'cyan': '#23c9f5', 'gold': '#ffd65c'},
@@ -56,12 +56,13 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     .art{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
     .shade{{position:absolute;left:620px;right:0;top:0;bottom:0;
       background:linear-gradient(90deg,transparent 0%,#031c3a55 42%,#02142caa 100%)}}
-    .copy{{position:absolute;left:700px;right:38px;top:166px;text-align:center}}
+    .copy{{position:absolute;left:690px;right:38px;top:160px;text-align:center}}
     .hook-card{{position:relative;padding:0;background:transparent}}
-    .title{{font-size:91px;line-height:1.08;margin:0;letter-spacing:-2px;
+    .title{{font-size:146px;line-height:1.14;margin:0;letter-spacing:-2px;
       -webkit-text-stroke:5px #06142b;text-shadow:0 7px 0 #091126,0 13px 24px #000c}}
+    .hook-a,.hook-b{{display:inline-block;white-space:nowrap}}
     .hook-a{{color:#fff}}.hook-b{{color:#ffd84f}}
-    .sub{{display:inline-block;font:900 27px 'Nirmala UI';color:#06111f;margin-top:24px;
+    .sub{{display:inline-block;font:900 34px 'Nirmala UI';color:#06111f;margin-top:24px;
       padding:8px 17px;background:#ffd84f;border-radius:8px;box-shadow:0 5px 14px #0008;text-shadow:none}}
     .brand{{position:absolute;right:60px;top:43px}}
     </style><img class="art" src="{art}"><div class="shade"></div>
@@ -70,8 +71,8 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     <script>
     // Each authored line stays one line; shrink only when a line or the block would overflow.
     const copy=document.querySelector('.copy'),title=document.querySelector('.title');
-    let size=104;
-    while(size>64&&(title.scrollWidth>copy.clientWidth||copy.getBoundingClientRect().bottom>700)){{
+    let size=146;title.style.fontSize=size+'px';
+    while(size>120&&(title.scrollWidth>copy.clientWidth||copy.getBoundingClientRect().bottom>650)){{
       size-=4;title.style.fontSize=size+'px';}}
     </script></html>'''
     files=[]
@@ -100,6 +101,8 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
             target=out/(name+'.jpg');p.screenshot(path=str(target),type='jpeg',quality=100)
             files.append({'path':str(target),'sha256':digest(target),'width':w,'height':h})
         capture('thumbnail-golden-blue-v2',html,1280,720)
+        landscape_metrics=p.locator('.copy').evaluate('''e=>({copy:{x:e.getBoundingClientRect().x,width:e.clientWidth,height:e.clientHeight},font_px:parseFloat(getComputedStyle(e.querySelector('.title')).fontSize),line_widths:[...e.querySelectorAll('.title span')].map(s=>s.getBoundingClientRect().width),title_width:e.querySelector('.title').scrollWidth,overflow:e.querySelector('.title').scrollWidth>e.clientWidth})''')
+        if landscape_metrics['overflow'] or landscape_metrics['font_px']<120:raise RuntimeError('Large thumbnail hook needs shorter copy; do not silently shrink below 120px')
         # Browser-scaled preview verifies real Hindi glyphs at feed size.
         p.evaluate("document.body.style.transform='scale(.25)';document.body.style.transformOrigin='top left'")
         p.set_viewport_size({'width':320,'height':180})
@@ -126,7 +129,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
             capture(f'short-{n}-thumbnail-golden-blue-v2',portrait,1080,1920)
     canonical=out/'thumbnail-golden-blue-v2.jpg'
     manifest={'style':STYLE,'creative':creative or {},'art_path':str(art_path),'art_sha256':digest(art_path),'outputs':files,
-              'typography_source_sha256':digest(Path(__file__)),
+              'typography_source_sha256':digest(Path(__file__)),'landscape_text_metrics':landscape_metrics,
               'canonical_upload':{'path':str(canonical),'sha256':digest(canonical),'width':1280,'height':720},
               'preview_only':{'path':str(out/'thumbnail-mobile-preview-only.jpg'),'upload_allowed':False},
               'visual_review':'PENDING','published':False,'additional_music_credits':0}
