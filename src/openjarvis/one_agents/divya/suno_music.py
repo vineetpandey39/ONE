@@ -78,9 +78,9 @@ def prepare(root):
 def browser_job(root,config,mode='prepare'):
     """Hand off to the existing LAO CDP lease; no direct API/session copying."""
     root=Path(root)
-    if mode not in {'prepare','generate','status','inspect'}:raise Blocked('Unknown Suno browser mode')
+    if mode not in {'prepare','generate','status','inspect','download'}:raise Blocked('Unknown Suno browser mode')
     mission=read(root/'mission.json')
-    if mode not in {'status','inspect'}:
+    if mode not in {'status','inspect','download'}:
         if mission.get('selected_suno_song'):raise Blocked('Use the selected recording; no new Suno browser creation')
         prepare(root)
     if mode=='generate':
@@ -90,7 +90,7 @@ def browser_job(root,config,mode='prepare'):
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     checkpoint=root/f'runtime/providers/suno-browser-{mode}-v1.json'
-    if mode=='inspect':
+    if mode in {'inspect','download'}:
         checkpoint=checkpoint.with_name(checkpoint.stem+'-'+digest(Path(__file__).with_name('suno_browser.py'))[:12]+'.json')
     if mode=='prepare' and checkpoint.exists() and read(checkpoint).get('terminal_status')=='Failed':
         revision=digest(Path(__file__).with_name('suno_browser.py'))[:12]

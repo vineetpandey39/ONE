@@ -44,6 +44,7 @@ def _run_local(job):
     allowed['raag'].update({'music_browser_prepare','music_browser_generate'})
     allowed['raag'].add('music_browser_status')
     allowed['raag'].add('music_browser_inspect')
+    allowed['raag'].update({'music_browser_download','music_versions_audit'})
     allowed['raag'].add('approve_lyric_expansion')
     if action not in allowed.get(agent,set()):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
@@ -144,9 +145,12 @@ def _run_local(job):
             result=prepare(root)
         elif action=='music_pilot':
             raise Blocked('DIVYA ElevenLabs pilot creation retired; use Suno music_plan and the authorized browser workflow')
-        elif action in {'music_browser_prepare','music_browser_generate','music_browser_status','music_browser_inspect'}:
+        elif action=='music_versions_audit':
+            from .music_versions import audit_versions
+            result=audit_versions(root)
+        elif action in {'music_browser_prepare','music_browser_generate','music_browser_status','music_browser_inspect','music_browser_download'}:
             from .suno_music import browser_job
-            result=browser_job(root,read(root/'config.json'),{'music_browser_prepare':'prepare','music_browser_generate':'generate','music_browser_status':'status','music_browser_inspect':'inspect'}[action])
+            result=browser_job(root,read(root/'config.json'),{'music_browser_prepare':'prepare','music_browser_generate':'generate','music_browser_status':'status','music_browser_inspect':'inspect','music_browser_download':'download'}[action])
         elif action=='music_compose':
             from .providers import compose
             mission=read(root/'mission.json');config=read(root/'config.json')
@@ -326,7 +330,7 @@ def head_job(job,enqueue):
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
     seat=seat or {'surya_visual_brief':'alankaar','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
-                  'music_browser_status':'raag','music_browser_inspect':'raag',
+                  'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
                   'finish_pipeline':'raag','thumbnail_art':'alankaar','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',

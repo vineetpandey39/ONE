@@ -58,6 +58,50 @@ def _radio(page,label,value):
     if not group:raise Blocked('SUNO_CONTROL_CHANGED: '+label)
     return page.locator(f'input[type="radio"][name="{group}"][value="{value}"]')
 
+def _download_versions(page,root):
+    create=read(root/'runtime/suno-create-request.json')
+    if create.get('status')!='GENERATION_SUBMITTED' or len(create.get('song_urls',[]))!=2:
+        raise Blocked('Two source-bound generated song URLs required for download')
+    target=root/'runtime/suno-downloads.json'
+    manifest=read(target) if target.exists() else {'versions':[],'new_provider_requests':0}
+    for url in create['song_urls']:
+        song_id=urlsplit(url).path.rsplit('/',1)[-1]
+        prior=next((x for x in manifest['versions'] if x['song_url']==url),None)
+        if prior:
+            if digest(Path(prior['path']))!=prior['sha256']:raise Blocked('Downloaded audio changed')
+            continue
+        anchor=page.locator('a[href="'+urlsplit(url).path+'"]').or_(page.locator('a[href="'+url+'"]'))
+        anchor.wait_for(state='visible',timeout=60000)
+        row=anchor.locator('xpath=ancestor::*[.//button[@aria-label="More options"]][1]')
+        row.get_by_role('button',name='More options',exact=True).click()
+        download=page.get_by_role('menuitem',name='Download',exact=True)
+        try:
+            download.wait_for(state='visible',timeout=10000)
+            download.hover()
+            mp3=page.get_by_role('menuitem',name=re.compile(r'^MP3(?: Audio)?$',re.I))
+            mp3.wait_for(state='visible',timeout=10000)
+        except Exception as exc:
+            write(root/'runtime/suno-download-menu.json',{'song_url':url,'body':page.locator('body').inner_text()[-15000:],
+                'controls':page.locator('[role="menuitem"],button').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),text:e.innerText,aria:e.getAttribute('aria-label'),popup:e.getAttribute('aria-haspopup')}))''')})
+            page.keyboard.press('Escape')
+            raise Blocked('SUNO_DOWNLOAD_CONTROL_REVIEW_REQUIRED: inspect saved visible menu') from exc
+        audio=root/'audio/suno-versions'/f'{song_id}.mp3'
+        if audio.exists():raise Blocked('Unreceipted audio exists; reconcile before another download')
+        audio.parent.mkdir(parents=True,exist_ok=True)
+        with page.expect_download(timeout=120000) as transfer:
+            mp3.click()
+        file=transfer.value
+        if file.failure():raise Blocked('Official Suno MP3 download failed')
+        pending=audio.with_suffix('.mp3.pending');file.save_as(str(pending))
+        if pending.stat().st_size<1000:raise Blocked('Downloaded audio is empty')
+        pending.replace(audio)
+        manifest['versions'].append({'song_id':song_id,'song_url':url,'path':str(audio),'sha256':digest(audio),
+            'suggested_filename':file.suggested_filename,'method':'official Suno menu MP3 download',
+            'request_sha256':create['request_sha256']})
+        write(target,manifest)
+    return {'status':'VERSIONS_DOWNLOADED','files':[x['path'] for x in manifest['versions']]+[str(target)],
+        'new_provider_requests':0,'create_clicked':False}
+
 def fill_and_verify(page,payload,account_handle):
     if not page.url.startswith('https://suno.com/create'):
         raise Blocked('SUNO_ACCOUNT_REQUIRED: sign in to the persistent Suno create session')
@@ -90,9 +134,9 @@ def fill_and_verify(page,payload,account_handle):
 
 def run(engine,args):
     root=Path(args['root']).resolve();mode=args.get('mode','prepare')
-    if mode not in {'prepare','generate','status','inspect'}:raise Blocked('Unknown Suno browser action')
+    if mode not in {'prepare','generate','status','inspect','download'}:raise Blocked('Unknown Suno browser action')
     m=read(root/'mission.json')
-    if mode not in {'status','inspect'} and m.get('selected_suno_song'):
+    if mode not in {'status','inspect','download'} and m.get('selected_suno_song'):
         raise Blocked('Existing owner-selected song: do not prepare or regenerate it')
     session=engine.session
     if getattr(session,'binding_key','')!='shloka-suno':raise Blocked('Suno browser owner lease required')
@@ -105,16 +149,6 @@ def run(engine,args):
     write(root/'runtime/suno-browser-preflight.json',{'url':page.url,'title':page.title(),
         'binding_key':getattr(session,'binding_key',''),'context_page_urls':[p.url for p in session.context.pages],
         'adapter_sha256':digest(Path(__file__))})
-    if mode=='inspect':
-        contract=_capture_controls(page,root)
-        songs=page.locator('a[href*="/song/"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({href:e.href,parents:[e.parentElement,e.parentElement?.parentElement,e.parentElement?.parentElement?.parentElement].filter(Boolean).map(p=>({tag:p.tagName,role:p.getAttribute('role'),text:p.innerText?.slice(0,800),buttons:[...p.querySelectorAll('button')].map(b=>({text:b.innerText,aria:b.getAttribute('aria-label'),title:b.getAttribute('title')}))}))}))''')
-        target=root/'runtime/suno-visible-state.json'
-        write(target,{'url':page.url,'title':page.title(),'songs':songs,'body':page.locator('body').inner_text(timeout=15000)[:12000],
-            'controls':page.locator('a,button,input,textarea,[contenteditable="true"],[role="tab"],[role="checkbox"],[role="combobox"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,100),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),expanded:e.getAttribute('aria-expanded'),selected:e.getAttribute('aria-selected'),type:e.getAttribute('type')}))'''),
-            'adapter_sha256':digest(Path(__file__)),'new_provider_requests':0,'create_clicked':False})
-        page.screenshot(path=str(root/'runtime/suno-visible-state.png'),full_page=False)
-        return {'status':'PAGE_INSPECTED','files':[str(target),str(root/'runtime/suno-visible-state.png'),str(contract)],
-                'new_provider_requests':0,'create_clicked':False}
     # A restored persistent profile can first land on Suno's ordinary session
     # recovery page. Reuse that tab and wait for the real composer/account;
     # a temporary recovery shell is neither proof of logout nor spend consent.
@@ -129,6 +163,17 @@ def run(engine,args):
         write(root/'runtime/suno-browser-readiness.json',{'status':'ACCOUNT_READINESS_BLOCKED',
             'url':page.url,'title':page.title(),'create_clicked':False,'new_provider_requests':0})
         raise Blocked('SUNO_ACCOUNT_READINESS_REQUIRED: persistent session has not reached the authorized composer') from exc
+    if mode=='download':return _download_versions(page,root)
+    if mode=='inspect':
+        contract=_capture_controls(page,root)
+        songs=page.locator('a[href*="/song/"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({href:e.href,parents:[e.parentElement,e.parentElement?.parentElement,e.parentElement?.parentElement?.parentElement].filter(Boolean).map(p=>({tag:p.tagName,role:p.getAttribute('role'),text:p.innerText?.slice(0,800),buttons:[...p.querySelectorAll('button')].map(b=>({text:b.innerText,aria:b.getAttribute('aria-label'),title:b.getAttribute('title')}))}))}))''')
+        target=root/'runtime/suno-visible-state.json'
+        write(target,{'url':page.url,'title':page.title(),'songs':songs,'body':page.locator('body').inner_text(timeout=15000)[:12000],
+            'controls':page.locator('a,button,input,textarea,[contenteditable="true"],[role="tab"],[role="checkbox"],[role="combobox"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,100),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),expanded:e.getAttribute('aria-expanded'),selected:e.getAttribute('aria-selected'),type:e.getAttribute('type')}))'''),
+            'adapter_sha256':digest(Path(__file__)),'new_provider_requests':0,'create_clicked':False})
+        page.screenshot(path=str(root/'runtime/suno-visible-state.png'),full_page=False)
+        return {'status':'PAGE_INSPECTED','files':[str(target),str(root/'runtime/suno-visible-state.png'),str(contract)],
+                'new_provider_requests':0,'create_clicked':False}
     if mode=='status':
         handle=read(root/'config.json').get('suno_account_handle','vineet_niittech')
         if not _account(page,handle).is_visible():
