@@ -4,6 +4,32 @@ from .core import Blocked, read, write, digest, fingerprint
 from .lyric_audit import occurrence_audit
 from .suno_music import request
 
+def approve_selected(root,payload):
+    import shutil
+    from .suno_music import intake
+    from .audio_prepare import prepare
+    root=Path(root);m=read(root/'mission.json')
+    if payload.get('owner_audio_approved') is not True or not payload.get('authorization_reference'):
+        raise Blocked('Owner listening approval required')
+    saved=read(root/'runtime/suno-downloads.json')['versions']
+    if len(saved)!=1:raise Blocked('One selected downloaded recording required')
+    row=saved[0];source=Path(row['path']);create=read(root/'runtime/suno-create-request.json')
+    if digest(source)!=row['sha256'] or row['song_url'] not in create['song_urls']:
+        raise Blocked('Approved audio provenance changed')
+    receipt=root/'runtime/music-request.json'
+    if not receipt.exists():
+        intake(root,source,{**create,'song_url':row['song_url'],
+            'authorization_reference':payload['authorization_reference']})
+    if digest(root/'audio/composition.mp3')!=row['sha256']:raise Blocked('A different recording is already selected')
+    transcript=root/'qa/suno-versions'/f"{row['song_id']}-transcript.json"
+    shutil.copy2(transcript,root/'audio/local-transcript.json')
+    binding={'audio_sha256':row['sha256'],'lyrics_sha256':fingerprint(m['lyrics'])}
+    write(root/'reviews/music-and-pronunciation.json',{'approved':True,'binding_sha256':fingerprint(binding),
+        'reviewer':'Owner','authorization_reference':payload['authorization_reference'],
+        'pronunciation_verified':True,'lyrics_match_verified':True,'review_source':'Owner listened to the exact linked MP3 and accepted flagged words'})
+    result=prepare(root)
+    return {**result,'status':'OWNER_APPROVED_AUDIO_PREPARED','source_sha256':row['sha256']}
+
 
 def audit_versions(root):
     root=Path(root)
