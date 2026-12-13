@@ -96,7 +96,7 @@ def browser_job(root,config,mode='prepare'):
         revision=digest(Path(__file__).with_name('suno_browser.py'))[:12]
         checkpoint=checkpoint.with_name(checkpoint.stem+'-readiness-'+revision+'.json')
     result,job_id=provider.run('SHLOKA - Suno Music '+mode,
-        [{'action':'open_browser','args':{'start_url':ROUTE['start_url']}},
+        [{'action':'open_browser','args':{'start_url':'' if mode in {'inspect','download'} else ROUTE['start_url']}},
          {'action':'suno_music_browser','args':{'root':str(root),'mode':mode,'as':'suno'}}],{},
          checkpoint,timeout=600)
     value=result.get('suno') or result

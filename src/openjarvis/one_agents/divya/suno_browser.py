@@ -190,6 +190,9 @@ def run(engine,args):
     if mode=='download':return _download_versions(page,root)
     if mode=='inspect':
         contract=_capture_controls(page,root)
+        write(root/'runtime/suno-dialog-controls.json',{
+            'dialogs':page.get_by_role('dialog').evaluate_all('els=>els.map(e=>({text:e.innerText,html:e.outerHTML.slice(0,24000)}))'),
+            'buttons':page.locator('button').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({text:e.innerText,aria:e.getAttribute('aria-label'),disabled:e.disabled,pressed:e.getAttribute('aria-pressed'),state:e.getAttribute('data-state')}))''')})
         songs=page.locator('a[href*="/song/"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({href:e.href,parents:[e.parentElement,e.parentElement?.parentElement,e.parentElement?.parentElement?.parentElement].filter(Boolean).map(p=>({tag:p.tagName,role:p.getAttribute('role'),text:p.innerText?.slice(0,800),buttons:[...p.querySelectorAll('button')].map(b=>({text:b.innerText,aria:b.getAttribute('aria-label'),title:b.getAttribute('title')}))}))}))''')
         target=root/'runtime/suno-visible-state.json'
         write(target,{'url':page.url,'title':page.title(),'songs':songs,'body':page.locator('body').inner_text(timeout=15000)[:12000],
