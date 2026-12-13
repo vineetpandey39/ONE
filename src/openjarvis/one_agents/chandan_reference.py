@@ -77,11 +77,13 @@ def reference_prompt(manifest, brief):
         'rahul-dravid': ('cricketer', 'bats, balls'),
         'katie-ledecky': ('swimmer', 'sports equipment'),
         'rafael-nadal': ('tennis player', 'rackets, balls'),
+        'yuzuru-hanyu': ('Japanese figure skater', 'skates, blades, medals'),
     }
     if subject_id in reviewed_profiles:
         sport, excluded_gear = reviewed_profiles[subject_id]
         era_rows = ' '.join(
-            f"Age {int(stage['age'])}, year {stage['year']}: {stage['appearance']}; "
+            f"Age {int(stage['age'])}, year {stage['year']}: "
+            f"{'use recognisable sourced period portrait features' if subject_id == 'yuzuru-hanyu' else stage['appearance']}; "
             f"context: {stage['place']}; period equipment: {stage['equipment']}."
             for stage in adult_stages
         )
