@@ -130,7 +130,17 @@ SPORT_PROFILES = {
     "lionel-messi": {"sport": "football", "mechanics": "football anatomy, hands, feet, running, ball contact and kicking mechanics", "equipment": "football"},
     "cristiano-ronaldo": {"sport": "football", "mechanics": "football anatomy, hands, feet, running, ball contact and kicking mechanics", "equipment": "football"},
     "michael-phelps": {"sport": "swimming", "mechanics": "competitive-swimming anatomy, shoulder rotation, butterfly timing, freestyle recovery, starts, turns and physically correct water interaction", "equipment": "pool lanes, starting block, goggles and swim cap"},
+    "yuzuru-hanyu": {
+        "sport": "figure skating",
+        "mechanics": "figure-skating anatomy, blade edges, forward outside-edge Axel takeoff, airborne rotation and landing consistent with the scored attempt",
+        "equipment": "figure skates with competition blades and toe picks",
+    },
 }
+
+SUPPORTED_SPORTS = (
+    "swimming", "tennis", "badminton", "cricket", "basketball", "athletics",
+    "football", "figure skating",
+)
 
 
 def _roadmap(manifest: dict) -> tuple[str, ...]:
@@ -153,7 +163,7 @@ def _sport_profile(manifest: dict, brief: dict) -> dict:
     if explicit == "competitive freestyle swimming":
         explicit = "swimming"
     if explicit:
-        if explicit not in {"swimming", "tennis", "badminton", "cricket", "basketball", "athletics", "football"}:
+        if explicit not in SUPPORTED_SPORTS:
             raise ValueError("Unsupported commissioned sport")
         if subject in SPORT_PROFILES and SPORT_PROFILES[subject]["sport"] != explicit:
             raise ValueError("Commissioned sport conflicts with subject profile")
@@ -168,7 +178,7 @@ def _sport_profile(manifest: dict, brief: dict) -> dict:
             brief.get("working_title", ""),
         )
     ).casefold()
-    for sport in ("swimming", "tennis", "badminton", "cricket", "basketball", "athletics", "football"):
+    for sport in SUPPORTED_SPORTS:
         if sport in haystack:
             return {"sport": sport, "mechanics": f"physically correct {sport} anatomy, equipment handling and action mechanics", "equipment": f"{sport} equipment"}
     return {"sport": "the commissioned sport", "mechanics": "physically correct sport-specific anatomy, equipment handling and action mechanics", "equipment": "sport-specific equipment"}
