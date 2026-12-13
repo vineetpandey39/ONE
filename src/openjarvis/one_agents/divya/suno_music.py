@@ -90,6 +90,8 @@ def browser_job(root,config,mode='prepare'):
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     checkpoint=root/f'runtime/providers/suno-browser-{mode}-v1.json'
+    if mode=='inspect':
+        checkpoint=checkpoint.with_name(checkpoint.stem+'-'+digest(Path(__file__).with_name('suno_browser.py'))[:12]+'.json')
     if mode=='prepare' and checkpoint.exists() and read(checkpoint).get('terminal_status')=='Failed':
         revision=digest(Path(__file__).with_name('suno_browser.py'))[:12]
         checkpoint=checkpoint.with_name(checkpoint.stem+'-readiness-'+revision+'.json')

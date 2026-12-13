@@ -107,8 +107,9 @@ def run(engine,args):
         'adapter_sha256':digest(Path(__file__))})
     if mode=='inspect':
         contract=_capture_controls(page,root)
+        songs=page.locator('a[href*="/song/"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({href:e.href,parents:[e.parentElement,e.parentElement?.parentElement,e.parentElement?.parentElement?.parentElement].filter(Boolean).map(p=>({tag:p.tagName,role:p.getAttribute('role'),text:p.innerText?.slice(0,800),buttons:[...p.querySelectorAll('button')].map(b=>({text:b.innerText,aria:b.getAttribute('aria-label'),title:b.getAttribute('title')}))}))}))''')
         target=root/'runtime/suno-visible-state.json'
-        write(target,{'url':page.url,'title':page.title(),'body':page.locator('body').inner_text(timeout=15000)[:12000],
+        write(target,{'url':page.url,'title':page.title(),'songs':songs,'body':page.locator('body').inner_text(timeout=15000)[:12000],
             'controls':page.locator('a,button,input,textarea,[contenteditable="true"],[role="tab"],[role="checkbox"],[role="combobox"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,100),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),expanded:e.getAttribute('aria-expanded'),selected:e.getAttribute('aria-selected'),type:e.getAttribute('type')}))'''),
             'adapter_sha256':digest(Path(__file__)),'new_provider_requests':0,'create_clicked':False})
         page.screenshot(path=str(root/'runtime/suno-visible-state.png'),full_page=False)
