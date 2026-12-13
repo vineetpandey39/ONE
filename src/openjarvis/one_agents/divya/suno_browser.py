@@ -9,6 +9,47 @@ import re,time
 from .core import Blocked,read,write,fingerprint,require_review,digest
 from .suno_music import request,SETTINGS
 
+SELECTOR_VERSION='suno-composer-2026-12-13-v1'
+SELECTOR_CONTRACT={
+    'account':'a filtered by exact visible authorized handle (avatar alt text ignored)',
+    'model':'button, accessible name <model> Model, exact',
+    'advanced':'tab, accessible name Advanced, aria-selected=true',
+    'lyrics':'[contenteditable="true"][aria-label="Lyrics editor"]',
+    'styles':'label Styles, exact',
+    'title':'placeholder Song Title (Optional), exact',
+    'options':'button, accessible name beginning More Options, aria-expanded',
+    'gender':'button, accessible name Male/Female, selected state readback',
+    'duration_max_personalize':'label ancestor with exactly two native radio inputs; check value and is_checked',
+    'weirdness_style_influence':'input[type="text"][aria-label="<label>"]; exact input_value',
+    'variety':'combobox, accessible name Variety; visible Normal readback',
+    'paid_plan':'link, accessible name Upgrade to Platinum, exact',
+    'create':'button, accessible name Create song, exact; one-click receipt required',
+    'song_links':'a[href*="/song/"]',
+}
+
+def _capture_controls(page,root):
+    target=root/'runtime/suno-selector-contract.json'
+    controls=page.locator('a,button,input,textarea,[contenteditable="true"],[role="tab"],[role="combobox"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length || (e.tagName==='INPUT' && e.type==='radio')).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,100),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),expanded:e.getAttribute('aria-expanded'),selected:e.getAttribute('aria-selected'),pressed:e.getAttribute('aria-pressed'),checked:e.getAttribute('aria-checked'),state:e.getAttribute('data-state'),type:e.getAttribute('type'),name:e.getAttribute('name'),value:e.tagName==='INPUT'?e.value:null,native_checked:e.tagName==='INPUT'?e.checked:null,visible:!!e.getClientRects().length}))''')
+    write(target,{'version':SELECTOR_VERSION,'url':page.url,'adapter_sha256':digest(Path(__file__)),
+        'selectors':SELECTOR_CONTRACT,'controls':controls,'create_clicked':False,'new_provider_requests':0})
+    return target
+
+def _selected(control):
+    return (any(control.get_attribute(a)=='true' for a in ('aria-pressed','aria-checked'))
+            or control.get_attribute('data-state') in {'on','checked'})
+
+def _select_gender(page,value):
+    control=page.get_by_role('button',name=value,exact=True)
+    if not _selected(control):control.click()
+    if not _selected(control):
+        raise Blocked('SUNO_SETTING_READBACK: vocal gender button selection could not be verified')
+
+
+def _account(page, handle):
+    # Avatar alt text can be part of an anchor's accessible name. Match the
+    # exact visible account handle on the link, not that changing image label.
+    return page.locator('a').filter(has_text=re.compile(r'^\s*'+re.escape(handle)+r'\s*$'))
+
 def _radio(page,label,value):
     group=page.get_by_text(label,exact=True).evaluate('''el=>{
       for(let p=el;p;p=p.parentElement){const inputs=p.querySelectorAll('input[type="radio"]');
@@ -20,7 +61,7 @@ def _radio(page,label,value):
 def fill_and_verify(page,payload,account_handle):
     if not page.url.startswith('https://suno.com/create'):
         raise Blocked('SUNO_ACCOUNT_REQUIRED: sign in to the persistent Suno create session')
-    page.get_by_role('link',name=account_handle,exact=True).wait_for(state='visible',timeout=45000)
+    _account(page,account_handle).wait_for(state='visible',timeout=45000)
     model=payload['settings']['model']
     if not page.get_by_role('button',name=model+' Model',exact=True).is_visible():
         raise Blocked('SUNO_MODEL_REQUIRED: select '+model+'; no model fallback')
@@ -31,7 +72,7 @@ def fill_and_verify(page,payload,account_handle):
     page.get_by_placeholder('Song Title (Optional)',exact=True).fill(payload['title'])
     more=page.get_by_role('button',name=re.compile('^More Options'))
     if more.get_attribute('aria-expanded')=='false':more.click()
-    page.get_by_role('checkbox',name=payload['settings']['vocal_gender'],exact=True).check()
+    _select_gender(page,payload['settings']['vocal_gender'])
     _radio(page,'Duration','auto').check();_radio(page,'Max Mode','off').check()
     _radio(page,'Personalize','off').check()
     for label,key in [('Weirdness','weirdness'),('Style Influence','style_influence')]:
@@ -65,27 +106,31 @@ def run(engine,args):
         'binding_key':getattr(session,'binding_key',''),'context_page_urls':[p.url for p in session.context.pages],
         'adapter_sha256':digest(Path(__file__))})
     if mode=='inspect':
+        contract=_capture_controls(page,root)
         target=root/'runtime/suno-visible-state.json'
         write(target,{'url':page.url,'title':page.title(),'body':page.locator('body').inner_text(timeout=15000)[:12000],
             'controls':page.locator('a,button,input,textarea,[contenteditable="true"],[role="tab"],[role="checkbox"],[role="combobox"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,100),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),expanded:e.getAttribute('aria-expanded'),selected:e.getAttribute('aria-selected'),type:e.getAttribute('type')}))'''),
             'adapter_sha256':digest(Path(__file__)),'new_provider_requests':0,'create_clicked':False})
         page.screenshot(path=str(root/'runtime/suno-visible-state.png'),full_page=False)
-        return {'status':'PAGE_INSPECTED','files':[str(target),str(root/'runtime/suno-visible-state.png')],
+        return {'status':'PAGE_INSPECTED','files':[str(target),str(root/'runtime/suno-visible-state.png'),str(contract)],
                 'new_provider_requests':0,'create_clicked':False}
     # A restored persistent profile can first land on Suno's ordinary session
     # recovery page. Reuse that tab and wait for the real composer/account;
     # a temporary recovery shell is neither proof of logout nor spend consent.
     try:
+        write(root/'runtime/suno-readiness-progress.json',{'stage':'WAITING_FOR_COMPOSER','url':page.url})
         page.wait_for_url(re.compile(r'^https://suno\.com/create(?:[/?#]|$)'),timeout=90000)
         handle=read(root/'config.json').get('suno_account_handle','vineet_niittech')
-        page.get_by_role('link',name=handle,exact=True).wait_for(state='visible',timeout=45000)
+        write(root/'runtime/suno-readiness-progress.json',{'stage':'WAITING_FOR_ACCOUNT','url':page.url})
+        _account(page,handle).wait_for(state='visible',timeout=45000)
+        write(root/'runtime/suno-readiness-progress.json',{'stage':'ACCOUNT_VISIBLE','url':page.url})
     except Exception as exc:
         write(root/'runtime/suno-browser-readiness.json',{'status':'ACCOUNT_READINESS_BLOCKED',
             'url':page.url,'title':page.title(),'create_clicked':False,'new_provider_requests':0})
         raise Blocked('SUNO_ACCOUNT_READINESS_REQUIRED: persistent session has not reached the authorized composer') from exc
     if mode=='status':
         handle=read(root/'config.json').get('suno_account_handle','vineet_niittech')
-        if not page.get_by_role('link',name=handle,exact=True).is_visible():
+        if not _account(page,handle).is_visible():
             raise Blocked('SUNO_ACCOUNT_REQUIRED: authorized persistent account not visible')
         value={'status':'SESSION_AUTHENTICATED','account':handle,'session_key':'shloka-suno',
                'url':page.url,'new_provider_requests':0,'form_modified':False,'create_clicked':False}
@@ -95,16 +140,18 @@ def run(engine,args):
     try:
         settings=fill_and_verify(page,payload,read(root/'config.json').get('suno_account_handle','vineet_niittech'))
     except Exception:
+        _capture_controls(page,root)
         write(root/'runtime/suno-form-diagnostic.json',{'url':page.url,
             'body':page.locator('body').inner_text(timeout=15000)[:12000],
-            'controls':page.locator('a,button,input,textarea,[contenteditable="true"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,80),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),type:e.getAttribute('type'),expanded:e.getAttribute('aria-expanded')}))'''),
+            'controls':page.locator('a,button,input,textarea,[contenteditable="true"]').evaluate_all('''els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,role:e.getAttribute('role'),text:e.innerText?.trim().slice(0,80),aria:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),type:e.getAttribute('type'),expanded:e.getAttribute('aria-expanded'),pressed:e.getAttribute('aria-pressed'),checked:e.getAttribute('aria-checked'),state:e.getAttribute('data-state'),className:e.className}))'''),
             'create_clicked':False,'new_provider_requests':0})
         raise
     status=root/'runtime/suno-browser-readback.json'
+    contract=_capture_controls(page,root)
     write(status,{'status':'FORM_VERIFIED','request_sha256':fingerprint(payload),'settings_readback':settings,
         'account':read(root/'config.json').get('suno_account_handle','vineet_niittech'),'url':page.url,
-        'new_provider_requests':0,'mode':mode})
-    if mode=='prepare':return {'status':'FORM_VERIFIED','files':[str(status)],'new_provider_requests':0}
+        'new_provider_requests':0,'mode':mode,'selector_contract':str(contract),'selector_version':SELECTOR_VERSION})
+    if mode=='prepare':return {'status':'FORM_VERIFIED','files':[str(status),str(contract)],'new_provider_requests':0}
     # Preparation never implies spend permission. A hash-bound one-click review
     # is separate from the account balance and from an earlier ElevenLabs cap.
     approval=require_review(root,'suno-create',{'mission_id':m['mission_id'],'request':payload})
