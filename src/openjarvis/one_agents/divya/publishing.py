@@ -293,3 +293,22 @@ def analytics(root):
             'scope':'Lifetime public channel counters; not retention or real-time Studio metrics'}
     write(root/'runtime/channel-statistics.json',result)
     return result
+
+
+def refresh_thumbnails(root):
+    """Reapply exact mission covers to the three existing uploads; never insert."""
+    root=Path(root);receipt=read(root/'publishing/private-upload-receipt.json')
+    manifest=read(root/'publishing/thumbnails/golden-blue-thumbnail-manifest.json')
+    hashes={Path(row['path']).name:row['sha256'] for row in manifest['outputs']}
+    module,access,_,_=client(root);rows=[]
+    for item in receipt['items']:
+        name=('thumbnail-golden-blue-v2.jpg' if item['id']=='long' else item['id']+'-thumbnail-golden-blue-v2.jpg')
+        cover=root/'publishing/thumbnails'/name
+        if digest(cover)!=hashes[name]:raise Blocked('Thumbnail manifest hash changed')
+        current=module._own_video(access,item['video_id'])
+        if current['snippet']['channelId']!=CHANNEL:raise Blocked('Thumbnail target channel mismatch')
+        module.set_thumbnail(access,item['video_id'],module.prepare_thumbnail(cover))
+        rows.append({'id':item['id'],'video_id':item['video_id'],'sha256':digest(cover),'saved':True})
+    result={'status':'THUMBNAILS_SAVED','items':rows,'channel_id':CHANNEL}
+    write(root/'publishing/thumbnail-refresh-receipt.json',result)
+    return result

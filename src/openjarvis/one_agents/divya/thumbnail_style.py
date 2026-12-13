@@ -114,7 +114,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
             if words[split:]:portrait_hook+='<br>'+escape(' '.join(words[split:]))
             portrait=f'''<html lang="hi"><meta charset="utf-8"><style>{common}
             html,body{{width:1080px;height:1920px}}
-            .art{{position:absolute;inset:0;background:url('{art}') 30% top/auto 1920px no-repeat}}
+            .art{{position:absolute;inset:0;background:url('{art}') left top/auto 1920px no-repeat}}
             .shade{{position:absolute;inset:0;background:linear-gradient(90deg,transparent 42%,#03284e33 60%,#03284ecc 100%)}}
             .copy{{position:absolute;left:560px;right:45px;top:830px;text-align:center}}
             .title{{font-size:100px;line-height:1.18;-webkit-text-stroke:4px #06142b}}

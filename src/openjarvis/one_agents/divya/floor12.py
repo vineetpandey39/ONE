@@ -40,7 +40,7 @@ def _run_local(job):
     allowed['alankaar'].add('library_image_intake')
     allowed.update(ares={'metadata'},lyra={'assemble'})
     allowed['ares'].add('finalize_metadata')
-    allowed['echo']={'publisher_preflight','private_upload','public_release','analytics'}
+    allowed['echo']={'publisher_preflight','private_upload','public_release','refresh_thumbnails','analytics'}
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
     allowed['echo'].add('library_seo_verify')
     allowed['echo'].update({'meta_crosspost_daily','meta_crosspost_status'})
@@ -76,11 +76,12 @@ def _run_local(job):
                 if not video.is_relative_to(root):
                     raise ValueError('Mobile media must belong to this mission')
                 result=mobile_bridge.push_short(video,endpoint)
-        elif action in {'publisher_preflight','private_upload','public_release','analytics'}:
-            from .publishing import preflight,upload_private,release_public,analytics
+        elif action in {'publisher_preflight','private_upload','public_release','refresh_thumbnails','analytics'}:
+            from .publishing import preflight,upload_private,release_public,refresh_thumbnails,analytics
             if action=='publisher_preflight':result=preflight(root)
             elif action=='private_upload':result=upload_private(root,private_upload_authorized=payload.get('private_upload_authorized') is True)
             elif action=='public_release':result=release_public(root,public_release_authorized=payload.get('public_release_authorized') is True)
+            elif action=='refresh_thumbnails':result=refresh_thumbnails(root)
             else:result=analytics(root)
         elif action in {'prepare_edit','prepare_draft'}:
             from .editorial import prepare
@@ -348,7 +349,7 @@ def head_job(job,enqueue):
         return commission_daily(job,enqueue)
     payload=bound_payload(job)
     action=payload.get('action','status')
-    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo'}.get(action)
+    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
     seat=seat or {'surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
