@@ -5,6 +5,10 @@ from pathlib import Path
 
 VERSION = 2
 KINDS = {'subject_reveal','environment_depth','timeline','map','stat','action_path','impact_pulse','light_sweep','typography','sport_graphic'}
+SPORT_GRAPHICS = {
+    'athletics', 'cricket', 'tennis', 'badminton', 'football', 'basketball',
+    'swimming', 'figure skating',
+}
 PRESETS = {
  'discovery': ('slow_push', ['subject_reveal']),
  'journey': ('lateral_drift', ['environment_depth']),
@@ -41,7 +45,7 @@ def resolve(shot):
                 raise ValueError('Paths require 2–12 normalized finite points')
             # Paths are schematic unless independently measured; never label them actual trajectory.
             effect['schematic']=True
-        if kind=='sport_graphic' and effect.get('sport') not in {'athletics','cricket','tennis','badminton','football','basketball','swimming'}:
+        if kind=='sport_graphic' and effect.get('sport') not in SPORT_GRAPHICS:
             raise ValueError('Explicit supported sport required')
         normalized.append(effect)
     motion=director.get('camera_motion',motion)
@@ -94,6 +98,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 segments=[(860,320,1060,320),(1060,320,1060,720),(1060,720,860,720),(860,720,860,320),(820,370,1100,370),(820,670,1100,670)]
             elif sport=='swimming':
                 segments=[(440,y,1480,y) for y in (340,420,500,580,660)]
+            elif sport=='figure skating':
+                # Rounded rink perimeter. No trajectory is implied by this diagram.
+                corners = [(520, 400, 180), (1400, 400, 270),
+                           (1400, 640, 0), (520, 640, 90)]
+                perimeter = [
+                    (x + 80 * math.cos(math.radians(angle)),
+                     y + 80 * math.sin(math.radians(angle)))
+                    for x, y, start in corners
+                    for angle in range(start, start + 91, 15)
+                ]
+                segments = [(*start, *end) for start, end in
+                            zip(perimeter, perimeter[1:] + perimeter[:1])]
             else:
                 segments=[(440,320,1480,320),(1480,320,1480,720),(1480,720,440,720),(440,720,440,320),(960,320,960,720)]
             # Each segment is its own narrow quad, never a filled court polygon.
