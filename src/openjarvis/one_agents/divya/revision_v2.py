@@ -29,6 +29,8 @@ class Revision(Motion):
             self.atlas[item['text']]=tile
         super().__init__(root,self.mission,read(root/'edit/v2/caption-cues.json'))
         self.portrait_scenes=self.mission['scenes']
+        from .scene_overlays import scene_context
+        self.overlay_scenes=[scene_context(s,self.mission) for s in self.portrait_scenes]
         self.portrait_follow={}
         follow_path=root/'reviews/portrait-framing.json'
         if follow_path.exists():
@@ -149,6 +151,9 @@ class Revision(Motion):
             glow=np.exp(-((x-240)**2/1000+(y-80)**2/2200))*(.06+.025*math.sin(t*5.1)+.015*math.sin(t*8.2))
             layer=cv2.resize(glow.astype(np.float32),(W,H))[:,:,None]
             frame=np.clip(frame+(255-frame)*layer,0,255).astype(np.uint8)
+        if self.profile and self.mission.get('devotional_overlay_policy','scene-rich-v1')=='scene-rich-v1':
+            from .scene_overlays import apply
+            frame=apply(frame,t,self.overlay_scenes[asset],t-self.bounds[idx],self.bounds[idx+1]-self.bounds[idx])
         if caption:
             current=next((c for c in self.cues if c['start']<=t<c['end']),None)
             if current:
@@ -248,7 +253,8 @@ def main():
     out=root/('edit/unbranded' if args.unbranded else 'edit/v2');out.mkdir(parents=True,exist_ok=True);motion=Revision(root,'' if args.unbranded else 'D I V Y A');beatmap=read(root/'edit/v2/beat-map.json')
     from .core import selected_music
     music=selected_music(root)
-    write(out/'scene-manifest.json',{'distinct_images':len(motion.bank),'shots':[{'start':a,'end':b,'asset':str(motion.bank[i]),'sha256':digest(motion.bank[i])} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'source_music':digest(music),'additional_music_credits':0})
+    from .scene_overlays import spec as overlay_spec
+    write(out/'scene-manifest.json',{'distinct_images':len(motion.bank),'shots':[{'start':a,'end':b,'asset':str(motion.bank[i]),'sha256':digest(motion.bank[i]),'devotional_overlays':overlay_spec(motion.overlay_scenes[i])} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'source_music':digest(music),'additional_music_credits':0})
     for t in [3,9,20,27,34,40,49,60,80,92,130,160]:
         if t<motion.duration:cv2.imwrite(str(out/f'proof-{t:03}.jpg'),motion.frame(t))
     cv2.imwrite(str(out/'portrait-proof.jpg'),motion.portrait(min(52,motion.duration/2)))
@@ -265,7 +271,7 @@ def main():
         validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
         validate_retention_hooks(cut)
     beatmap=plan
-    signature=fingerprint({'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
+    signature=fingerprint({'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
     chunks=out/'chunks';chunks.mkdir(exist_ok=True);paths=[]
     for start in ([] if args.shorts_only else range(0,math.ceil(motion.duration),15)):
         seconds=min(15,motion.duration-start)
