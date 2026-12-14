@@ -6,6 +6,7 @@ preparation and audio intake are local; a browser worker owns the Create click.
 from pathlib import Path
 import re,shutil,json,subprocess
 from .core import Blocked,read,write,fingerprint,digest
+from .suno_create_guard import require_automatic_create_allowed
 
 VERSION='divya-suno-v1'
 STYLE=('Hindi Hanuman devotional bhajan, 72 BPM, gentle steady keherwa taal, '
@@ -75,10 +76,9 @@ def prepare(root):
         str(target.parent/'suno-lyrics.txt'),str(target.parent/'suno-styles.txt'),str(ticket)],
         'new_provider_requests':0,'music_created':False}
 
-def require_automatic_create_allowed(root):
-    hold=Path(root)/'runtime/manual-create-handoff.json'
-    if hold.exists() and read(hold).get('active') is True:
-        raise Blocked('SUNO_MANUAL_CREATE_HANDOFF: owner will click Create; automatic submission is disabled')
+def inspect_checkpoint(root):
+    revision = digest(Path(__file__).with_name('suno_browser.py'))[:12]
+    return Path(root) / f'runtime/providers/suno-browser-inspect-v1-{revision}.json'
 
 
 def browser_job(root,config,mode='prepare'):
@@ -97,7 +97,9 @@ def browser_job(root,config,mode='prepare'):
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     provider=LaoDraft(LaoOrchestratorTool(),config['lao_folder_id'],tuple(Path(p) for p in config['artifact_roots']))
     checkpoint=root/f'runtime/providers/suno-browser-{mode}-v1.json'
-    if mode in {'inspect','download'}:
+    if mode=='inspect':
+        checkpoint=inspect_checkpoint(root)
+    if mode=='download':
         checkpoint=checkpoint.with_name(checkpoint.stem+'-'+digest(Path(__file__).with_name('suno_browser.py'))[:12]+'.json')
     if mode=='prepare' and checkpoint.exists() and read(checkpoint).get('terminal_status')=='Failed':
         revision=digest(Path(__file__).with_name('suno_browser.py'))[:12]
