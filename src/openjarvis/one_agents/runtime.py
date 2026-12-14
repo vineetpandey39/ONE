@@ -4175,12 +4175,8 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         "it would be invented and the book would be unpublishable.\n\n"
         "Commission an INSTRUCTIONAL MANUAL, not an essay and not a point of view. "
         "The reader is buying the ability to do something they cannot do yet. The "
-        "catalogue's own earning titles are the shape to match - Mastering Windows "
-        "Command Line Interface: A Complete Beginner-to-Advanced Guide to CMD, "
-        "PowerShell, and Batch Scripting for Windows Power Users, and Mastering "
-        "Agentic AI: Build, Deploy, and Scale Autonomous AI Systems. Each names a "
-        "skill, names the tools, and promises a journey from one level to another. "
-        "None of them argues a thesis.\n\n"
+        "working title should name the skill and tools and promise a journey "
+        "from one level to another.\n\n"
         "So: no abstract noun plus a colon plus a claim. No why-old-rules-fail, no "
         "hidden-cost-of, no what-nobody-tells-you. Those read as opinion pieces, and "
         "this floor has published seven of them. A manual earns because a reader "
@@ -4301,7 +4297,7 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
                                        "policy": radar_snapshot.get("freshness_policy", "")},
         )
 
-    brief, note = _synthesise(winner)
+    brief, note = _synthesise(winner, radar_snapshot.get("reselected_after_duplicate", ""))
 
     if not brief:
         # Research evidence is a hard requirement. A local planning template

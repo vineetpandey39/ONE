@@ -69,6 +69,26 @@ def is_discovery_resume(job: dict) -> bool:
         ).fetchone())
 
 
+def _untried_catalogue_candidate(radar: dict, events: list, history: list) -> dict:
+    tried = {str((radar.get("winner") or {}).get("topic") or "")}
+    for _, _, kind, _, details in events:
+        key = {"winner_repointed": "promoted", "duplicate_retry": "next_topic",
+               "book_demand_shortlist_completed": "winner"}.get(kind)
+        if key:
+            topic = json.loads(details).get(key)
+            if topic:
+                tried.add(topic)
+    candidates = [
+        row for row in radar["candidates"]
+        if row.get("build_eligible") and row.get("topic") not in tried
+        and not runtime._find_kdp_topic_duplicate(str(row.get("topic") or ""), history)
+    ]
+    in_lane, _, _ = runtime._lane_filtered_shortlist(candidates, {})
+    if not in_lane:
+        raise ValueError("No untried in-lane candidate passes the saved demand and uniqueness gates")
+    return in_lane[0]
+
+
 def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
     """Preserve the old attempt, then reserve the same mission for discovery."""
     home = runtime._home()
@@ -90,6 +110,12 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
             or previous["status"] not in {"blocked", "completed"} or previous.get("external_job")):
         raise ValueError("Expected a blocked HERMES discovery job with no external production")
     result = json.loads(previous["result"])
+    duplicate_recovery = (
+        previous["status"] == "completed" and previous["resume_count"] == 0
+        and result.get("mission_id") == job_id and result.get("mode") == "execute"
+        and "handed_to" in result and result["handed_to"] is None
+        and bool(result.get("duplicate"))
+    )
     if (previous["status"] == "completed" and result.get("governed") == "refused"
             and result.get("reason", "").startswith("this job id has already been executed;")
             and previous["resume_count"] > 0):
@@ -100,10 +126,10 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                 or blocked["status"] != "blocked" or blocked["task"] != previous["task"]):
             raise ValueError("Execution refusal has no matching blocked discovery checkpoint")
         result = json.loads(blocked["result"])
-    elif previous["status"] != "blocked":
+    elif previous["status"] != "blocked" and not duplicate_recovery:
         raise ValueError("Expected a blocked HERMES discovery job")
     snapshot = home / "agent_outputs" / "research" / f"{job_id}-trending-now.json"
-    if (result.get("mode") != "blocked"
+    if ((result.get("mode") != "blocked" and not duplicate_recovery)
             or Path(result.get("radar_snapshot", "")).resolve() != snapshot.resolve()):
         raise ValueError("Expected the original blocked discovery checkpoint")
     raw = snapshot.read_bytes()
@@ -113,7 +139,7 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
         _LOCAL_SYNTHESIS_UNAVAILABLE: "provider_gate",
     }
     snapshot_gate = snapshot_gates.get(result.get("blocked_reason"))
-    reuse_catalogue = snapshot_gate is not None
+    reuse_catalogue = snapshot_gate is not None or duplicate_recovery
     if reuse_catalogue:
         if not _catalogue_snapshot(radar, business_day):
             raise ValueError("Expected an eligible, current-day Floor 05 catalogue snapshot")
@@ -138,7 +164,7 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                 raise ValueError("Publishing floor has active work")
             with closing(sqlite3.connect(mission_db + "?mode=ro", uri=True)) as missions:
                 events = missions.execute(
-                    "SELECT id,job_id,event_type,stage FROM events WHERE mission_id=? ORDER BY id",
+                    "SELECT id,job_id,event_type,stage,details_json FROM events WHERE mission_id=? ORDER BY id",
                     (job_id,),
                 ).fetchall()
             pre_handoff = {"research_started", "freshness_gate_completed", "research_blocked",
@@ -147,22 +173,50 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                 pre_handoff.update({"shortlist_lane_filtered", "winner_repointed",
                                     "book_demand_shortlist_completed", "duplicate_retry"})
             blocked_events = [event for event in events if event[2] == "research_blocked"]
-            if (not blocked_events
-                    or (reuse_catalogue and blocked_events[-1][3] != snapshot_gate)
+            if duplicate_recovery:
+                pre_handoff.update({"research_completed", "duplicate_rejected"})
+                stopped = (bool(events) and events[-1][2:4] == ("duplicate_rejected", "topic_uniqueness_gate")
+                           and json.loads(events[-1][4]) == result["duplicate"])
+                if db.execute("SELECT 1 FROM jobs WHERE id != ? AND instr(task, ?) > 0",
+                              (job_id, job_id)).fetchone():
+                    raise ValueError("HERMES discovery has a linked runtime job")
+            else:
+                stopped = bool(blocked_events) and (
+                    not reuse_catalogue or blocked_events[-1][3] == snapshot_gate)
+            if (not stopped
                     or any(event[1] != job_id or event[2] not in pre_handoff for event in events)):
                 raise ValueError("Mission history does not prove discovery stopped before handoff")
 
+            selected = None
+            revised_raw = raw
+            if duplicate_recovery:
+                selected = _untried_catalogue_candidate(radar, events, runtime._kdp_topic_history())
+                revised_raw = json.dumps({
+                    **radar, "winner": selected, "candidates": [selected],
+                    "reselected_after_duplicate": result["angle"],
+                }, ensure_ascii=False).encode("utf-8")
             revision = int(previous.get("resume_count") or 0) + 1
             checkpoint = checkpoint_dir / f"{job_id}-before-resume-{revision}.json"
             archived_snapshot = checkpoint.with_suffix(".radar.json")
             with archived_snapshot.open("xb") as handle:
                 handle.write(raw)
+            resume_snapshot = archived_snapshot
+            if duplicate_recovery:
+                resume_snapshot = checkpoint.with_suffix(".reselected.json")
+                with resume_snapshot.open("xb") as handle:
+                    handle.write(revised_raw)
+                previous_output = home / "agent_outputs" / f"{job_id}.md"
+                with checkpoint.with_suffix(".rejected.md").open("xb") as handle:
+                    handle.write(previous_output.read_bytes())
             with checkpoint.open("x", encoding="utf-8") as handle:
                 json.dump({
                     "job_id": job_id, "mission_id": job_id, "scheduled_for": slot[0],
                     "replacement_resume_count": revision, "previous_job": previous,
                     "previous_events": events, "previous_snapshot": str(archived_snapshot),
                     "previous_snapshot_sha256": hashlib.sha256(raw).hexdigest(),
+                    "resume_snapshot": str(resume_snapshot),
+                    "resume_snapshot_sha256": hashlib.sha256(revised_raw).hexdigest(),
+                    "selected_topic": selected["topic"] if selected else None,
                 }, handle, indent=2)
             db.execute(
                 "CREATE TABLE IF NOT EXISTS hermes_discovery_resumes "
@@ -180,7 +234,7 @@ def reserve_discovery(job_id: str, checkpoint_dir: Path) -> dict:
                 )
                 db.execute(
                     "INSERT INTO hermes_catalogue_snapshots VALUES (?, ?, ?, ?)",
-                    (job_id, revision, str(archived_snapshot.resolve()), hashlib.sha256(raw).hexdigest()),
+                    (job_id, revision, str(resume_snapshot.resolve()), hashlib.sha256(revised_raw).hexdigest()),
                 )
             db.execute(
                 "UPDATE jobs SET status='reserved', progress=0, error='', result='', "
