@@ -141,8 +141,7 @@ def make_print_interior(source_docx: str | Path, target_docx: str | Path, *,
                         word_count: int = 0, bleed: bool = False) -> dict[str, Any]:
     """Write a copy of the manuscript laid out for print.
 
-    Only the section properties are rewritten; the text, images and styles are
-    left exactly as the factory produced them. Word and KDP re-flow the content
+    Fit section properties, callout tables and images. Word and KDP re-flow the content
     onto the new page size when the file is opened or converted, which is why
     this does not attempt to repaginate anything itself.
     """
@@ -169,6 +168,7 @@ def make_print_interior(source_docx: str | Path, target_docx: str | Path, *,
     document = re.sub(r"<w:pgSz\b[^/]*/>", page_size, document)
     document = re.sub(r"<w:pgMar\b[^/]*/>", margins, document)
     document, shrunk = _fit_images(document, trim, gutter, bleed=bleed)
+    document = _fit_callouts(document, text_width_in(trim, gutter, bleed=bleed))
     parts["word/document.xml"] = document.encode("utf-8")
 
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
@@ -183,6 +183,27 @@ def make_print_interior(source_docx: str | Path, target_docx: str | Path, *,
 
 
 EMU_PER_INCH = 914400
+
+
+def _fit_callouts(document: str, column_inches: float) -> str:
+    # The factory writes fixed-width single-column tables. Word will clip
+    # them unless the grid, preferred table width and cells agree.
+    limit = int((column_inches - 0.125) * TWIPS_PER_INCH)
+
+    def fit(match):
+        table = match.group()
+        if table.count("<w:gridCol ") != 1:
+            return table
+
+        def cap(width):
+            tag = width.group()
+            if not (tag.startswith("<w:gridCol ") or 'w:type="dxa"' in tag):
+                return tag
+            return re.sub(r'w:w="(\d+)"', lambda m: f'w:w="{min(limit, int(m[1]))}"', tag)
+
+        return re.sub(r"<w:(?:tblW|tcW|gridCol)\s[^>]*>", cap, table)
+
+    return re.sub(r"<w:tbl\b[^>]*>(?:(?!<w:tbl\b).)*?</w:tbl>", fit, document, flags=re.S)
 
 
 def text_width_in(trim: Trim, gutter_in: float, *, bleed: bool = False) -> float:

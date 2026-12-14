@@ -9,7 +9,6 @@ import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
-from playwright.sync_api import expect
 
 from openjarvis.tools.kdp_browser_publisher import (
     _AI_VALUES, _read_assigned_isbn, _refuse_if_challenged, close_session, open_session,
@@ -172,6 +171,11 @@ def wait_for_reviewed_preview(page, preview: dict) -> None:
         page.get_by_text(notice, exact=False).first.wait_for(
             state="visible", timeout=15000
         )
+    proof_text = page.locator("body").inner_text()
+    if re.search(r"(?im)^\s*(?:error|\d+\s+errors?)\s*$", proof_text):
+        raise RuntimeError("KDP reports print errors; review corrected proof before approval")
+    if preview.get("pages") and not re.search(r"/\s*" + str(int(preview["pages"])) + r"\b", proof_text):
+        raise RuntimeError("KDP page count no longer matches the reviewed proof")
 
 
 def set_disclosure_tools(page, levels: dict, tools: dict) -> None:
@@ -210,6 +214,7 @@ def submit_reviewed_paperback(packet, approved: dict) -> dict:
     provenance_path = base / "kdp-disclosure-provenance.json"
     provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
     if (provenance["draft_id"] != draft_id or provenance["print_files"] != print_files
+            or (approved.get("tools") and approved["tools"] != provenance["tools"])
             or not provenance["sources"]):
         raise ValueError("Generation tool provenance does not cover this paperback checkpoint")
 
