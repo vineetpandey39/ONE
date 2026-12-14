@@ -37,6 +37,7 @@ def _run_local(job):
     allowed['alankaar'].update({'prepare_production_review','original_shiva_visual_package','word_marker_prepare'})
     allowed['alankaar'].add('apply_portrait_review')
     allowed['alankaar'].add('prepare_thumbnail_revision')
+    allowed['alankaar'].add('thumbnail_anatomy_candidate')
     allowed['alankaar'].add('library_short_render')
     allowed['alankaar'].add('library_image_intake')
     allowed.update(ares={'metadata'},lyra={'assemble'})
@@ -44,7 +45,7 @@ def _run_local(job):
     allowed['echo']={'publisher_preflight','private_upload','public_release','refresh_thumbnails','analytics'}
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
     allowed['echo'].add('library_seo_verify')
-    allowed['echo'].add('verify_private_uploads')
+    allowed['echo'].update({'verify_private_uploads','apply_long_thumbnail_anatomy'})
     allowed['echo'].update({'meta_crosspost_daily','meta_crosspost_status'})
     allowed['raag'].update({'lyric_audit','songwriting_audit','music_compose','music_plan','music_pilot'})
     allowed['raag'].update({'music_browser_prepare','music_browser_generate'})
@@ -78,6 +79,9 @@ def _run_local(job):
                 if not video.is_relative_to(root):
                     raise ValueError('Mobile media must belong to this mission')
                 result=mobile_bridge.push_short(video,endpoint)
+        elif action=='apply_long_thumbnail_anatomy':
+            from .thumbnail_anatomy import apply_long
+            result=apply_long(root,payload)
         elif action=='verify_private_uploads':
             from .private_readback import verify
             result=verify(root)
@@ -91,6 +95,9 @@ def _run_local(job):
         elif action in {'prepare_edit','prepare_draft'}:
             from .editorial import prepare
             result=prepare(root,draft=action=='prepare_draft')
+        elif action=='thumbnail_anatomy_candidate':
+            from .thumbnail_anatomy import candidate
+            result=candidate(root,payload)
         elif action=='prepare_thumbnail_revision':
             from .production_review import prepare_thumbnail_revision
             result=prepare_thumbnail_revision(root,payload)
@@ -362,7 +369,7 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
-    seat=seat or {'verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
+    seat=seat or {'apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
