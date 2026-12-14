@@ -79,6 +79,15 @@ def gates(episode: Path, variant: str) -> dict:
         problems.append("package is not Made for Kids")
     if up.get("containsSyntheticMedia") is not True:
         problems.append("package does not declare AI/synthetic content")
+    if not problems:
+        brief = json.loads((seo / "brief.json").read_text(encoding="utf-8-sig"))
+        if pkg.get("thumbnail", {}).get("episode_hero") != str(brief.get("episode_hero", "")).strip():
+            problems.append("Episode hero changed. Rebuild the package.")
+        import subprocess
+        review = subprocess.run([sys.executable, str(HERE / "brand_review.py"), "check",
+                                 str(thumb), str(master)], capture_output=True, text=True, errors="replace")
+        if review.returncode:
+            problems.append("Trio cover review required. " + review.stderr.strip()[-300:])
     if problems:
         raise GateFailed("; ".join(problems))
     return {"package": pkg, "master": master, "thumbnail": thumb, "master_sha256": _sha(master)}

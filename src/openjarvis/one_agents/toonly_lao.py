@@ -2,13 +2,13 @@
 
 The robot logs in to ChatGPT with the vault asset `chatgptLogin` (no browser session of our own), asks for the
 packaging block, sends the approved Toonly/Moonly reference sheet, and generates the thumbnail backgrounds with
-NO text. praeco_seo.py then builds/audits the package and sets the exact Devanagari hook.
+NO text. praeco_seo.py then builds/audits the package and keeps the final image text-free.
 
     python praeco_lao.py packaging <episode_dir>            -> seo/packaging.txt
     python praeco_lao.py thumbnails <episode_dir> [--n 2]   -> seo/thumbnail/variant-X-base.png + -final.jpg
     python toonly_lao.py concept <episode_dir> <name> "<desc>" -> concept/<name>-front.png (Meshy input)
 
-Each episode supplies seo/brief.json: {"title_seed", "brief", "lyrics_chorus", "teaches", "setting"}.
+Each episode supplies seo/brief.json: {"episode_hero", "title_seed", "brief", "lyrics_chorus", "teaches", "setting"}.
 """
 from __future__ import annotations
 
@@ -31,10 +31,10 @@ ROBOT_ROOTS = (Path(r"E:\ONE-Suite\lao-robot\worker"),)
 TERMINAL = {"Successful", "Failed", "Stopped", "Cancelled", "Faulted"}
 
 PACKAGING_PROMPT = """You are the YouTube packaging producer for Toonly Moonly (Hindi rhymes and kids songs, 3D animated, \
-Made for Kids, audience: Indian parents of 1-6 year olds searching on phones and TV). Based only on the brief below, \
+Made for Kids, audience: Indian parents of 2-5 year olds searching on phones and TV). Based only on the brief below, \
 create the video packaging. Optimize for truthful qualified clicks from parents, for what Indian parents actually type \
 into YouTube search (Hindi, Hinglish and English), and for 30-second retention. Never use another channel's brand or \
-character names. BRIEF: {brief} Chorus: '{chorus}'. Teaches: {teaches}. Output ONLY these lines, one per line, in exact \
+character names. Every thumbnail concept shows Toonly AND Moonly reacting to {hero} in one real story beat. Hooks are internal only. No visible text. BRIEF: {brief} Chorus: '{chorus}'. Teaches: {teaches}. Output ONLY these lines, one per line, in exact \
 key: value format: audience: | core_promise: | primary_query: (exact natural search phrase parents type, 2-6 words) | \
 secondary_queries: (6, comma-separated, mix of Roman Hindi, Devanagari and English) | title_a_searchable: | \
 title_b_intriguing: | title_c_hybrid: | recommended_title: (max 70 characters before ' | Toonly Moonly', mix Devanagari \
@@ -48,16 +48,21 @@ IDENTITY = (
     "Toonly: orange, both floppy ears hanging down, small 3-leaf orange tuft on top of the head, cream face and belly, "
     "pink nose, brown eyes. Moonly: teal/turquoise (never lilac or purple), ONE upright ear on the viewer's LEFT side of "
     "her head and ONE folded floppy ear on the viewer's RIGHT side, heart-shaped white face, peach nose, NO tuft. No "
-    "clothes, no eyelashes, no extra characters, no humans.")
+    "clothes, no eyelashes, only the named episode hero alongside the pair, no unrelated characters, no humans.")
 THUMB_PROMPT = (
-    "Generate an image. Create a high-CTR, mobile-first 16:9 YouTube thumbnail background for the kids song "
-    "'{title}'. CONCEPT: {concept} Setting: {setting}. " + IDENTITY + " EXPRESSIONS: big open-mouth delighted laughs, "
-    "eyes wide and sparkling. COMPOSITION: 16:9. Both pups LARGE - their faces together fill the {char_side} 62 percent "
-    "of the frame, faces fully visible and unobstructed. The {text_side} 0-38 percent is a clean low-detail area kept "
-    "empty for a text overlay added later - no character, prop or splash there. LIGHTING: faces lit first, bright and "
-    "cheerful, rich saturated colours, soft rim light, no dark corners, no blown highlights behind the faces. TEXT: do "
-    "NOT render any text, letters, logos or watermarks. TECHNICAL: wide 16:9, ultra sharp, recognizable at 10 percent "
-    "size, bottom-right corner simple.")
+    "Generate a text-free 16:9 story-first YouTube thumbnail for {title}. "
+    "Episode hero: {hero}. Story beat: {concept}. Location: {setting}. " + IDENTITY +
+    " Both Toonly and Moonly must appear with {hero}. Show all three in one close interaction. "
+    "Frame the hero prominently between two large readable faces. Use gaze and gesture to lead into the action. "
+    "Show distinct reactions. Preserve the hero silhouette and both sets of ears. Rich soft light on all three, "
+    "simple dimensional backdrop, no halos. Fill the composition. No text lane, words, logos or watermark. "
+    "Keep the lower right clear of key details. Make every subject readable at phone size.")
+
+def episode_hero(brief):
+    hero = brief.get("episode_hero")
+    if not isinstance(hero, str) or not hero.strip():
+        raise ValueError("Add episode_hero to seo/brief.json before packaging")
+    return hero.strip()
 
 
 def _tool():
@@ -121,7 +126,7 @@ LOGIN = [
 
 def packaging(episode: Path) -> Path:
     brief = json.loads((episode / "seo" / "brief.json").read_text(encoding="utf-8"))
-    prompt = PACKAGING_PROMPT.format(brief=brief["brief"], chorus=brief["lyrics_chorus"], teaches=brief["teaches"])
+    prompt = PACKAGING_PROMPT.format(hero=episode_hero(brief), brief=brief["brief"], chorus=brief["lyrics_chorus"], teaches=brief["teaches"])
     steps = LOGIN + [
         {"action": "ask_chatgpt", "args": {"prompt": prompt, "timeout_ms": 240000, "settle_ms": 4000,
                                            "expected_markers": ["===END==="], "as": "packaging"}},
@@ -143,14 +148,14 @@ def packaging(episode: Path) -> Path:
 
 
 def identity_check(path: Path) -> dict:
-    """Cheap palette gate: both characters present (orange + teal masses), no lilac/purple character."""
+    """Palette hint only. The hero or set may also be purple. Require a separate visual review."""
     from PIL import Image
     im = Image.open(path).convert("HSV").resize((320, 180))
     px = list(im.getdata()); n = len(px)
     def share(lo, hi, smin=110, vmin=110):
         return sum(1 for h, s, v in px if lo <= h <= hi and s >= smin and v >= vmin) / n
     orange, teal, purple = share(8, 28), share(115, 140), share(185, 215)
-    return {"ok": orange > 0.04 and teal > 0.04 and purple < 0.02,
+    return {"ok": orange > 0.04 and teal > 0.04,
             "orange": round(orange, 3), "teal": round(teal, 3), "purple": round(purple, 3)}
 
 
@@ -160,11 +165,11 @@ def thumbnails(episode: Path, n: int = 2) -> list[dict]:
     pkg = parse_packaging((seo / "packaging.txt").read_text(encoding="utf-8"))
     brief = json.loads((seo / "brief.json").read_text(encoding="utf-8"))
     out = seo / "thumbnail"; out.mkdir(parents=True, exist_ok=True)
+    hero = episode_hero(brief)
     variants = []
-    for i, x in enumerate("abc"[:n]):
-        text_side = "left" if i % 2 == 0 else "right"
+    for x in "abc"[:n]:
         variants.append({"name": x.upper(), "hook": pkg.get(f"thumbnail_hook_{x}", ""),
-                         "concept": pkg.get(f"thumbnail_concept_{x}", ""), "text_side": text_side,
+                         "concept": pkg.get(f"thumbnail_concept_{x}", ""), "episode_hero": hero,
                          "base": str(out / f"variant-{x.upper()}-base.png")})
     steps = LOGIN + [
         {"action": "upload_image_to_chatgpt", "args": {"path": str(REFERENCE_SHEET), "as": "reference_attached"}},
@@ -177,8 +182,7 @@ def thumbnails(episode: Path, n: int = 2) -> list[dict]:
     for v in variants:
         steps.append({"action": "generate_and_download_chatgpt_image", "args": {
             "prompt": THUMB_PROMPT.format(title=brief["title_seed"], concept=v["concept"], setting=brief["setting"],
-                                          char_side="RIGHT" if v["text_side"] == "left" else "LEFT",
-                                          text_side=v["text_side"].upper()),
+                                          hero=hero),
             "filename": v["base"], "max_attempts": 3, "always_nudge_fresh_image": True,
             "as": f"thumb_{v['name']}"}})
     job, status = run_steps("toonly-thumbnails", steps, max_wait=2400)
@@ -193,7 +197,7 @@ def thumbnails(episode: Path, n: int = 2) -> list[dict]:
             results.append({**v, "ok": False, "error": f"no image ({status})"}); continue
         ident = identity_check(base)
         final = out / f"variant-{v['name']}-final.jpg"
-        qc = thumb(base, final, v["hook"], v["text_side"]) if ident["ok"] else {"ok": False}
+        qc = thumb(base, final) if ident["ok"] else {"ok": False}
         results.append({**v, "lao_job": job, "identity": ident, "qc": qc, "final": str(final),
                         "ok": bool(ident["ok"] and qc.get("ok"))})
     (out / "receipt.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
