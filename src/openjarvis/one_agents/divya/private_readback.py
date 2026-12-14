@@ -6,20 +6,25 @@ from urllib.parse import urlparse
 from .core import read,write,digest,Blocked
 from .floor12 import CHANNEL
 
-def verify_snippet(actual,expected):
+def verify_snippet(actual,expected,privacy="private"):
     snippet=actual.get('snippet',{});status=actual.get('status',{})
-    if snippet.get('channelId')!=CHANNEL or status.get('privacyStatus')!='private':
+    if snippet.get('channelId')!=CHANNEL or status.get('privacyStatus')!=privacy:
         raise Blocked('Uploaded video channel/privacy mismatch')
     if (snippet.get('title')!=expected['recommended_title'] or snippet.get('description')!=expected['description']
         or set(snippet.get('tags',[]))!=set(expected['tags'])):
         raise Blocked('Remote private video does not match exact ECHO upload SEO')
     return {'channel_verified':True,'privacy_verified':True,'title_verified':True,'description_verified':True,'tags_verified':True}
 
-def verify(root):
+def verify(root,expected_privacy="private"):
     from .publishing import client
     root=Path(root);receipt=read(root/'publishing/private-upload-receipt.json')
     if receipt.get('status')!='UPLOADED_PRIVATE' or len(receipt.get('items',[]))!=3:
         raise Blocked('Complete private upload receipt required before readback')
+    if expected_privacy not in {'private','public'}:raise Blocked('Unsupported verified visibility')
+    if expected_privacy=='public':
+        released=read(root/'publishing/public-release-receipt.json')
+        if released.get('status')!='PUBLISHED_PUBLIC' or {i['video_id'] for i in released['items']}!={i['video_id'] for i in receipt['items']}:
+            raise Blocked('Exact completed public release receipt required')
     module,access,_,channel=client(root)
     if channel['id']!=CHANNEL:raise Blocked('Private readback account mismatch')
     ledger=module.ledger_load();rows=[]
@@ -29,7 +34,7 @@ def verify(root):
         if prior.get('video_id')!=item['video_id'] or sha!=item['master_sha256']:
             raise Blocked('Private upload source/ledger binding changed')
         if prior.get('thumbnail_set') is not True:raise Blocked('Custom thumbnail upload was not acknowledged as saved')
-        actual=module._own_video(access,item['video_id']);checks=verify_snippet(actual,expected)
+        actual=module._own_video(access,item['video_id']);checks=verify_snippet(actual,expected,expected_privacy)
         thumbnails=actual['snippet'].get('thumbnails') or {}
         if not thumbnails:raise Blocked('Remote thumbnail metadata missing')
         selected=max(thumbnails.values(),key=lambda t:int(t.get('width',0))*int(t.get('height',0)))
@@ -41,12 +46,12 @@ def verify(root):
             target.write_bytes(response.read())
         from PIL import Image
         with Image.open(target) as image:dimensions=list(image.size)
-        rows.append({**item,**checks,'watch_url':f'https://youtu.be/{item["video_id"]}',
+        rows.append({**item,**checks,'visibility':expected_privacy,'watch_url':f'https://youtu.be/{item["video_id"]}',
             'expected_metadata':{k:expected[k] for k in ('recommended_title','description','tags')},
             'upload_body_sha256':digest(root/f'publishing/upload-{item["id"]}.json'),
             'thumbnail_upload_ack':True,'remote_thumbnail_url':url,'remote_thumbnail_path':str(target),
             'remote_thumbnail_sha256':digest(target),'remote_thumbnail_dimensions':dimensions,
             'thumbnail_visual_review':'PENDING_CODEX_INSPECTION'})
-    result={'status':'PRIVATE_CHANNEL_SEO_READBACK_VERIFIED','checked_at_utc':datetime.now(timezone.utc).isoformat(),
-        'channel_id':CHANNEL,'items':rows,'uploaded':True,'published':False,'public_release_authorized':False}
-    write(root/'publishing/private-upload-readback.json',result);return result
+    result={'status':expected_privacy.upper()+'_CHANNEL_SEO_READBACK_VERIFIED','checked_at_utc':datetime.now(timezone.utc).isoformat(),
+        'channel_id':CHANNEL,'items':rows,'uploaded':True,'published':expected_privacy=='public','public_release_authorized':expected_privacy=='public'}
+    write(root/f'publishing/{expected_privacy}-upload-readback.json',result);return result
