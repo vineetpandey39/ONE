@@ -5161,7 +5161,7 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
                 "reason": "Google publishing belongs to GOOGLEBOOKS; HERMES must hand off the existing checkpoint"}
     from openjarvis.tools.approval_store import ApprovalStore, STATUS_APPROVED
     from openjarvis.tools.kdp_browser_publisher import (
-        TitleCreationLimitReached, poll_asin, prepare_draft, prepare_print_draft,
+        TitleCreationLimitReached, load_submitted_packet, poll_asin, prepare_draft, prepare_print_draft,
         submit_approved, validate_packet, write_state,
     )
 
@@ -5170,7 +5170,13 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
     scribe_job_id = str(payload.get("scribe_job_id") or "")
     if not run_dir or not scribe_job_id:
         raise RuntimeError("IMPRIMATUR requires run_dir and scribe_job_id")
-    packet = validate_packet(run_dir)
+    if mode == "poll":
+        packet = load_submitted_packet(
+            run_dir, approval_id=str(payload.get("approval_id") or ""),
+            scribe_job_id=scribe_job_id,
+        )
+    else:
+        packet = validate_packet(run_dir)
 
     # Before any phase, because every phase ends at a storefront. The ASIN
     # poll is exempt: it reads back a listing that is already live, and
@@ -13078,10 +13084,18 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
     try:
         result = handler(job)
     except Exception as exc:  # noqa: BLE001 - recorded, then re-raised unchanged
-        from openjarvis.tools.kdp_browser_publisher import AmazonChallenge, validate_packet, state_path, write_state
+        from openjarvis.tools.kdp_browser_publisher import (
+            AmazonChallenge, load_submitted_packet, state_path, validate_packet, write_state,
+        )
         if job.get("agent_id") == "imprimatur" and isinstance(exc, AmazonChallenge):
             payload = _json_task(job)
-            packet = validate_packet(payload["run_dir"])
+            if str(payload.get("phase") or "").strip().lower() == "poll":
+                packet = load_submitted_packet(
+                    payload["run_dir"], approval_id=str(payload.get("approval_id") or ""),
+                    scribe_job_id=str(payload.get("scribe_job_id") or ""),
+                )
+            else:
+                packet = validate_packet(payload["run_dir"])
             prior = json.loads(state_path(packet).read_text(encoding="utf-8"))
             prior = prior.get("resume_state", prior)
             write_state(packet, "AWAITING_LOGIN", resume_state=prior,

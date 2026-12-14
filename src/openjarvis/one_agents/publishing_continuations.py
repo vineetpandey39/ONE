@@ -7,6 +7,51 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+def resume_failed_kdp_poll(job_id: str, *, business_date: str):
+    """Reserve the exact failed Bookshelf observation for a fresh worker."""
+    from datetime import timedelta
+
+    from openjarvis.one_agents import helios_repair_coordination, runtime
+    from openjarvis.tools.kdp_browser_publisher import load_submitted_packet
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    previous = runtime.get_job(job_id)
+    if not previous or previous["agent_id"] != "imprimatur" or previous["status"] != "failed":
+        raise ValueError("Expected a failed IMPRIMATUR job")
+    payload = json.loads(previous["task"])
+    if payload.get("phase") != "poll":
+        raise ValueError("Only a failed KDP Bookshelf poll can be resumed here")
+    with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
+        if (
+            datetime.now(ist).date().isoformat() != business_date
+            or datetime.fromisoformat(previous["created_at"]).astimezone(ist).date().isoformat()
+            != business_date
+        ):
+            raise ValueError("KDP poll recovery requires a current-day IST obligation")
+        if runtime.get_job(job_id)["status"] != "failed":
+            raise ValueError("Failed KDP poll changed during recovery")
+        load_submitted_packet(payload["run_dir"], approval_id=payload["approval_id"],
+                              scribe_job_id=payload["scribe_job_id"])
+        with runtime._connect() as db:
+            rows = db.execute(
+                "SELECT id, task FROM jobs WHERE agent_id='imprimatur' AND "
+                "(status IN ('queued','reserved','running','awaiting_login') OR created_at>?)",
+                (previous["created_at"],),
+            ).fetchall()
+        root = Path(payload["run_dir"]).resolve()
+        for row in rows:
+            try:
+                other = json.loads(row["task"]).get("run_dir")
+            except (ValueError, AttributeError):
+                continue
+            if other and Path(other).resolve() == root:
+                raise ValueError(f"Reconcile existing KDP job {row['id']} before recovery")
+        return runtime.enqueue_job(
+            "imprimatur", previous["task"], mode=previous["mode"], tier=previous["tier"],
+            dedupe_key=f"kdp-poll-recovery:{job_id}", reserved=True,
+        )
+
+
 def tick(connect, enqueue, *, now=None):
     now = now or datetime.now(timezone.utc).timestamp()
     with connect() as db:

@@ -69,6 +69,33 @@ class SubmissionPacket:
 
 def validate_packet(run_dir: str | Path) -> SubmissionPacket:
     """Validate a LAO KDP packet and freeze the upload inputs by checksum."""
+    return _load_packet(run_dir, check_manuscript=True)
+
+
+def load_submitted_packet(
+    run_dir: str | Path, *, approval_id: str, scribe_job_id: str,
+) -> SubmissionPacket:
+    """Bind a read-only Bookshelf poll to an immutable submitted packet."""
+    base = Path(run_dir).expanduser().resolve()
+    state = json.loads((base / "kdp_publish_state.json").read_text(encoding="utf-8"))
+    if state.get("stage") == "AWAITING_LOGIN" and state.get("resume_phase") == "poll":
+        state = state["resume_state"]
+    if (
+        state.get("stage") not in {"SUBMITTED", "AWAITING_ASIN", "ASIN_ASSIGNED"}
+        or not state.get("submitted_at")
+        or not approval_id
+        or state.get("approval_id") != approval_id
+        or not scribe_job_id
+        or state.get("scribe_job_id", scribe_job_id) != scribe_job_id
+    ):
+        raise ValueError("KDP poll requires a matching submitted checkpoint")
+    packet = _load_packet(base, check_manuscript=False)
+    if state.get("title") != packet.title or state.get("checksums") != packet.checksums:
+        raise ValueError("KDP poll packet differs from the submitted checkpoint")
+    return packet
+
+
+def _load_packet(run_dir: str | Path, *, check_manuscript: bool) -> SubmissionPacket:
     base = Path(run_dir).expanduser().resolve()
     if not base.is_dir():
         raise ValueError(f"KDP run directory does not exist: {base}")
@@ -130,8 +157,9 @@ def validate_packet(run_dir: str | Path) -> SubmissionPacket:
                  for kind in used}
 
     assert manuscript is not None and cover is not None
-    from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
-    assert_clean_manuscript(manuscript)
+    if check_manuscript:
+        from openjarvis.tools.kdp_manuscript_qc import assert_clean_manuscript
+        assert_clean_manuscript(manuscript)
     return SubmissionPacket(
         run_dir=str(base), metadata_path=str(metadata_path),
         manuscript_path=str(manuscript), cover_path=str(cover),
