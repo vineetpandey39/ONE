@@ -37,7 +37,7 @@ def request(mission):
         raise Blocked('Suno lyric sections differ from approved sung-line order')
     if not sections:sections=[{'name':'Verse 1','lines':lines}]
     chunks=[];sung=[];verse=0
-    for s in sections:
+    for section_index,s in enumerate(sections):
         name=s.get('name','')
         chorus=bool(re.search(r'मुखड़ा|chorus|refrain',name,re.I))
         ending=bool(re.search(r'समापन|closing|coda|outro',name,re.I))
@@ -47,7 +47,9 @@ def request(mission):
             verse+=1;label=f'Verse {verse}'
         chunks.append('['+label+']\n'+'\n'.join(s['lines']))
         sung.extend(s['lines'])
-        if not chorus and not ending:chunks.append('[Instrumental Break]')
+        pause_all=mission.get('suno_pause_between_all_sections') is True
+        if ((pause_all and section_index<len(sections)-1) or (not pause_all and not chorus and not ending)):
+            chunks.append('[Instrumental Break]')
     chunks.append('[Instrumental Outro]')
     deity=str(mission.get('deity') or 'Hindu')
     style=mission.get('suno_style_prompt') or STYLE.replace('Hanuman',deity)
