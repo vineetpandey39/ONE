@@ -1,0 +1,103 @@
+"""ALANKAAR-owned premium scene direction and canonical reference gate."""
+from pathlib import Path
+from .core import Blocked,read,write,digest,fingerprint
+from .suno_music import request
+
+VERSION='divya-premium-devotional-v1'
+PREMIUM_DIRECTION=(
+    'Premium cinematic Hindu devotional artwork with the rich, luminous finish of an ornate devotional film still. '
+    'Deep sapphire-blue shadows, controlled saffron and antique-gold accents, dimensional warm key light and cool fill, '
+    'clean subject separation, restrained volumetric light through real atmosphere. Crisp expressive eyes and fine natural '
+    'skin texture, tactile carved stone, detailed silk folds and intricate sacred ornaments; strong foreground, middle-ground '
+    'and distant depth. Rich controlled colour and luminous highlights without clipped whites, dull pastel grading, flat '
+    'grey daylight, plastic skin or excessive smoothing. No text, watermark, logos or modern objects. '
+    'Wide 16:9 landscape, generous complete-head margin, a distinct camera distance and lighting design for each scene. '
+)
+SHIVA_IDENTITY=(
+    'One consistent canonical Lord Shiva, youthful compassionate clean-shaven face without beard or moustache. '
+    'Consistent cool blue skin on all exposed face, torso, arms, hands and feet, darker Neelkanth throat; only the intentional '
+    'white tripundra markings differ. Matted hair, one crescent moon, subtle visible third eye, rudraksha beads and one '
+    'naturally connected cobra around the neck. Modest traditional drape, exactly two anatomically correct arms and legs '
+    'when visible, distinct natural fingers and toes. Trident and damaru must remain intact and plausibly placed. '
+    'No self-worship, duplicate deity, detached limb or invented mythological incident. '
+)
+SCENES=[
+    ('golden_rays','Shiva seated in a monumental carved Kailash temple gateway, warm hanging oil lamps frame the foreground, sapphire mountain valley and golden dawn beyond; full seated figure and complete hair visible.'),
+    ('cloud_drift','Shiva three-quarter portrait beside a richly carved dark stone pillar, warm diya rim light catches rudraksha and silk, deep blue snowy peaks through the opening.'),
+    ('water_glints','A broad Ganga waterfall descends through a mountain gorge behind Shiva, one dignified seated figure on a polished temple terrace, copper sunrise reflected on spray.'),
+    ('incense_ribbons','Shiva in a deep lamp-lit stone sanctum with a clear compassionate face, carved columns recede behind him and faint incense ribbons rise at the edges.'),
+    ('flower_petals','Shiva rests beneath a flowering Himalayan tree in a temple garden, scattered pale flowers and antique-gold lamps lead the eye into an indigo mountain evening.'),
+    ('cloud_drift','Low-angle full Shiva figure on a wide Kailash terrace, one trident beside him, monumental mountains and sculpted deep-blue clouds reveal warm sunrise rays.'),
+    ('golden_rays','Close Shiva portrait with complete hair and crescent, detailed cobra scales and warm expressive eyes, rich saffron fabric and temple-lamp bokeh remain subordinate.'),
+    ('water_glints','Shiva seated at broad stone steps beside a turquoise alpine lake, foreground lamps and rippling water catch gold, distant peaks remain deep sapphire.'),
+    ('incense_ribbons','A human devotee in distant foreground folds hands toward Shiva across a richly carved mountain courtyard, warm lamp rows lead to the calm deity under a blue arch.'),
+    ('flower_petals','Shiva and Parvati seated respectfully in a carved mountain pavilion, Shiva consistently blue and Parvati warm natural complexion, two clearly distinct bodies and restrained flower petals.'),
+    ('golden_rays','A single trident and damaru stand large in the foreground, Shiva clearly recognizable in the middle ground, a sunlit carved gateway opens to layered Kailash peaks.'),
+    ('water_glints','Shiva beside a quiet river bend through cedar-covered mountains, close marigold garlands and lamp-lit stone balustrade create strong foreground depth.'),
+    ('diya_bloom','Close rows of flickering brass diyas lead toward a seated Shiva at blue hour, deep temple architecture surrounds the luminous compassionate face.'),
+    ('cloud_drift','Wide side view of Shiva at a temple balcony above an immense misty valley, warm edge light reveals the blue skin and carved stone while clouds drift below.'),
+    ('flower_petals','Shiva offers a calm blessing gesture from a carved garden seat, all five visible fingers natural, rich blue shadows, gold sunlight and falling petals outside the face.'),
+    ('incense_ribbons','Shiva in profile through the foreground of a hanging brass bell and dark carved arch, soft incense edges and warm lamplight against a vast cool mountain landscape.'),
+    ('water_glints','Ganga emerging gently from the hair of one calm Shiva flows toward a distant mountain cascade, sacred water catches fine golden highlights without duplicate deity reflections.'),
+    ('golden_rays','Shiva standing fully within frame beside Nandi in an ornate stone courtyard, one anatomically natural white bull, warm evening lamps and clear sapphire sky.'),
+    ('cloud_drift','Shiva seated on a broad snowy rock framed by the remains of a carved temple arch, strong warm key light preserves facial depth against indigo storm clouds.'),
+    ('diya_bloom','A human devotee offers fresh flowers before a Shiva shrine, close brass lamps and carved stone textures, one deity representation in the distance and no self-worship.'),
+    ('flower_petals','Close compassionate Shiva looking slightly downward, complete hair and crescent, detailed rudraksha, warm saffron rim light and deep blue garden-temple depth.'),
+    ('water_glints','Shiva seated in a river-facing pavilion, layered arches and antique-gold hanging lamps, broad blue water and warm sunrise reflections beyond.'),
+    ('incense_ribbons','Quiet final Shiva meditation inside a spacious carved Kailash sanctuary, warm oil lamps and restrained incense frame the figure as deep blue mountains recede beyond.'),
+    ('cloud_drift','Closing panoramic temple terrace above Kailash, Shiva complete at left with one intact trident, soft golden dawn opens across sapphire clouds and distant snowy summits.')
+]
+
+def prepare(root,payload):
+    root=Path(root);m=read(root/'mission.json')
+    if str(m.get('deity')).casefold()!='shiva':raise Blocked('Shiva visual revision requires a Shiva mission')
+    if not payload.get('owner_revision_authorized') or not payload.get('authorization_reference'):
+        raise Blocked('Explicit owner visual-quality revision required')
+    if m.get('visual_quality_profile')==VERSION:
+        return {'status':'EXISTING_AGENT_BRIEF','scene_count':len(m['scenes']),'new_provider_requests':0}
+    before=fingerprint(request(m))
+    archive=root/'reviews/rejected-visual-brief-v2.json'
+    if not archive.exists():write(archive,{'scenes':m.get('scenes',[]),'visual_consistency_bible':m.get('visual_consistency_bible'),
+        'reason':'Owner rejected flat/pale reference; preserve old files and prompt provenance'})
+    bible=PREMIUM_DIRECTION+SHIVA_IDENTITY
+    scenes=[]
+    for i,(effect,story) in enumerate(SCENES,1):
+        scenes.append({'id':f'shiva-premium-{i:02d}','image':f'images-quality-v3/quality-{i:02d}.png',
+            'duration':18,'reference_mode':'none' if i==1 else 'canonical','prompt':bible+story,
+            'overlay_context':story,'premium_visual_direction':VERSION})
+    m.update(visual_consistency_bible=bible,visual_quality_profile=VERSION,scenes=scenes,
+        devotional_overlay_policy='scene-rich-v1',visual_reference_review='PENDING')
+    if before!=fingerprint(request(m)):raise Blocked('Visual revision changed the approved Suno request')
+    write(root/'mission.json',m)
+    write(root/'review-package/visual-direction.json',{'owner':'ALANKAAR','version':VERSION,'scene_count':24,
+        'benchmark':'Approved 12-Dec premium palette, material richness and dimensional lighting',
+        'canonical_review_required':True,'new_provider_requests':0,'rejected_assets_preserved':True})
+    write(root/'review-package/thumbnail-brief.json',{'art':'images-quality-v3/thumbnail-story-v1.png',
+        'title_lines':['मन शिव में','लगाओ'],'subtitle':'रुद्राष्टकम्','hooks':['मन शिव में लगाओ'],
+        'composition_family':'story_environment','story_moments':[
+            'Shiva sits clearly at left in an ornate Kailash gateway; a dramatic descending Ganga and golden morning light open a deep sapphire valley beyond, with one small human devotee in foreground'],
+        'layout':'Complete Shiva face/hair at left, large bold two-line hook in low-detail right lane; no type over deity'})
+    write(root/'review-package/metadata-brief.json',{'owner':'ALANKAAR','keyword':'Rudrashtakam',
+        'description':'श्री रुद्राष्टकम् — आठ पारम्परिक संस्कृत श्लोक और अलग फलश्रुति; शिव-स्तुति की शान्त संगीतमय प्रस्तुति।',
+        'hooks':['मन शिव में लगाओ'],'tags':['Rudrashtakam','रुद्राष्टकम्','Shiv Stotram','नमामीशमीशान'],
+        'story_moments':['Shiva in an ornate Kailash gateway above a deep sapphire valley and descending Ganga in golden dawn']})
+    return {'status':'AGENT_PREMIUM_BRIEF_READY','owner':'ALANKAAR','scene_count':24,'new_provider_requests':0,
+        'suno_request_unchanged':True,'canonical_image':scenes[0]['image']}
+
+def approve_reference(root,payload):
+    root=Path(root);m=read(root/'mission.json');image=root/m['scenes'][0]['image']
+    if payload.get('image_sha256')!=digest(image) or payload.get('reviewer')!='Codex agent visual inspection':
+        raise Blocked('Reference review must bind the inspected image')
+    checks=('premium_depth_and_light','rich_material_detail','complete_face_and_hair','canonical_anatomy','consistent_skin','clean_shaven')
+    if not all(payload.get(k) is True for k in checks):raise Blocked('Premium reference visual checks incomplete')
+    review={k:payload[k] for k in ('image_sha256','reviewer',*checks)}
+    write(root/'reviews/premium-reference.json',{**review,'approved':True,'version':VERSION})
+    return {'status':'CANONICAL_PREMIUM_REFERENCE_APPROVED','image_sha256':digest(image),'new_provider_requests':0}
+
+def require_reference(root,mission):
+    if mission.get('visual_quality_profile')!=VERSION:return
+    root=Path(root);path=root/'reviews/premium-reference.json'
+    review=read(path) if path.exists() else {}
+    image=root/mission['scenes'][0]['image']
+    if not image.is_file() or review.get('approved') is not True or review.get('image_sha256')!=digest(image):
+        raise Blocked('Corrected premium canonical reference needs visual inspection before remaining images')

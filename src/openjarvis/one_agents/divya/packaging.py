@@ -1,5 +1,6 @@
 """Channel-specific metadata and export packaging; no publishing side effects."""
 import math
+import json
 import re
 from .core import read, write, digest, artifact, Blocked
 from .seo_tags import valid_tags, tag_characters
@@ -28,6 +29,29 @@ _DEITY_MARKERS={
     'lakshmi':('lakshmi','laxmi','mahalakshmi','लक्ष्मी'),
     'ganesh':('ganesh','ganpati','ganesha','गणेश','गणपति','गजानन'),
 }
+
+_TRADITIONAL_TYPES={'traditional_aarti','traditional_mantra','traditional_stuti',
+                    'traditional_stotram','traditional_chalisa'}
+
+def _traditional(m):
+    return m.get('composition_type') in _TRADITIONAL_TYPES
+
+def _traditional_hybrid(m):
+    if m.get('composition_type')=='traditional_stotram':
+        return 'Full Sanskrit Stotram with Lyrics'
+    if m.get('composition_type')=='traditional_chalisa':
+        return 'Full Chalisa with Lyrics'
+    if m.get('composition_type')=='traditional_mantra':
+        return 'Full Mantra with Lyrics'
+    if m.get('composition_type')=='traditional_stuti':
+        return 'Full Stuti with Lyrics'
+    return 'Full Hindi Aarti with Lyrics'
+
+def _scripture_source_text(sources):
+    # New scriptural missions retain edition, locator, URL and rights as
+    # structured source records. Preserve that evidence in the ARES ledger.
+    return '\n'.join(json.dumps(source,ensure_ascii=False,sort_keys=True)
+                      if isinstance(source,dict) else str(source) for source in sources)
 
 def _content_safe_tags(m,tags):
     """An original Hanuman song must not be advertised as the Chalisa."""
@@ -137,7 +161,7 @@ def _ares_long_form(root,m,brief):
                     'hanuman':'Powerful Hanuman Bhajan 2026','durga':'Powerful Mata Bhajan 2026',
                     'lakshmi':'Full Lakshmi Aarti with Lyrics','ganesh':'Powerful Ganesh Bhajan 2026',
                     'tulsi-vishnu':'Peaceful Tulsi Vivah Bhajan 2026','vishnu':'Full Vishnu Aarti with Lyrics'}.get(deity_key,f'Peaceful {deity} Devotional 2026')
-    traditional=m.get('composition_type') in {'traditional_aarti','traditional_mantra','traditional_stuti'}
+    traditional=_traditional(m)
     year_suffix='' if re.search(r'\b20\d{2}\b',keyword) else ' 2026'
     title=(f'{display} | संपूर्ण {keyword} | Shloka By Shloka' if traditional else
            f'{display} {deity_emoji} | मन की शांति के लिए Powerful {keyword}{year_suffix}')
@@ -163,7 +187,7 @@ def _ares_long_form(root,m,brief):
         f'recommended_title: {title}',
         f'title_a_searchable: {title}',
         f'title_b_intriguing: {display} | पूजा, प्रार्थना और ध्यान के लिए {keyword}',
-        (f'title_c_hybrid: {display} | Full Hindi Aarti with Lyrics' if traditional else
+        (f'title_c_hybrid: {display} | {_traditional_hybrid(m)}' if traditional else
          f'title_c_hybrid: {display} {deity_emoji} | {english_hybrid}'),
         f'core_promise: {core_promise}',
         'audience: Hindi devotional listeners seeking prayer, Aarti, peace and meditation',
@@ -177,7 +201,7 @@ def _ares_long_form(root,m,brief):
     record={'brand':'shloka_by_shloka','language':'hi','video_title':title,
             'full_script':'\n\n'.join(cues),'scene_plan':'\n\n'.join(scene_blocks),
             'packaging':packaging,
-            'claim_ledger':m.get('text_origin','')+'\n'+'\n'.join(m.get('scripture_sources') or []),
+            'claim_ledger':m.get('text_origin','')+'\n'+_scripture_source_text(m.get('scripture_sources') or []),
             'source_note':source_note,
             'original_footage_required':False,'thumbnail_style':'story-first golden-blue devotional cinematic'}
     master=root/'edit/unbranded/master.mp4'
@@ -218,16 +242,17 @@ def _short_description(m,keyword,hook,number):
     display=m.get('display_title') or m['title'].split('|',1)[0].strip()
     full_song=m.get('long_video_url') or _CHANNEL_VIDEOS
     hashtags=' '.join(_visible_hashtags(m))
-    traditional=m.get('composition_type') in {'traditional_aarti','traditional_mantra','traditional_stuti'}
+    traditional=_traditional(m)
     format_line=('verified traditional devotional text की fresh recording' if traditional else
                  'हमारे मूल हिंदी devotional bhajan')
     rights_line=('यह पारंपरिक पाठ है; recording और arrangement नए हैं, किसी third-party audio को copy नहीं किया गया।' if traditional else
                  'यह मूल भक्ति-गीत है, धर्मग्रंथ का उद्धरण नहीं।')
+    lyric_language='Sanskrit' if m.get('composition_type')=='traditional_stotram' else 'Hindi'
     return (f'{keyword} “{display}”\n'
             f'{hook} — {format_line} का यह beat-synced अंश सुनें।\n\n'
             f'पूरा गीत / Full song:\n{full_song}\n\n'
             f'{rights_line} AI-assisted music, vocals and imagery; '
-            'edited with Hindi lyrics by Shloka By Shloka.\n\n'
+            f'edited with {lyric_language} lyrics by Shloka By Shloka.\n\n'
             'कौन-सी पंक्ति आपके मन को छू गई?\n'
             f'Subscribe: {_SUBSCRIBE}\n\n{hashtags}')
 

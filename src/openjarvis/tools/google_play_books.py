@@ -474,7 +474,9 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     expected_genre = primary_genre(metadata)
                     if genre.input_value() != expected_genre:
                         genre.fill(expected_genre.rsplit(' / ', 1)[-1])
-                        option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + re.escape(expected_genre) + r'$'))
+                        # Playwright delimits role-name regexes with '/', also used in BISAC paths.
+                        genre_pattern = re.escape(expected_genre).replace('/', r'\/')
+                        option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + genre_pattern + r'$'))
                         option.wait_for(timeout=10000)
                         option.click()
                         page.get_by_role('button', name='Save', exact=True).click()

@@ -122,14 +122,16 @@ def prepare(root):
     write(root/'qa/scene-overlay-plan.json',{'status':'PLANNED_FOR_RENDER','scenes':overlays,
         'source_type':'animated graphics, not stock footage','all_scenes_have_layers':all(len(s['layers'])>=2 for s in overlays),
         'visual_review':'PENDING_RENDERED_PROOFS'})
-    brief=read(root/'review-package/metadata-brief.json')
-    brief.update(hooks=['नई सुबह नई आस','मन में उजाला','हर दिन नई आशा'],story_moments=[
-        'Surya in a close canonical portrait as a dark quiet river valley opens into a warm golden sunrise, expressing renewed hope',
-        'Surya beside a sunlit field and a clear village path, expressing sincere work and sharing',
-        'A single steady diya leads through blue shadow toward Surya and a calm golden dawn'])
-    write(root/'review-package/metadata-brief.json',brief)
-    write(root/'review-package/thumbnail-brief.json',{'art':'images-quality-v2/thumbnail-story-v1.png',
-        'title_lines':['नई सुबह','नई आस'],'subtitle':'सूर्य भजन',
-        'hooks':brief['hooks'],'story_moments':brief['story_moments']})
+    preserve_agent_briefs(root,m)
     result=editorial(root,draft=True)
     return {**result,'overlay_scene_count':len(overlays),'public_release_allowed':False}
+
+
+def preserve_agent_briefs(root,mission):
+    """Measured production preparation must not replace a specialist brief."""
+    root=Path(root)
+    metadata=root/'review-package/metadata-brief.json'
+    thumbnail=root/'review-package/thumbnail-brief.json'
+    if metadata.is_file() and thumbnail.is_file():
+        return {'status':'PRESERVED_AGENT_BRIEFS'}
+    raise Blocked('Mission-specific metadata and thumbnail briefs required from the specialist agent before production preparation')

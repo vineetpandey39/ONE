@@ -240,6 +240,27 @@ def run(engine,args):
     if mode=='inspect':
         receipt_path=root/'runtime/suno-create-request.json'
         if receipt_path.exists():
+            songs=[]
+            for position,url in enumerate(read(receipt_path).get('song_urls') or []):
+                page.goto(url,wait_until='domcontentloaded')
+                title=read(root/'mission.json')['title']
+                more=page.get_by_role('button',name='More options for '+title,exact=True).first
+                more.wait_for(state='visible',timeout=45000)
+                page.wait_for_timeout(2000)
+                body=page.locator('body').inner_text()[:14000]
+                media=page.locator('audio,video').evaluate_all('''els=>els.map(e=>({tag:e.tagName,readyState:e.readyState,duration:Number.isFinite(e.duration)?e.duration:null,networkState:e.networkState,error:e.error?{code:e.error.code,message:e.error.message}:null,hasSource:!!(e.currentSrc||e.getAttribute('src'))}))''')
+                more.click()
+                download=page.get_by_role('menuitem',name='Download',exact=True)
+                download.wait_for(state='visible',timeout=10000)
+                disabled=not download.is_enabled()
+                songs.append({'url':url,'title':page.title(),'body':body,'media':media,
+                    'download_disabled':disabled,'download_html':download.evaluate('e=>e.outerHTML')})
+                page.screenshot(path=str(root/f'runtime/suno-existing-song-{position+1}.png'),full_page=False)
+                page.keyboard.press('Escape')
+            write(root/'runtime/suno-existing-song-readiness.json',{'songs':songs,
+                'new_provider_requests':0,'create_clicked':False,'download_unlocked':False})
+        receipt_path=root/'runtime/suno-create-request.json'
+        if receipt_path.exists():
             receipt=read(receipt_path)
             urls=receipt.get('song_urls') or []
             if urls and not page.locator('a[href="'+urlsplit(urls[0]).path+'"]').count():
