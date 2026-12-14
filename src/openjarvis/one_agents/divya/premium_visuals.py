@@ -206,3 +206,25 @@ def revise_scene_skin(root,payload):
             scene['prompt']+=instruction;scene['skin_contract']='blue-palms-v1'
     write(root/'mission.json',m)
     return {'status':'SOURCE_SKIN_REVISION_READY','scene':number,'image':corrected['image'],'new_provider_requests':0}
+
+
+def revise_scene_pose(root,payload):
+    root=Path(root);m=read(root/'mission.json');number=int(payload.get('scene_number') or 0)
+    if str(m.get('deity')).casefold()!='shiva' or number<2 or number>len(m['scenes']):
+        raise Blocked('Bounded pose repair must target a non-canonical Shiva scene')
+    old=dict(m['scenes'][number-1]);source=root/old['image']
+    if old.get('pose_repair')=='palms-down-v1':raise Blocked('One bounded palm-down source revision already commissioned; inspect and stop')
+    if (payload.get('source_sha256')!=digest(source) or payload.get('reviewer')!='Codex agent visual inspection'
+        or not payload.get('authorization_reference')):
+        raise Blocked('Pose repair requires exact inspected source and bounded correction authorization')
+    write(root/f'reviews/rejected-source-pose-{number:02d}.json',{'scene':old,'source_sha256':digest(source),
+        'reason':'One skin correction still retained a pink raised palm','authorization_reference':payload['authorization_reference']})
+    m['scenes'][number-1]={**old,'image':f'images-quality-v3/quality-{number:02d}-palms-down-v5.png',
+        'pose_repair':'palms-down-v1','prompt':old['prompt']+
+        ' FINAL BOUNDED POSE CORRECTION: Both hands rest naturally PALM-DOWN on the knees, fingers relaxed, '
+        'only blue BACKS of hands visible. No raised hand, no open palm, no blessing hand gesture. '
+        'This is a quiet seated river-pavilion meditation. Keep exactly two natural arms, all exposed skin blue, '
+        'canonical face and the entire top knot, crescent and trident at least 8 percent below the frame top. '
+        'Use a wide medium camera, retain the rich river pavilion, sunset and gold materials.'}
+    write(root/'mission.json',m)
+    return {'status':'BOUNDED_POSE_REVISION_READY','scene':number,'image':m['scenes'][number-1]['image'],'new_provider_requests':0}
