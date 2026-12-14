@@ -298,7 +298,11 @@ def main():
     plan=read(plan_path)
     if plan.get('source_sha256')!=digest(music) or plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
         raise Blocked('Vocal-first plan is stale')
+    from .short_opening import evidence,opening,VERSION
+    if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
+    ev=evidence(root,music,motion.cues)
     for cut in plan['shorts']:
+        if not opening(cut,motion.cues,ev)['eligible']:raise Blocked('Short audio opening no longer eligible')
         validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
         validate_retention_hooks(cut)
     beatmap=plan

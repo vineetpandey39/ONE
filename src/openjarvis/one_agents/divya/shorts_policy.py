@@ -3,7 +3,8 @@ import math
 import unicodedata
 from .core import Blocked, read, write, digest
 
-POLICY = 'vocals_first_retention_hooks_v2'
+POLICY = 'audio_opening_v3'
+from .short_opening import opening, safe_start, rank, first_word, evidence, VERSION
 
 HOOK_RULES = (
     (('क्रोध','कड़वे बोल'), ('क्रोध कैसे शांत हो?', 'वाणी में प्रेम जगाएँ')),
@@ -69,8 +70,8 @@ def validate_cut(cut, cues, beats, duration):
         raise Blocked('Short must finish a complete lyrical sentence')
     if any(b['start']-a['end']>3 for a,b in zip(selected,selected[1:])):
         raise Blocked('Long instrumental gap inside Short')
-    if not beats or min(abs(start-b) for b in beats)>.10 or min(abs(end-b) for b in beats)>.10:
-        raise Blocked('Cut must use measured beat boundaries')
+    if not beats or (not cut.get('phrase_boundary_end') and min(abs(end-b) for b in beats)>.10):
+        raise Blocked('Cut must use a measured musical/complete-phrase end')
     return {'policy':POLICY,'status':'PASS','first_vocal_seconds':round(selected[0]['start']-start,3),
             'tail_seconds':round(end-selected[-1]['end'],3),'caption_count':len(selected),
             'human_pronunciation_review':'PENDING','motion_review':'PENDING'}
@@ -89,7 +90,7 @@ def _same_lyrics(first, second):
     return not first or not second or len(first & second)/min(len(first),len(second))>=0.8
 
 
-def select_cuts(cues, beats, duration, count=2, sections=None):
+def select_cuts(cues, beats, duration, count=2, sections=None, *, opening_evidence=None, opening_gate=True, pcm=None, diagnostics=None):
     if not cues or not beats:
         raise Blocked('Measured sung cues and beat map required')
     if any(not math.isfinite(float(c[k])) for c in cues for k in ('start','end')):
@@ -105,23 +106,48 @@ def select_cuts(cues, beats, duration, count=2, sections=None):
         for section in sections:
             if not section.get('lines'):continue
             section_starts.add(cursor);cursor+=len(section['lines']);section_ends.add(cursor-1)
+    if opening_gate and opening_evidence is None:raise Blocked('Source-bound ASR audio opening evidence required')
     candidates=[]
     for i,first in enumerate(cues):
         if section_starts is not None and i not in section_starts:continue
         # Never start halfway through a sentence merely because a caption changed.
         if i and not cues[i-1]['text'].rstrip().endswith(('।','॥','.','!','?')):
             continue
-        starts=[b for b in beats if first['start']-1<=b<=first['start']]
-        if not starts:continue
-        start=max(starts)
+        if opening_gate:
+            try:start,start_method=safe_start(first_word(first,opening_evidence),pcm)
+            except Blocked as exc:
+                if diagnostics is not None:diagnostics.append({'cue_index':i,'eligible':False,'reason':str(exc)})
+                continue
+        else:
+            starts=[b for b in beats if first['start']-1<=b<=first['start']]
+            if not starts:continue
+            start=max(starts);start_method='legacy structural test only'
+
         for j,last in enumerate(cues[i:],i):
             if section_ends is not None and j not in section_ends:continue
-            ends=[b for b in beats if last['end']<=b<=last['end']+1]
+            next_vocal=cues[j+1]['start'] if j+1<len(cues) else duration
+            ends=[b for b in beats if last['end']<=b<=min(last['end']+1,next_vocal,duration) and b-start>=15]
+            if opening_gate:
+                fallback=max(start+15,last['end']+.15)
+                if not ends and fallback<=min(last['end']+1,next_vocal,duration):ends=[fallback]
             if not ends:continue
             cut={'start':start,'end':min(ends)}
+            if opening_gate:cut.update(phrase_boundary_end=True,start_alignment=start_method)
+
             try:qa=validate_cut(cut,cues,beats,duration)
             except Blocked:continue
-            candidates.append((abs((cut['end']-start)-30),start,{**cut,'qa':qa},_lyric_words(cut,cues)))
+            if opening_gate:
+                try:report=opening(cut,cues,opening_evidence)
+                except Blocked as exc:
+                    if diagnostics is not None:diagnostics.append({'cue_index':i,'eligible':False,'reason':str(exc)})
+                    continue
+                if diagnostics is not None:diagnostics.append({'cue_index':i,'end_cue_index':j,'cut':cut,'opening':report})
+                if not report['eligible']:continue
+                section_name=next((s.get('name',s.get('id','')) for s in sections or [] if first['text'] in s.get('lines',[])),'')
+                cut['audio_opening']=report
+                score=(*rank(report,section_name),abs((cut['end']-start)-30))
+            else:score=(abs((cut['end']-start)-30),)
+            candidates.append((score,start,{**cut,'qa':qa},_lyric_words(cut,cues)))
     candidates.sort(key=lambda x:(x[0],x[1]))
 
     def choose(offset, selected):
@@ -137,20 +163,20 @@ def select_cuts(cues, beats, duration, count=2, sections=None):
 
     selected=choose(0,[])
     if selected is None:
-        raise Blocked('Not enough lyrically diverse, complete, non-overlapping vocal-first phrases; review timing manually')
+        raise Blocked('Not enough lyrically diverse, complete audio-opening-v3 eligible sections; review source before a separately approved85–90BPM Short pilot. No automatic generation or time stretching')
     chosen=[candidate[2] for candidate in selected]
     result=[]
     for i,cut in enumerate(sorted(chosen,key=lambda c:c['start']),1):
         item=dict(cut,id=f'short-{i:02}',
-                  rationale=('Distinct lyric sets, complete lyrical sections, measured beats' if sections else
-                             'Distinct lyric sets, complete sung sentences, vocal entry under one second, measured beats'))
+                  rationale=('Distinct whole sections, source-bound compact audio opening, safe pre-word lead' if sections else
+                             'Distinct complete sentences and measured phrase boundary'))
         if sections:item['complete_lyrical_sections']=True
         item['hook_overlays']=retention_hook_copy(item,cues)
         validate_retention_hooks(item)
         result.append(item)
     return result
 
-def plan(root):
+def plan(root, *, preview=False):
     from .render import _probe
     from .core import selected_music
     audio=selected_music(root)
@@ -160,6 +186,14 @@ def plan(root):
         raise Blocked('Beat map belongs to different audio')
     duration=float(_probe(audio)['format']['duration'])
     mission=read(root/'mission.json')
+    hold=active_review(root)
+    if hold and not preview:raise Blocked('Unchanged source remains on Short audio-opening review hold; no automatic retry')
+    ev=evidence(root,audio,cues)
+    diagnostics=[]
+    # Decode existing source read-only once. No synthesis, speed change or saved download.
+    import subprocess,numpy as np
+    decoded=subprocess.run(['ffmpeg','-v','error','-i',str(audio),'-f','s16le','-ar','16000','-ac','1','-'],capture_output=True,check=True).stdout
+    pcm=np.frombuffer(decoded,dtype='<i2')
     windows=mission.get('reviewed_short_windows')
     if windows:
         if len(windows)!=2:raise Blocked('Exactly two source-reviewed Short windows required')
@@ -172,11 +206,43 @@ def plan(root):
             qa=validate_cut(cut,cues,beatmap['beats'],duration)
             indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
             if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:raise Blocked('Reviewed Short cuts a complete lyrical section')
+            report=opening(cut,cues,ev)
+            if not report['eligible']:
+                return _review(root,beatmap,ev,diagnostics+[{'cut':cut,'opening':report}],preview,'Reviewed manual window fails the same audio opening gate')
+            cut['audio_opening']=report
             cut.update(qa=qa,complete_lyrical_sections=True,rationale='Source-reviewed complete verse and returning chorus, continuous approved song',hook_overlays=window.get('hook_overlays') or retention_hook_copy(cut,cues))
             validate_retention_hooks(cut);shorts.append(cut)
     else:
-        shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'))
+        try:shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'),opening_evidence=ev,pcm=pcm,diagnostics=diagnostics)
+        except Blocked as exc:return _review(root,beatmap,ev,diagnostics,preview,str(exc))
     result={**beatmap,'shorts':shorts,'shorts_policy':POLICY,'cue_sha256':digest(root/'edit/v2/caption-cues.json')}
     # Separate proposal: preserve published pilot source and its historic receipts.
-    write(root/'edit/v2/vocals-first-plan.json',result)
-    return {'status':'REVIEW_READY','files':[str(root/'edit/v2/vocals-first-plan.json')],'shorts':shorts}
+    result.update(audio_opening_policy=VERSION,opening_policy_code_sha256=digest(__import__('pathlib').Path(__file__).with_name('short_opening.py')),opening_evidence={k:v for k,v in ev.items() if k not in {'words','occurrences'}})
+    write(root/('qa/short-opening-preview.json' if preview else 'edit/v2/vocals-first-plan.json'),result)
+    return {'status':'REVIEW_READY','policy':VERSION,'opening_policy_code_sha256':result['opening_policy_code_sha256'],'files':[str(root/('qa/short-opening-preview.json' if preview else 'edit/v2/vocals-first-plan.json'))],'shorts':shorts}
+
+
+def _review(root,beatmap,ev,diagnostics,preview,reason):
+    result={'status':'REVIEW_REQUIRED','policy':VERSION,'reason':reason,
+            'source_sha256':ev['audio_sha256'],'transcript_sha256':ev['transcript_sha256'],
+            'cue_sha256':digest(root/'edit/v2/caption-cues.json'),
+            'opening_policy_code_sha256':digest(__import__('pathlib').Path(__file__).with_name('short_opening.py')),
+            'candidates':diagnostics,'retry_unchanged_source':False,
+            'recommendation':'Review compact whole lyrical sections first; if fewer than two diverse eligible sections remain, consider a separately approved85–90BPM Short-specific pilot. Never autoCreate or accelerate the approved long song.',
+            'automatic_generation_authorized':False,'long_form_unchanged':True}
+    write(root/('qa/short-opening-preview.json' if preview else 'qa/short-opening-review.json'),result)
+    if not preview:raise Blocked('Short opening v3 requires source review; unchanged-source retries forbidden. See qa/short-opening-review.json')
+    return result
+
+
+def active_review(root):
+    """Source/code-bound terminal review; changing source or policy invalidates it."""
+    from pathlib import Path
+    from .core import selected_music
+    root=Path(root);path=root/'qa/short-opening-review.json'
+    if not path.is_file():return None
+    hold=read(path)
+    if (hold.get('policy')==VERSION and hold.get('source_sha256')==digest(selected_music(root))
+        and hold.get('cue_sha256')==digest(root/'edit/v2/caption-cues.json')
+        and hold.get('opening_policy_code_sha256')==digest(Path(__file__).with_name('short_opening.py'))):return hold
+    return None
