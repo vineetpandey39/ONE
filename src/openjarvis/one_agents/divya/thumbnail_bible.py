@@ -145,7 +145,10 @@ def generation_prompt(mission: dict[str, Any], brief: dict[str, Any]) -> str:
             'for the song\'s renewed morning hope, not a claim that the song narrates a scriptural incident. '
             'Generate artwork only; no lettering, watermark, UI, fake figures or metrics.')
     composition=COMPOSITION_DIRECTION.get(brief.get('composition_family'),'')
-    return (IMAGE_DIRECTION + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + ". " + composition +
+    identity=str(mission.get('visual_consistency_bible') or '')
+    if _deity_key(mission)=='shiva':
+        identity+=' All exposed Shiva skin including palms and fingertips stays cool blue; no pink or flesh-colour patches.'
+    return (IMAGE_DIRECTION + " CANONICAL IDENTITY AND MATERIALS: " + identity + " PRIMARY STORY MOMENT: " + concepts[0]["left_usp"] + ". " + composition +
             " LANDSCAPE COMPOSITOR CONTRACT: 16:9 canvas. Keep the complete deity face, crown, body, hands "
             "and held attributes within the LEFT 0-52 percent of the frame; never cross the 52 percent boundary. "
             "The Hindi compositor's copy lane begins at 55 percent and extends to 97 percent of frame width. "

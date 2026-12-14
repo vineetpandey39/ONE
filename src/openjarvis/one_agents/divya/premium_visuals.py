@@ -107,3 +107,41 @@ def require_reference(root,mission):
     image=root/mission['scenes'][0]['image']
     if not image.is_file() or review.get('approved') is not True or review.get('image_sha256')!=digest(image):
         raise Blocked('Corrected premium canonical reference needs visual inspection before remaining images')
+
+
+def revise_scene_frame(root,payload):
+    """Preserve a rejected source crop and commission a wider source revision."""
+    root=Path(root);m=read(root/'mission.json');number=int(payload.get('scene_number') or 0)
+    if number<2 or number>len(m['scenes']):raise Blocked('Scene repair cannot replace the approved canonical')
+    old=dict(m['scenes'][number-1]);source=root/old['image']
+    if old.get('frame_repair')=='complete-hair-v1':return {'status':'EXISTING_SCENE_REPAIR','scene':number}
+    if payload.get('source_sha256')!=digest(source) or payload.get('reviewer')!='Codex agent visual inspection':
+        raise Blocked('Scene repair needs the exact visually inspected source hash')
+    write(root/f'reviews/rejected-source-frame-{number:02d}.json',{'scene':old,'source_sha256':digest(source),
+        'reason':'Top hair or held attribute clipped at source image edge; framing cannot restore missing pixels'})
+    corrected={**old,'image':f'images-quality-v3/quality-{number:02d}-safe-v4.png','frame_repair':'complete-hair-v1'}
+    corrected['prompt']=(old['prompt']+' SOURCE FRAME CORRECTION: Move the camera farther away for a medium portrait, '
+        'retain the canonical face and visual richness, but show the entire top knot, every hair tip and the complete '
+        'trident tip with clearly visible background above them. The highest hair and trident points must sit at least '
+        '8 percent below the top edge. Keep all face and hair inside the frame with generous side clearance. '
+        'Do not zoom in or crop any part of the head; use a wider medium composition with breathing room.')
+    m['scenes'][number-1]=corrected;write(root/'mission.json',m)
+    return {'status':'SOURCE_FRAME_REVISION_READY','scene':number,'image':corrected['image'],'new_provider_requests':0}
+
+
+def revise_thumbnail_skin(root,payload):
+    root=Path(root);m=read(root/'mission.json')
+    if str(m.get('deity')).casefold()!='shiva':raise Blocked('Blue-palm correction is Shiva-specific')
+    brief=read(root/'review-package/thumbnail-brief.json');source=root/brief['art']
+    if brief.get('skin_repair')=='blue-palms-v1':return {'status':'EXISTING_THUMBNAIL_SKIN_REPAIR'}
+    if payload.get('source_sha256')!=digest(source) or payload.get('reviewer')!='Codex agent visual inspection':
+        raise Blocked('Skin correction requires the exact inspected source thumbnail')
+    write(root/'reviews/rejected-thumbnail-skin-v1.json',{'brief':brief,'source_sha256':digest(source),
+        'reason':'Raised Shiva palm is pink instead of the owner-required consistent blue exposed skin'})
+    brief.update(art='images-quality-v3/thumbnail-story-blue-v2.png',skin_repair='blue-palms-v1')
+    brief['story_moments'][0]+=(' Preserve the existing approved Shiva identity and luminous environment, but all exposed Shiva '
+        'skin MUST be consistently cool blue INCLUDING the raised palm, inner hand, fingertips and nails. '
+        'No pink, peach or human flesh-colour patches anywhere on Shiva. Keep the kneeling human devotee naturally warm-skinned '
+        'and visually distinct from blue Shiva. Keep complete hair and trident inside the frame.')
+    write(root/'review-package/thumbnail-brief.json',brief)
+    return {'status':'THUMBNAIL_SKIN_REVISION_READY','art':brief['art'],'new_provider_requests':0}
