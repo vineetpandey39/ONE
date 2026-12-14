@@ -29,8 +29,9 @@ def prepare_render_plan(path):
                     raise ValueError("Scene-specific graphic direction required: " + shot["shot_id"])
                 # A rink outline over a portrait teaches no technique. Use a
                 # concise chapter fact/title, never an invented action trajectory.
+                kind = effect.get("kind") if placeholder else "typography"
                 effect.clear()
-                effect.update(kind="typography", start=0.16, end=0.78,
+                effect.update(kind=kind, start=0.16, end=0.78,
                               text=text[:90], claim_ids=shot["claim_ids"])
                 changed.append(shot["shot_id"])
     if changed:
@@ -152,12 +153,15 @@ def review(path, *, reviewer=None):
                 "observations": row.get("observations", ""), "visual_checks": {k: row.get(k) for k in CHECKS},
                 "reviewer": "local:qwen3.5:9b", "review_version": VERSION}
         p.write(target, {"status": "reviewing", "reference_sha256": reference_hash, "shots": gates})
-        p.write(path / "runtime/active.json", {"agent": "chandan", "status": "reviewing_scene_pixels",
+        active_path = path / "runtime/active.json"
+        active = p.read(active_path) if active_path.is_file() else {}
+        p.write(active_path, {**active, "agent": "chandan", "status": "reviewing_scene_pixels",
                 "processed": len(gates), "passed": sum(g.get("editorial_status") == "passed" for g in gates.values()),
                 "total": len(plan)})
         print(f"Scene QC: {len(gates)}/{len(plan)} inspected", flush=True)
     rejected = [s["shot_id"] for s in plan if gates.get(s["shot_id"], {}).get("editorial_status") != "passed"]
     result = {"status": "passed" if not rejected else "review_required", "reference_sha256": reference_hash,
-              "reviewer": "local:qwen3.5:9b", "review_version": VERSION, "shots": gates, "rejected": rejected}
+              "reviewer": "hash-bound scene reviewers", "reviewers": sorted({g.get("reviewer", "unknown") for g in gates.values()}),
+              "review_version": VERSION, "shots": gates, "rejected": rejected}
     p.write(target, result)
     return result

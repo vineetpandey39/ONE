@@ -969,6 +969,14 @@ def build_package(record: dict[str, Any], *, master: Path, plan_path: Path, port
         "keyword_stuffing_allowed": False, "public_publish_authorized": False,
         "generation": {"chapters": label_source, "chapter_timing": timing, "metadata": meta_source, "models": local_llm.ladder("short") if llm is ollama_json else None},
     }
+    if channel == SONIA:
+        package['thumbnail'].update(
+            creative_owner=sonia_thumbnail_bible.BRAND, creative_bible=sonia_thumbnail_bible.VERSION,
+            required_layout='Story-led scene; measured hook lane opposite Sonia; preserve anatomy and story action',
+            max_words=4,
+            chatgpt_prompt_template=sonia_thumbnail_bible.image_prompt(
+                title='{video_title}', destination='{destination}', visual='{left_usp}',
+                expression='{sonia_expression}', hook='{thumbnail_text}', layout='right', text_zone=0.38))
     return youtube_shopping.attach_to_package(
         package, script=record.get("full_script", ""), owner="LYRA", content_format="youtube_long",
         contract=record.get("shopping_contract"),

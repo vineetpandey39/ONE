@@ -7287,9 +7287,10 @@ def _run_ares(job: dict[str, Any]) -> dict[str, Any]:
                 "sonia_expression": "concerned curiosity, alert eyes", "text": hook,
             }]
             package["thumbnail"]["chatgpt_prompt_template"] += (
-                "\n\nCURRENT CTR REPAIR: use a cinematic near-black/navy background with controlled red and cyan side "
-                "accents. Do not use a world map or route diagram. Show exactly one Burj Khalifa, one aircraft and "
-                "one large cancellation cue. Keep Sonia large and identity-accurate."
+                "\n\nCURRENT STORY-FIRST REPAIR: use only the approved visual brief below. "
+                "Do not use a world map or route diagram unless that brief explicitly needs one. "
+                "No landmark, aircraft or cancellation cue may be inherited from another episode. "
+                "Keep Sonia identity-accurate; put scale and emotion in the depicted story. Approved visual: " + visual
             )
             package_path.write_text(json.dumps(package, ensure_ascii=False, indent=2), encoding="utf-8")
             from openjarvis.one_agents import ares_thumbnail

@@ -76,6 +76,8 @@ def main():
                     runtime.fail_job(job["id"], error)
                     write(state / "last-error.json", {"job": job["id"], "error": str(error),
                                                      "traceback": traceback.format_exc()})
+                    write(state / "active.json", {"job_id": job["id"], "agent": job["agent_id"],
+                          "status": "failed", "error": str(error)})
                     raise
                 finally:
                     stop_heartbeat.set()
@@ -111,7 +113,16 @@ def recover_failed(job, state, mission, max_retries=20):
         if attempts >= max_retries or old in seen:
             raise RuntimeError("Failed retry chain exhausted; inspect before retry")
         seen.add(old)
-        job = enqueue(job["agent_id"], job["task"], mode=job["mode"],
+        task = job["task"]
+        packet = json.loads(task)
+        if (job["agent_id"] == "chandan" and packet.get("checkpoint") in
+                {"scene_visual_qc", "reviewed_scene_images_to_render"}):
+            # CHANDAN dedupes even terminal checkpoint identities. A deliberate
+            # recovery is a descendant of the failure, not a replay of its ID.
+            # Retain the original evidence: changed inputs still fail closed.
+            packet.update(continuation_of=old, retry_of=old)
+            task = json.dumps(packet)
+        job = enqueue(job["agent_id"], task, mode=job["mode"],
                       dedupe_key=f"origin_to_ovation:retry:{old}")
         write(state / f"retry-{old}.json", {"previous": old, "retry": job["id"]})
         attempts += 1
