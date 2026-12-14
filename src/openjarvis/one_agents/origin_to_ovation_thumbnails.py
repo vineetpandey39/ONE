@@ -98,10 +98,12 @@ def resemblance(image: Path, headline: str, earlier: list[dict[str, Any]]) -> li
         distance = bin(mine ^ dhash(other["image"])).count("1")
         if distance <= SIMILAR_BITS:
             reasons.append(f"picture matches {other['mission']} ({distance}/64 bits apart)")
-        phrase = shared_phrase(headline, other["headline"])
-        if phrase:
-            reasons.append(f"headline repeats '{phrase}' from {other['mission']}")
-    return reasons
+    return reasons + headline_repeats(headline, earlier)
+
+
+def headline_repeats(headline: str, earlier: list[dict[str, Any]]) -> list[str]:
+    return [f"headline repeats '{phrase}' from {other['mission']}"
+            for other in earlier if (phrase := shared_phrase(headline, other["headline"]))]
 
 
 def choose(concepts: list[dict[str, Any]], choice: str | None) -> dict[str, Any] | None:

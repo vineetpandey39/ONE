@@ -639,10 +639,12 @@ def run_stage(job, *, enqueue):
                 concept = dict(concept)
                 concept.setdefault("name", f"concept-{index:02d}")
                 image = master_dir / "thumbnails" / f"{concept['name']}.png"
-                image_provider(path, {"shot_id": concept["name"], "image": str(image), "reference": reference,
-                                      "prompt": f"{concept['prompt']} {FACELESS_RULES} "
-                                                f"Headline text exactly: {concept['headline']}."})
-                reasons = T.resemblance(image, concept["headline"], earlier)
+                reasons = T.headline_repeats(concept["headline"], earlier)
+                if not reasons:
+                    image_provider(path, {"shot_id": concept["name"], "image": str(image), "reference": reference,
+                                          "prompt": f"{concept['prompt']} {FACELESS_RULES} "
+                                                    f"Headline text exactly: {concept['headline']}."})
+                    reasons = T.resemblance(image, concept["headline"], earlier)
                 concepts.append({**concept, "image": str(image), "rejected": reasons})
             picked = T.choose(concepts, metadata.get("thumbnail_choice"))
             write(path / "runtime" / "thumbnail-concepts.json",
@@ -663,15 +665,17 @@ def run_stage(job, *, enqueue):
                     write(seo_path, {**read(seo_path), "title": picked["title"]})
                 write(path / "runtime" / "thumbnail-title.json",
                       {"concept": picked["name"], "title": picked["title"], "used": not reasons, "refused": reasons})
-        image_provider(path, {
-            "shot_id": "thumbnail", "image": str(master_dir / "thumbnail.png"),
-            "reference": reference,
-            "prompt": metadata.get("thumbnail_prompt", "Create a premium 16:9 cinematic CGI biography thumbnail. "
-                      "Show a large recognisable emotional front or three-quarter face with historically accurate equipment. "
-                      "Use the episode metadata for a 2-to-4-word conflict headline; no rear silhouette or invented identity.")})
+        else:
+            image_provider(path, {
+                "shot_id": "thumbnail", "image": str(master_dir / "thumbnail.png"),
+                "reference": reference,
+                "prompt": metadata.get("thumbnail_prompt", "Create a premium 16:9 cinematic CGI biography thumbnail. "
+                          "Show a large recognisable emotional front or three-quarter face with historically accurate equipment. "
+                          "Use the episode metadata for a 2-to-4-word conflict headline; no rear silhouette or invented identity.")})
         if manifest.get("upload_policy") == "package_only_until_later_explicit_user_instruction":
             return {"status": "package_ready_upload_not_authorized", "mission_id": path.name,
-                    "master": str(master_dir / "master.mp4"), "seo": str(path / "runtime" / "seo.json")}
+                    "master": str(master_dir / "master.mp4"), "seo": str(path / "runtime" / "seo.json"),
+                    "thumbnail": str(master_dir / "thumbnail.png")}
 
         # An upload is never inferred from a generated thumbnail.
         from openjarvis.one_agents.chandan_release import editorial_ready

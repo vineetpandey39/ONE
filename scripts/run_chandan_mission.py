@@ -20,6 +20,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mission", default="sachin-first-video")
     parser.add_argument("--resume-job", help="Continue this exact existing same-mission job and its durable handoffs")
+    parser.add_argument("--thumbnail-revision", help="Reviewed editorial metadata SHA-256 for a blocked ECHO retry")
     parser.add_argument("--stop-before-agent", help="Leave this downstream handoff reserved for separate operation")
     args = parser.parse_args()
     mission = args.mission
@@ -40,7 +41,11 @@ def main():
         if args.resume_job:
             job = runtime.get_job(args.resume_job)
             validate_scope(job["task"], mission)
+            if args.thumbnail_revision:
+                job = resume_blocked_thumbnail(job, state, args.thumbnail_revision)
         else:
+            if args.thumbnail_revision:
+                parser.error("--thumbnail-revision requires --resume-job")
             job = enqueue("helios", json.dumps({"brand": "origin_to_ovation",
                           "mission_id": mission, "stage": "commission"}), mode="execute",
                           dedupe_key=f"origin_to_ovation:{mission}:runtime-commission-records-v2")
@@ -101,6 +106,49 @@ def validate_scope(task, mission):
     payload = json.loads(task)
     if payload.get("brand") != "origin_to_ovation" or payload.get("mission_id") != mission:
         raise ValueError("Isolated driver may only execute its commissioned brand and mission")
+
+
+def resume_blocked_thumbnail(job, state, revision):
+    from openjarvis.one_agents import echo_recovery, helios_repair_coordination
+    from openjarvis.one_agents import origin_to_ovation as origin, origin_to_ovation_thumbnails as thumbnails
+
+    result = json.loads(job.get("result") or "{}")
+    task = json.loads(job["task"])
+    if (job["agent_id"] != "echo" or job["mode"] != "execute" or job["status"] != "blocked"
+            or result.get("status") != "thumbnail_concepts_rejected"
+            or not echo_recovery.is_current_ist_job(job)):
+        raise ValueError("Expected today's blocked ECHO thumbnail concepts")
+    mission = state.parent
+    master = mission / "production/master-v1"
+    metadata_path = master / "editorial-metadata.json"
+    with helios_repair_coordination.external_repair_guard(runtime._connect, job):
+        origin.verify_packet(task, mission, "echo")
+        if origin.read(mission / "mission.json").get("upload_policy") != "package_only_until_later_explicit_user_instruction":
+            raise ValueError("Thumbnail recovery requires the existing package-only policy")
+        if origin.digest(metadata_path) != revision:
+            raise ValueError("Thumbnail metadata changed since review")
+        concepts = origin.read(metadata_path).get("thumbnail_concepts") or []
+        previous_names = {concept["name"] for concept in result["concepts"]}
+        earlier = thumbnails.earlier_thumbnails(mission.parent, mission.name)
+        if not concepts or any(
+            not concept.get("name") or Path(concept["name"]).name != concept["name"]
+            or concept["name"] in previous_names or concept.get("title")
+            or not concept.get("prompt") or not concept.get("headline")
+            or thumbnails.headline_repeats(concept["headline"], earlier)
+            for concept in concepts
+        ):
+            raise ValueError("Expected fresh, distinct thumbnail concepts that preserve ARES SEO")
+        with runtime._connect() as db:
+            active = db.execute(
+                "SELECT id FROM jobs WHERE agent_id='echo' AND status IN ('queued','reserved','running')"
+            ).fetchone()
+        if active:
+            raise helios_repair_coordination.RepairDeferred("ECHO has active work: " + active["id"])
+        replacement = enqueue(job["agent_id"], job["task"], mode=job["mode"], tier=job["tier"],
+                              dedupe_key=f"origin_to_ovation:thumbnail-retry:{job['id']}:{revision}")
+        write(state / f"retry-{job['id']}.json",
+              {"previous": job["id"], "retry": replacement["id"], "checkpoint_revision": revision})
+        return replacement
 
 
 def recover_failed(job, state, mission, max_retries=20):
