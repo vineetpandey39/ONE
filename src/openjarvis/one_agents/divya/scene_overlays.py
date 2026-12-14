@@ -11,6 +11,14 @@ def scene_context(scene,mission):
     return item
 
 def direction(scene):
+    explicit=scene.get('overlay_layers')
+    if explicit is not None:
+        allowed={'golden_rays','cloud_drift','sun_pollen','low_mist','water_glints','incense_ribbons',
+                 'rising_embers','flower_petals','diya_bloom','floating_chaff'}
+        if (not isinstance(explicit,(list,tuple)) or not 2<=len(explicit)<=3
+                or len(set(explicit))!=len(explicit) or any(item not in allowed for item in explicit)):
+            raise ValueError('Explicit devotional overlay plan must contain two or three distinct supported layers')
+        return tuple(explicit)
     text=scene.get('prompt','').casefold()
     if any(x in text for x in ('diya','lamp','evening','dusk')):
         return ('diya_bloom','rising_embers','flower_petals')

@@ -33,7 +33,7 @@ def _run_local(job):
     allowed['alankaar'].add('reframe_shorts')
     allowed['alankaar'].add('images')
     allowed['alankaar'].add('surya_visual_brief')
-    allowed['alankaar'].update({'premium_visual_brief','approve_premium_reference','repair_premium_scene','repair_premium_thumbnail'})
+    allowed['alankaar'].update({'premium_visual_brief','approve_premium_reference','repair_premium_scene','repair_premium_thumbnail','premium_overlay_plan'})
     allowed['alankaar'].add('prepare_production_review')
     allowed['alankaar'].add('apply_portrait_review')
     allowed['alankaar'].add('prepare_thumbnail_revision')
@@ -99,9 +99,9 @@ def _run_local(job):
         elif action=='prepare_production_review':
             from .production_review import prepare
             result=prepare(root)
-        elif action in {'premium_visual_brief','approve_premium_reference','repair_premium_scene','repair_premium_thumbnail'}:
-            from .premium_visuals import prepare,approve_reference,revise_scene_frame,revise_thumbnail_skin
-            result={'premium_visual_brief':prepare,'approve_premium_reference':approve_reference,'repair_premium_scene':revise_scene_frame,'repair_premium_thumbnail':revise_thumbnail_skin}[action](root,payload)
+        elif action in {'premium_visual_brief','approve_premium_reference','repair_premium_scene','repair_premium_thumbnail','premium_overlay_plan'}:
+            from .premium_visuals import prepare,approve_reference,revise_scene_frame,revise_thumbnail_skin,apply_overlay_plan
+            result={'premium_visual_brief':prepare,'approve_premium_reference':approve_reference,'repair_premium_scene':revise_scene_frame,'repair_premium_thumbnail':revise_thumbnail_skin,'premium_overlay_plan':apply_overlay_plan}[action](root,payload)
         elif action=='surya_visual_brief':
             from .manual_commission import visual_brief
             result=visual_brief(root,payload)
@@ -354,7 +354,7 @@ def head_job(job,enqueue):
     payload=bound_payload(job)
     action=payload.get('action','status')
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
-    seat=seat or {'repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
+    seat=seat or {'premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',

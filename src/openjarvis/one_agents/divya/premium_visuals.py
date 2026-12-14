@@ -4,6 +4,14 @@ from .core import Blocked,read,write,digest,fingerprint
 from .suno_music import request
 
 VERSION='divya-premium-devotional-v1'
+OVERLAY_GROUPS={
+    'golden_rays':('golden_rays','sun_pollen','cloud_drift'),
+    'cloud_drift':('cloud_drift','low_mist','golden_rays'),
+    'water_glints':('water_glints','low_mist','golden_rays'),
+    'incense_ribbons':('incense_ribbons','rising_embers','golden_rays'),
+    'flower_petals':('flower_petals','sun_pollen','golden_rays'),
+    'diya_bloom':('diya_bloom','rising_embers','flower_petals'),
+}
 PREMIUM_DIRECTION=(
     'Premium cinematic Hindu devotional artwork with the rich, luminous finish of an ornate devotional film still. '
     'Deep sapphire-blue shadows, controlled saffron and antique-gold accents, dimensional warm key light and cool fill, '
@@ -64,7 +72,7 @@ def prepare(root,payload):
     for i,(effect,story) in enumerate(SCENES,1):
         scenes.append({'id':f'shiva-premium-{i:02d}','image':f'images-quality-v3/quality-{i:02d}.png',
             'duration':18,'reference_mode':'none' if i==1 else 'canonical','prompt':bible+story,
-            'overlay_context':story,'premium_visual_direction':VERSION})
+            'overlay_context':story,'overlay_group':effect,'overlay_layers':list(OVERLAY_GROUPS[effect]),'premium_visual_direction':VERSION})
     m.update(visual_consistency_bible=bible,visual_quality_profile=VERSION,scenes=scenes,
         devotional_overlay_policy='scene-rich-v1',visual_reference_review='PENDING')
     if before!=fingerprint(request(m)):raise Blocked('Visual revision changed the approved Suno request')
@@ -125,7 +133,15 @@ def revise_scene_frame(root,payload):
         'trident tip with clearly visible background above them. The highest hair and trident points must sit at least '
         '8 percent below the top edge. Keep all face and hair inside the frame with generous side clearance. '
         'Do not zoom in or crop any part of the head; use a wider medium composition with breathing room.')
-    m['scenes'][number-1]=corrected;write(root/'mission.json',m)
+    m['scenes'][number-1]=corrected
+    if payload.get('enforce_future_headroom') is True:
+        for scene in m['scenes'][1:]:
+            if (root/scene['image']).exists() or scene.get('headroom_contract')=='full-head-eight-percent-v1':continue
+            scene['prompt']+=(' FRAME SAFETY: Use a medium or wide camera distance. The entire top knot, crescent, '
+                'hair tips and trident tip must have visible background above them, at least 8 percent of frame height '
+                'below the top edge. No close-up crop of head, hair or sacred attributes. Keep face and hair safely inside all edges.')
+            scene['headroom_contract']='full-head-eight-percent-v1'
+    write(root/'mission.json',m)
     return {'status':'SOURCE_FRAME_REVISION_READY','scene':number,'image':corrected['image'],'new_provider_requests':0}
 
 
@@ -145,3 +161,23 @@ def revise_thumbnail_skin(root,payload):
         'and visually distinct from blue Shiva. Keep complete hair and trident inside the frame.')
     write(root/'review-package/thumbnail-brief.json',brief)
     return {'status':'THUMBNAIL_SKIN_REVISION_READY','art':brief['art'],'new_provider_requests':0}
+
+
+def apply_overlay_plan(root,payload=None):
+    from .scene_overlays import spec,scene_context
+    from collections import Counter
+    root=Path(root);m=read(root/'mission.json')
+    if m.get('visual_quality_profile')!=VERSION or len(m['scenes'])!=len(SCENES):
+        raise Blocked('Premium overlay plan needs the same reviewed scene manifest')
+    source_request=fingerprint(request(m))
+    for scene,(effect,_) in zip(m['scenes'],SCENES):
+        scene['overlay_group']=effect;scene['overlay_layers']=list(OVERLAY_GROUPS[effect])
+    if fingerprint(request(m))!=source_request:raise Blocked('Overlay plan changed the approved music request')
+    write(root/'mission.json',m)
+    rows=[{'scene_id':scene['id'],'image':scene['image'],'group':scene['overlay_group'],
+        **spec(scene_context(scene,m))} for scene in m['scenes']]
+    result={'status':'EXPLICIT_SCENE_OVERLAYS_READY','scenes':rows,
+        'group_distribution':dict(Counter(s['overlay_group'] for s in m['scenes'])),
+        'source':'Approved procedural animated overlays, not stock footage','new_provider_requests':0}
+    write(root/'qa/explicit-scene-overlay-plan.json',result)
+    return result
