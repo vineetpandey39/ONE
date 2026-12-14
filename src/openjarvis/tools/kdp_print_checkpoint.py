@@ -8,6 +8,38 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def print_source(run_dir, scribe_job_id, ebook_asin):
+    """Select a reviewed print-only revision bound to the submitted ebook."""
+    base = Path(run_dir).resolve()
+    revision = base / 'print-revision'
+    receipt = revision / 'revision.json'
+    if not receipt.exists():
+        return str(base)
+
+    from openjarvis.tools.kdp_browser_publisher import load_submitted_packet, validate_packet
+
+    state = json.loads((base / 'kdp_publish_state.json').read_text(encoding='utf-8'))
+    if (state.get('scribe_job_id') != scribe_job_id or state.get('asin') != ebook_asin
+            or state.get('kdp_status') != 'Live'):
+        raise ValueError('Print revision requires the matching Live ebook checkpoint')
+    original = load_submitted_packet(
+        base, approval_id=state['approval_id'], scribe_job_id=scribe_job_id,
+    )
+    revised = validate_packet(revision)
+    expected = {
+        'ebook_asin': ebook_asin,
+        'scribe_job_id': scribe_job_id,
+        'submitted_checksums': original.checksums,
+        'print_checksums': revised.checksums,
+        'book_sha256': digest(base / 'book.md'),
+    }
+    if (json.loads(receipt.read_text(encoding='utf-8')) != expected
+            or revised.checksums['metadata'] != original.checksums['metadata']
+            or digest(revision / 'book.md') != expected['book_sha256']):
+        raise ValueError('Print revision does not match the reviewed checkpoint')
+    return str(revision)
+
+
 def resume_packet_job(job_id):
     """Rearm only failed local print preparation, never a browser submission."""
     from openjarvis.one_agents import runtime

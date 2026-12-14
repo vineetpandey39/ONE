@@ -3850,17 +3850,20 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]}}
     if portfolio_payload.get("workflow") == "publishing_portfolio" and portfolio_payload.get("phase") == "resume_print":
         from openjarvis.tools.kdp_browser_publisher import validate_packet
+        from openjarvis.tools.kdp_print_checkpoint import print_source, resume_packet_job
+        from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+
         run_dir = str(portfolio_payload["run_dir"])
-        packet = validate_packet(run_dir)
         saved = json.loads((Path(run_dir) / "kdp_publish_state.json").read_text(encoding="utf-8"))
         if not saved.get("asin") or not saved.get("scribe_job_id"):
             raise ValueError("Print recovery requires the existing eBook ASIN and SCRIBE checkpoint")
+        packet = validate_packet(print_source(run_dir, saved["scribe_job_id"], saved["asin"]))
         if portfolio_payload.get("packet_job_id"):
-            from openjarvis.tools.kdp_print_checkpoint import resume_packet_job
             previous = get_job(portfolio_payload["packet_job_id"])
             if not previous or Path(_json_task(previous).get("run_dir", "")).resolve() != Path(run_dir).resolve():
                 raise ValueError("Print recovery job belongs to another book")
-            child = resume_packet_job(previous["id"])
+            with external_repair_guard(_connect, previous):
+                child = resume_packet_job(previous["id"])
         else:
             child = _enqueue_print_packet(job, packet, run_dir, saved["scribe_job_id"], saved["asin"])
         return {"agent": "HERMES", "handed_to": {"agent": "IMPRIMATUR", "job_id": child["id"]},
@@ -5176,6 +5179,10 @@ def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
             scribe_job_id=scribe_job_id,
         )
     else:
+        if mode == "print_packet":
+            from openjarvis.tools.kdp_print_checkpoint import print_source
+
+            run_dir = print_source(run_dir, scribe_job_id, str(payload["ebook_asin"]))
         packet = validate_packet(run_dir)
 
     # Before any phase, because every phase ends at a storefront. The ASIN
