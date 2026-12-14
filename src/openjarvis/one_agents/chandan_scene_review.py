@@ -56,6 +56,10 @@ def handoff(path, job, checkpoint, enqueue, files):
     options = {"reserved": True} if p.read(path / "mission.json").get("fresh_code_required") else {}
     following = enqueue("chandan", json.dumps(packet), mode="execute",
                         dedupe_key=f"{p.BRAND}:{path.name}:{checkpoint}:{revision}", **options)
+    if following.get("status") in {"failed", "blocked", "cancelled"}:
+        raise ValueError("Existing held continuation requires an explicit descendant: " + following["id"])
+    if following.get("task") and json.loads(following["task"]).get("evidence") != evidence:
+        raise ValueError("Existing continuation binds different evidence; recover from its latest checkpoint")
     receipt = {"status": "handed_off", "mission_id": path.name, "next_job": following["id"],
                "checkpoint": checkpoint, "to_agent": "chandan", "continuation_of": job["id"]}
     p.write(path / "runtime" / f"handoff-{checkpoint}.json", {**packet, **receipt})

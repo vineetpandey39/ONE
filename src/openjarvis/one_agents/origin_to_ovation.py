@@ -202,6 +202,8 @@ def transfer(job, path, target, stage, enqueue, evidence):
                       dedupe_key=f"{BRAND}:{path.name}:{stage}:{revision}", **dispatch_options)
     write(path / "runtime" / f"handoff-{job['agent_id']}-{target}.json",
           {**packet, "to_agent": target, "job_id": receipt["id"]})
+    write(path / "runtime/active.json", {"agent": target, "job_id": receipt["id"],
+          "status": receipt.get("status", "queued"), "previous_job": job["id"], "stage": stage})
     return {"status": "handed_off", "next_job": receipt["id"], "to_agent": target,
             "handed_to": {"agent": target.upper(), "job_id": receipt["id"]},
             "mission_id": path.name}
@@ -523,7 +525,7 @@ def run_stage(job, *, enqueue):
                     return {"_blocked": True, "status": "handedness_review_required",
                             "blocked_reason": f"Shot {shot_id} lacks a matching passed handedness gate"}
         write(path / "runtime" / "active.json", {
-            "agent": agent, "job_id": job["id"], "status": "producing_images_single_chat",
+            "agent": agent, "job_id": job["id"], "status": "narration_pending" if checkpoint == scene_review.RENDER else "producing_images_single_chat",
             "processed": sum(Path(s["image"]).is_file() for s in plan), "total": len(plan)})
         with building_progress(manifest.get("subject") or path.name, plan) as phase:
             if checkpoint != scene_review.RENDER:
@@ -535,6 +537,7 @@ def run_stage(job, *, enqueue):
             scene_review.validate(path)
             # Generator validates the paid chapter receipts and skips valid audio.
             phase("narration")
+            write(path / "runtime/active.json", {"agent": agent, "job_id": job["id"], "status": "generating_narration"})
             if sum(len(str(shot.get("narration") or "").split()) for shot in plan) > 1650:
                 from openjarvis.one_agents.chandan_preproduction import tighten_narration
                 tighten_narration(path)
@@ -544,6 +547,7 @@ def run_stage(job, *, enqueue):
             ensure_alignments(master_dir)
             from openjarvis.one_agents.chandan_render import render
             phase("rendering the master")
+            write(path / "runtime/active.json", {"agent": agent, "job_id": job["id"], "status": "rendering_master"})
             rendered = render(master_dir)
             write(path / "runtime" / "render-result.json", rendered)
             phase("handing the master to ARES")
