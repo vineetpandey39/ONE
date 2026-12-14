@@ -67,9 +67,22 @@ def _playable_song_media(media):
 
 
 def _wait_created_audio(page,root,urls,timeout_seconds=240):
+    """Keep the submitting composer open while inspecting saved song pages."""
+    if timeout_seconds<=0:
+        return _probe_created_audio(page,root,urls,timeout_seconds=0)
+    probe=page.context.new_page()
+    try:
+        return _probe_created_audio(probe,root,urls,timeout_seconds=timeout_seconds)
+    finally:
+        probe.close()
+
+
+def _probe_created_audio(page,root,urls,timeout_seconds=240):
     """Bounded ordinary-UI readiness; never Create, unlock or regenerate."""
     deadline=time.monotonic()+timeout_seconds;observations=[]
-    title=read(root/'mission.json')['title']
+    mission=read(root/'mission.json');title=mission['title']
+    minimum=float(mission.get('minimum_music_duration_seconds') or 30)
+    ready_takes={};playback_durations={};play_attempted=set()
     while time.monotonic()<deadline:
         for url in urls:
             observation={'song_url':url,'download_enabled':False,'playable_duration':None}
@@ -89,21 +102,26 @@ def _wait_created_audio(page,root,urls,timeout_seconds=240):
                 download.wait_for(state='visible',timeout=5000)
                 observation['download_enabled']=download.is_enabled()
                 page.keyboard.press('Escape')
-                if observation['download_enabled']:
+                # Audio elements can be lazy until normal Play is clicked.
+                # Probe playback once per exact take, independently of Download.
+                if url not in play_attempted:
                     play=page.get_by_role('button',name='Play',exact=True)
-                    if play.count() and play.first.is_visible():play.first.click()
-                    page.wait_for_timeout(1000)
-                    media=page.locator('audio,video').evaluate_all("els=>els.map(e=>({readyState:e.readyState,duration:Number.isFinite(e.duration)?e.duration:null,hasSource:!!(e.currentSrc||e.getAttribute('src'))}))")
-                    pause=page.get_by_role('button',name='Pause',exact=True)
-                    if pause.count() and pause.first.is_visible():pause.first.click()
-                    observation['media']=media
-                    ready=_playable_song_media(media)
-                    if ready:
-                        observation['playable_duration']=ready['duration'];observations.append(observation)
-                        result={'status':'AUDIO_READY','song_url':url,'duration':ready['duration'],
-                            'observations':observations[-6:],'create_clicked':False,'download_unlocked':False}
-                        write(root/'runtime/suno-created-audio-readiness.json',result)
-                        return result
+                    if play.count() and play.first.is_visible():
+                        play_attempted.add(url);play.first.click()
+                        observation['play_requested_once']=True
+                        page.wait_for_timeout(2500)
+                        media=page.locator('audio,video').evaluate_all("(els,id)=>els.map(e=>({readyState:e.readyState,duration:Number.isFinite(e.duration)?e.duration:null,hasSource:!!(e.currentSrc||e.getAttribute('src')),source_matches_song_id:(e.currentSrc||e.getAttribute('src')||'').includes(id),error:e.error?{code:e.error.code,message:e.error.message}:null}))",urlsplit(url).path.rsplit('/',1)[-1])
+                        pause=page.get_by_role('button',name='Pause',exact=True)
+                        if pause.count() and pause.first.is_visible():pause.first.click()
+                        observation['media_after_play']=media
+                        observation['visible_notices_after_play']=page.locator('[role="alert"],[role="status"],[data-sonner-toast]').evaluate_all('els=>els.filter(e=>e.getClientRects().length).map(e=>e.innerText)')
+                        ready=_playable_song_media(media)
+                        if ready and ready.get('source_matches_song_id') is True:
+                            playback_durations[url]=ready['duration']
+                        write(root/f"runtime/suno-playback-proof-{urlsplit(url).path.rsplit('/',1)[-1]}.json",observation)
+                observation['playable_duration']=playback_durations.get(url)
+                if observation['download_enabled'] and url in playback_durations:
+                    ready_takes[url]=playback_durations[url]
             except Exception as exc:
                 observation['readiness_error']=str(exc).splitlines()[0][:300]
             observations.append(observation)
@@ -111,8 +129,25 @@ def _wait_created_audio(page,root,urls,timeout_seconds=240):
                 'status':'WAITING_FOR_CREATED_AUDIO','observations':observations[-6:],
                 'create_clicked':False,'download_unlocked':False})
             if time.monotonic()>=deadline:break
+        eligible=[(u,d) for u,d in ready_takes.items() if d>=minimum]
+        if len(ready_takes)==len(urls) and eligible:
+            chosen,duration=max(eligible,key=lambda row:row[1])
+            result={'status':'AUDIO_READY','song_url':chosen,'duration':duration,
+                'take_durations':ready_takes,'playback_durations':playback_durations,'minimum_duration_seconds':minimum,
+                'observations':observations[-6:],'create_clicked':False,'download_unlocked':False}
+            write(root/'runtime/suno-created-audio-readiness.json',result)
+            return result
         if time.monotonic()<deadline:page.wait_for_timeout(5000)
-    result={'status':'AUDIO_NOT_READY_WITHIN_BOUND','observations':observations[-6:],
+    eligible=[(u,d) for u,d in ready_takes.items() if d>=minimum]
+    if eligible:
+        chosen,duration=max(eligible,key=lambda row:row[1])
+        result={'status':'AUDIO_READY','song_url':chosen,'duration':duration,
+            'take_durations':ready_takes,'playback_durations':playback_durations,'minimum_duration_seconds':minimum,'other_take_not_ready_within_bound':True,
+            'observations':observations[-6:],'create_clicked':False,'download_unlocked':False}
+        write(root/'runtime/suno-created-audio-readiness.json',result)
+        return result
+    result={'status':'AUDIO_NOT_READY_WITHIN_BOUND','take_durations':ready_takes,'playback_durations':playback_durations,
+        'minimum_duration_seconds':minimum,'observations':observations[-6:],
         'create_clicked':False,'download_unlocked':False,'automatic_paid_retry':False}
     write(root/'runtime/suno-created-audio-readiness.json',result)
     return result
@@ -136,7 +171,17 @@ def _download_versions(page,root,*,reconcile=False):
     target=root/'runtime/suno-downloads.json'
     manifest=read(target) if target.exists() else {'versions':[],'new_provider_requests':0}
     if len(manifest['versions'])>1:raise Blocked('Shared allowance requires reconciliation: more than one saved alternative')
+    if (root/'runtime/suno-download-click.json').exists() and not reconcile:
+        raise Blocked('Download unlock already attempted; reconcile without consuming another allowance')
     page.keyboard.press('Escape')
+    if not manifest['versions'] and read(root/'mission.json').get('compare_generated_takes_before_download') is True:
+        ready=_wait_created_audio(page,root,create['song_urls'],timeout_seconds=180)
+        if ready['status']!='AUDIO_READY':
+            raise Blocked('SUNO_NO_FULL_LENGTH_READY_TAKE: no quota or unlock; no new Create')
+        create['preferred_download_song_url']=ready['song_url']
+        create['download_selection']={'method':'both visible duration previews; choose longest eligible full-length take',
+            'take_durations':ready.get('take_durations',{}),'minimum_duration_seconds':ready['minimum_duration_seconds']}
+        write(root/'runtime/suno-create-request.json',create)
     # Owner limit: one downloaded alternative per Create; Suno's monthly
     # allowance is shared with Toonly/Moonly. A resume never downloads version 2.
     chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else [create.get('preferred_download_song_url') or create['song_urls'][0]]
@@ -309,6 +354,14 @@ def run(engine,args):
         raise Blocked('SUNO_ACCOUNT_READINESS_REQUIRED: persistent session has not reached the authorized composer') from exc
     if mode=='download':return _download_versions(page,root,reconcile=True)
     if mode=='inspect':
+        wait_request=root/'runtime/authorized-readiness-followup.json'
+        if wait_request.exists() and read(wait_request).get('status')=='AUTHORIZED':
+            hold=read(wait_request);create=read(root/'runtime/suno-create-request.json')
+            if hold.get('song_urls')!=create.get('song_urls') or hold.get('request_sha256')!=create.get('request_sha256'):
+                raise Blocked('Bounded readiness follow-up belongs to another Create')
+            hold.update(status='RUNNING',new_create_authorized=False);write(wait_request,hold)
+            ready=_wait_created_audio(page,root,create['song_urls'],timeout_seconds=240)
+            hold.update(status='COMPLETE',result=ready);write(wait_request,hold)
         receipt_path=root/'runtime/suno-create-request.json'
         if receipt_path.exists():
             songs=[]
