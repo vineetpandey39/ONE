@@ -80,3 +80,16 @@ def tracked_camera(frame,bounds,start,end,time,shot,preserve=False):
     moved_bounds=(original[0]*zoom+tx,original[1]*zoom+ty,
                   original[2]*zoom+tx,original[3]*zoom+ty)
     return follow(moved,moved_bounds)
+
+
+def landscape_camera(frame,bounds,start,end,time,shot):
+    """Apply the same smooth camera while preserving the reviewed source head."""
+    if bounds is None:return frame.copy()
+    height,width=frame.shape[:2]
+    pixels=camera_bounds(bounds,width,height,start,end,time,shot)
+    original=camera_bounds(bounds,width,height,start,end,time,shot,preserve=True)
+    zoom=(pixels[2]-pixels[0])/(original[2]-original[0])
+    tx=pixels[0]-original[0]*zoom;ty=pixels[1]-original[1]*zoom
+    tx=max(8-original[0]*zoom,min(width-8-original[2]*zoom,tx))
+    ty=max(8-original[1]*zoom,min(height-8-original[3]*zoom,ty))
+    return cv2.warpAffine(frame,np.float32([[zoom,0,tx],[0,zoom,ty]]),(width,height),borderMode=cv2.BORDER_REFLECT_101)

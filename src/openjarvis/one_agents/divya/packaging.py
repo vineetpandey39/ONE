@@ -145,10 +145,36 @@ def _replace_visible_hashtag_line(description, hashtags):
         lines.append(line)
     return '\n'.join(lines).rstrip()+'\n\n'+' '.join(hashtags)
 
+def _reviewed_copy(root,m,brief):
+    """An explicit ARES copy artifact is valid only for this audio and cut plan."""
+    relative=brief.get('reviewed_copy_path')
+    if not relative:return None
+    from .core import fingerprint,selected_music
+    path=artifact(root,relative);copy=read(path)
+    if (copy.get('owner')!='ARES' or copy.get('audio_sha256')!=digest(selected_music(root))
+            or copy.get('lyrics_sha256')!=fingerprint(m['lyrics'])
+            or copy.get('cue_sha256')!=digest(root/'lyrics-cues.json')):
+        raise Blocked('Reviewed ARES copy source audio, lyrics or cues changed')
+    plan=read(root/'edit/v2/vocals-first-plan.json')
+    cuts=plan.get('shorts') or [];rows=copy.get('shorts') or []
+    if len(cuts)!=2 or len(rows)!=2:
+        raise Blocked('Reviewed ARES copy requires exactly two measured Shorts')
+    for cut,row in zip(cuts,rows):
+        if (cut.get('id')!=row.get('id') or any(abs(float(cut[k])-float(row[k]))>.000001 for k in ('start','end'))
+                or cut.get('hook_overlays')!=row.get('hook_overlays')):
+            raise Blocked('Reviewed ARES Short copy differs from the final cut or retention hooks')
+    title=str(copy.get('long_title') or '')
+    if not title or len(title)>100 or re.search(r'[<>]',title):
+        raise Blocked('Reviewed ARES long title is invalid')
+    if not str(copy.get('reviewed_description') or '').strip():
+        raise Blocked('Reviewed ARES description is missing')
+    return {**copy,'artifact_sha256':digest(path)}
+
 def _ares_long_form(root,m,brief):
     """Adapt the devotional mission to the shared ARES SEO package contract."""
     from openjarvis.one_agents import youtube_seo
     from openjarvis.one_agents.youtube_channels import SHLOKA_BY_SHLOKA
+    reviewed_copy=_reviewed_copy(root,m,brief)
     display=_clean_hook(m.get('display_title') or m['title'].split('|',1)[0])
     keyword=brief['keyword'].strip()
     deity=str(m.get('deity') or 'Devotional').strip()
@@ -165,6 +191,7 @@ def _ares_long_form(root,m,brief):
     year_suffix='' if re.search(r'\b20\d{2}\b',keyword) else ' 2026'
     title=(f'{display} | संपूर्ण {keyword} | Shloka By Shloka' if traditional else
            f'{display} {deity_emoji} | मन की शांति के लिए Powerful {keyword}{year_suffix}')
+    if reviewed_copy:title=reviewed_copy['long_title']
     sections=m.get('sections') or []
     duration=max(1,int(m.get('requested_duration_seconds') or 480))
     cues=[];scene_blocks=[]
@@ -209,10 +236,17 @@ def _ares_long_form(root,m,brief):
     package=youtube_seo.build_package(record,master=master,plan_path=root/'mission.json',
                                       channel=SHLOKA_BY_SHLOKA,llm=llm)
     package=thumbnail_bible.apply_to_package(package,m,brief)
+    if reviewed_copy:
+        package['recommended_title']=reviewed_copy['long_title']
+        package['title_variants']=list(dict.fromkeys([reviewed_copy['long_title'],*package.get('title_variants',[])]))[:3]
+        package['primary_query']=keyword
+        package['source_bound_reviewed_copy']={'owner':'ARES','sha256':reviewed_copy['artifact_sha256'],
+            'audio_sha256':reviewed_copy['audio_sha256'],'cue_sha256':reviewed_copy['cue_sha256']}
     package['tags']=_topic_safe_tags(m,brief,list(package.get('tags') or []))
     description=str(package.get('description') or '')
     if brief.get('reviewed_description'):
         description=str(brief['reviewed_description'])
+    if reviewed_copy:description=reviewed_copy['reviewed_description']
     deity_repairs={
         'vishnu': [('राम भक्ति','विष्णु भक्ति'),('Ram devotional','Vishnu devotional'),
                    ('Original devotional text reviewed for pronunciation',
@@ -223,6 +257,10 @@ def _ares_long_form(root,m,brief):
     package['description']=_replace_visible_hashtag_line(description,_long_visible_hashtags(m))[:5000]
     package['description_audit']=youtube_seo.description_audit(
         package['description'],package.get('primary_query',''),list(package.get('tags') or []),SHLOKA_BY_SHLOKA)
+    if reviewed_copy:
+        package['seo_strategy_audit']=youtube_seo.seo_strategy_audit(record,package['recommended_title'],
+            {'primary_query':package['primary_query'],'secondary_queries':package.get('secondary_queries') or [],
+             'intro':[package['description'].splitlines()[0]]},package['tags'],package['thumbnail']['text'])
     package['divya_seo_audit']=thumbnail_bible.audit_package(package)
     package.update(channel_id=m['channel_id'],content_format='long_form',contains_synthetic_media=True)
     if package.get('owner')!='ARES' or 'ECHO' not in package.get('handoff',''):
@@ -322,6 +360,7 @@ def metadata(root):
     brief=read(root/'review-package/metadata-brief.json')
     keyword=brief['keyword'].strip()
     package=_ares_long_form(root,m,brief)
+    reviewed_copy=_reviewed_copy(root,m,brief)
     title=package['recommended_title'];description=package['description'];tags=package['tags']
     p=root/'publishing/seo.json'
     short_metadata=[]
@@ -331,6 +370,9 @@ def metadata(root):
             'description':_short_description(m,keyword,hook,n),
             'tags':_short_tags(m,tags,keyword,hook,n),'privacy':'private','language':'hi',
             'thumbnail':f'publishing/thumbnails/short-{n}-thumbnail-golden-blue-v2.jpg'}
+        if reviewed_copy:
+            row=reviewed_copy['shorts'][n-1]
+            item['title']=row['title'];item['description']=row['description']
         _validate_short_seo(item,hook,keyword)
         short_metadata.append(item)
     write(p,{'title':title,'description':description,'tags':tags,'tag_characters':tag_characters(tags),

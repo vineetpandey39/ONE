@@ -42,7 +42,8 @@ def shot_plan(scenes,beats,duration):
         if section_ids!=list(range(len(section_ids))):raise Blocked('Narrative sections must be consecutive from zero')
         used={sid:0 for sid in section_ids};shots=[]
         for a,b in zip(bounds,bounds[1:]):
-            sid=min(int(a/duration*len(section_ids)),len(section_ids)-1)
+            measured=[s for s in scenes if float(s.get('section_start',duration+1))<=a<float(s.get('section_end',-1))]
+            sid=measured[0]['narrative_section'] if measured else min(int(a/duration*len(section_ids)),len(section_ids)-1)
             bank=[s for s in scenes if s['narrative_section']==sid]
             scene=bank[used[sid]%len(bank)];used[sid]+=1
             shots.append({'start':a,'end':b,'image':scene['image'],'narrative_section':sid,

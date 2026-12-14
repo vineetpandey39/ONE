@@ -160,7 +160,22 @@ def plan(root):
         raise Blocked('Beat map belongs to different audio')
     duration=float(_probe(audio)['format']['duration'])
     mission=read(root/'mission.json')
-    shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'))
+    windows=mission.get('reviewed_short_windows')
+    if windows:
+        if len(windows)!=2:raise Blocked('Exactly two source-reviewed Short windows required')
+        boundaries={0};cursor=0
+        for section in mission['sections']:
+            cursor+=len(section['lines']);boundaries.add(cursor)
+        shorts=[]
+        for number,window in enumerate(windows,1):
+            cut={'id':f'short-{number:02}','start':float(window['start']),'end':float(window['end'])}
+            qa=validate_cut(cut,cues,beatmap['beats'],duration)
+            indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
+            if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:raise Blocked('Reviewed Short cuts a complete lyrical section')
+            cut.update(qa=qa,complete_lyrical_sections=True,rationale='Source-reviewed complete verse and returning chorus, continuous approved song',hook_overlays=window.get('hook_overlays') or retention_hook_copy(cut,cues))
+            validate_retention_hooks(cut);shorts.append(cut)
+    else:
+        shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'))
     result={**beatmap,'shorts':shorts,'shorts_policy':POLICY,'cue_sha256':digest(root/'edit/v2/caption-cues.json')}
     # Separate proposal: preserve published pilot source and its historic receipts.
     write(root/'edit/v2/vocals-first-plan.json',result)

@@ -29,6 +29,12 @@ class Revision(Motion):
             self.atlas[item['text']]=tile
         super().__init__(root,self.mission,read(root/'edit/v2/caption-cues.json'))
         self.portrait_scenes=self.mission['scenes']
+        self.word_marker=None;self.marker_tiles={}
+        if self.mission.get('word_highlighter_required'):
+            self.word_marker=read(root/'edit/v2/word-marker-atlas.json')
+            if self.word_marker['master_sha256']!=digest(root/'audio/master.wav') or self.word_marker['cue_sha256']!=digest(root/'lyrics-cues.json'):
+                raise ValueError('Measured word marker is stale')
+            self.marker_tiles={row['key']:cv2.imread(str(root/row['file']),cv2.IMREAD_UNCHANGED) for row in self.word_marker['tiles']}
         from .scene_overlays import scene_context
         self.overlay_scenes=[scene_context(s,self.mission) for s in self.portrait_scenes]
         self.portrait_follow={}
@@ -82,6 +88,11 @@ class Revision(Motion):
             # Both sides of a dissolve are independently centered. Interpolating
             # landscape crop centers between shots clips both faces mid-change.
             return cv2.resize(source,(W,H),interpolation=cv2.INTER_LINEAR)
+        if self.profile and self.mission.get('safe_landscape_deity_camera'):
+            scene=self.portrait_scenes[self.order[index]]
+            if scene.get('portrait_preserve_full_frame'):return self.images[self.order[index]].copy()
+            from .portrait_follow import landscape_camera
+            return landscape_camera(self.images[self.order[index]],self.portrait_follow.get(scene['image']),*self.bounds[index:index+2],t,index)
         if self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame':
             return self.images[self.order[index]].copy()
         if not self.profile and self.order[index]==6:
@@ -102,6 +113,15 @@ class Revision(Motion):
         assert 0<=x and x+tw<=fw and 0<=y and y+th<=fh
         alpha=tile[:,:,3:4].astype(np.float32)/255*opacity
         roi=frame[y:y+th,x:x+tw];roi[:]=np.clip(roi*(1-alpha)+tile[:,:,:3]*alpha,0,255).astype(np.uint8)
+
+    def paste_marker(self,frame,t,y,width=1440,opacity=1):
+        cue=next((c for c in self.word_marker['cues'] if c['start']<=t<c['end']),None)
+        if cue is None:return
+        group=next((g for g in cue['groups'] if g['start']<=t<g['end']),None)
+        tile=self.marker_tiles[group['key'] if group else cue['base_key']]
+        height=round(tile.shape[0]*width/tile.shape[1]);tile=cv2.resize(tile,(width,height),interpolation=cv2.INTER_LANCZOS4)
+        x=(frame.shape[1]-width)//2;alpha=tile[:,:,3:4].astype(np.float32)/255*opacity
+        roi=frame[y:y+height,x:x+width];roi[:]=np.clip(roi*(1-alpha)+tile[:,:,:3]*alpha,0,255).astype(np.uint8)
 
     def frame(self,t,caption=True):
         frame=super().frame(t,False)
@@ -161,11 +181,14 @@ class Revision(Motion):
         if caption:
             current=next((c for c in self.cues if c['start']<=t<c['end']),None)
             if current:
-                alpha=np.linspace(0,.55,200,dtype=np.float32)[:,None,None]
-                frame[880:1080]=(frame[880:1080]*(1-alpha)).astype(np.uint8)
-                # Keep large mobile-grade caption atlases inside the 1080p safe area.
-                self.paste_text(frame,current['text'],855,1440,min(1,(t-current['start'])*7,(current['end']-t)*7))
-                cv2.line(frame,(790,1045),(1130,1045),gold,1,cv2.LINE_AA)
+                opacity=min(1,(t-current['start'])*7,(current['end']-t)*7)
+                if self.word_marker:
+                    self.paste_marker(frame,t,855,1440,opacity)
+                else:
+                    alpha=np.linspace(0,.55,200,dtype=np.float32)[:,None,None]
+                    frame[880:1080]=(frame[880:1080]*(1-alpha)).astype(np.uint8)
+                    self.paste_text(frame,current['text'],855,1440,opacity)
+                    cv2.line(frame,(790,1045),(1130,1045),gold,1,cv2.LINE_AA)
             if 1<t<6.4:
                 self.paste_text(frame,self.display_title,780,1680,min(1,(t-1),6.4-t))
         return frame
@@ -180,7 +203,8 @@ class Revision(Motion):
         # Shaped glyphs float over artwork, above app controls, without a black panel.
         current=next((c for c in self.cues if c['start']<=t<c['end']),None)
         if current:
-            self.paste_text(frame,current['text'],SHORT_LYRIC_TOP,720)
+            if self.word_marker:self.paste_marker(frame,t,SHORT_LYRIC_TOP,840)
+            else:self.paste_text(frame,current['text'],SHORT_LYRIC_TOP,720)
         if t<6.4 and not current:self.paste_text(frame,self.display_title,SHORT_LYRIC_TOP,720)
         if self.brand_label:
             cv2.putText(frame,self.brand_label,(55,100),cv2.FONT_HERSHEY_SIMPLEX,.8,(220,225,232),1,cv2.LINE_AA)
@@ -278,7 +302,7 @@ def main():
         validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
         validate_retention_hooks(cut)
     beatmap=plan
-    signature=fingerprint({'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
+    signature=fingerprint({'word_marker':motion.word_marker,'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
     chunks=out/'chunks';chunks.mkdir(exist_ok=True);paths=[]
     for start in ([] if args.shorts_only else range(0,math.ceil(motion.duration),15)):
         seconds=min(15,motion.duration-start)
@@ -295,8 +319,6 @@ def main():
         # Three YATRA-style bell-click subscribe cards on the long-form only.
         from .subscribe_cta import apply as apply_subscribe_cta
         apply_subscribe_cta(root,target,W,H,audio=root/'audio/master.wav')
-        from .subscribe_cta import apply as apply_long_subscribe
-        apply_long_subscribe(root,target,W,H)
     elif not target.exists():raise Blocked('Existing long-form required for Shorts-only correction')
     outputs=[target]
     for short_number,short in enumerate(beatmap['shorts'],1):

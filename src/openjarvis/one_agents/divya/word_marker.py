@@ -1,0 +1,65 @@
+"""Measured ASR groups and shaped transparent gold-marker tiles; no invented subword times."""
+import unicodedata
+from difflib import SequenceMatcher
+from html import escape
+from .core import read,write,digest,Blocked
+
+def norm(s):return ''.join(c for c in unicodedata.normalize('NFC',s) if unicodedata.category(c)[0] in 'LMN')
+
+def align_groups(text,observed):
+    words=text.split();n=len(words);m=len(observed);memo={}
+    def solve(i,j):
+        if i==n and j==m:return (0,[])
+        if (i,j) in memo:return memo[i,j]
+        choices=[]
+        if i<n:
+            score,tail=solve(i+1,j);choices.append((score-.9,tail))
+        if j<m:
+            score,tail=solve(i,j+1);choices.append((score-.5,tail))
+        for a in range(1,min(3,n-i)+1):
+            for b in range(1,min(3,m-j)+1):
+                similarity=SequenceMatcher(None,norm(''.join(words[i:i+a])),norm(''.join(w['word'] for w in observed[j:j+b]))).ratio()
+                if similarity<.45:continue
+                score,tail=solve(i+a,j+b)
+                row={'indices':list(range(i,i+a)),'start':float(observed[j]['start']),'end':float(observed[j+b-1]['end']),
+                     'observed':' '.join(w['word'] for w in observed[j:j+b]),'similarity':round(similarity,3),
+                     'internal_boundaries':'unresolved_group' if a>1 else 'single_authored_word'}
+                choices.append((score+similarity*a-.04*(a+b-2),[row,*tail]))
+        answer=max(choices,key=lambda item:item[0]) if choices else (-10,[]);memo[i,j]=answer;return answer
+    return solve(0,0)[1]
+
+def marker_markup(text,indices):
+    spans=' '.join('<span class="word '+('active' if i in indices else '')+'">'+escape(w)+'</span>' for i,w in enumerate(text.split()))
+    return '<html lang="hi"><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;gap:8px;align-items:center;justify-content:center;font:800 88px/1.4 "Nirmala UI";color:#fff6db;white-space:nowrap;text-shadow:0 3px 5px #071627,0 0 3px #071627}.word{display:inline-block;padding:0 9px;border-radius:12px}.active{background:#f7ce64;color:#14233b;text-shadow:none;box-shadow:0 0 0 2px #ffe4a599}</style><div id="tile">'+spans+'</div></html>'
+
+def prepare(root,payload=None):
+    from .render import cards_module
+    m=read(root/'mission.json');source=read(root/'audio/local-transcript.json');cues=read(root/'lyrics-cues.json')
+    if source['audio_sha256']!=digest(root/'audio/composition.mp3'):raise Blocked('Word transcript audio changed')
+    raw=[w for s in source['segments'] for w in s.get('words',[]) if norm(w['word'])]
+    rows=[];variants={}
+    for cue in cues:
+        observed=[w for w in raw if float(w['end'])>cue['start']+.005 and float(w['start'])<cue['end']-.005]
+        groups=align_groups(cue['text'],observed)
+        for g in groups:
+            g['start']=max(cue['start'],g['start']);g['end']=min(cue['end'],g['end'])
+            g['key']=cue['text']+'::'+','.join(map(str,g['indices']))
+            variants[g['key']]=(cue['text'],g['indices'])
+        key=cue['text']+'::base';variants[key]=(cue['text'],[])
+        rows.append({**cue,'groups':groups,'base_key':key,'unresolved_authored_indices':sorted(set(range(len(cue['text'].split())))-{i for g in groups for i in g['indices']})})
+    tiles=[]
+    with cards_module(read(root/'config.json')).CardRenderer() as renderer:
+        p=renderer.page
+        for number,(key,(text,indices)) in enumerate(variants.items()):
+            p.set_content(marker_markup(text,indices));p.evaluate('document.fonts.ready')
+            if p.locator('#tile').evaluate('(e)=>e.scrollWidth>e.clientWidth'):raise Blocked('Gold marker line overflows; use measured phrase layout')
+            path=root/f'edit/v2/word-marker-atlas/{number:03}.png';path.parent.mkdir(parents=True,exist_ok=True)
+            p.locator('#tile').screenshot(path=str(path),omit_background=True)
+            tiles.append({'key':key,'file':str(path.relative_to(root)),'sha256':digest(path)})
+    result={'status':'MEASURED_WORD_MARKER_READY','audio_sha256':source['audio_sha256'],'master_sha256':digest(root/'audio/master.wav'),
+        'transcript_sha256':digest(root/'audio/local-transcript.json'),'cue_sha256':digest(root/'lyrics-cues.json'),
+        'timing_source':'actual local ASR word/group boundaries, no proportional interpolation','pronunciation_certification':False,
+        'unresolved_policy':'Group merged ASR tokens together; unmatched authored words retain base text without fabricated marker times',
+        'cues':rows,'tiles':tiles,'transparent_background':True,'gold_marker':True,'black_panel':False}
+    write(root/'edit/v2/word-marker-atlas.json',result);return {'status':result['status'],'lines':len(rows),'tiles':len(tiles),
+        'unmatched_words':sum(len(r['unresolved_authored_indices']) for r in rows),'new_provider_requests':0}
