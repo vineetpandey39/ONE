@@ -51,7 +51,8 @@ def schedule(db, enqueue, now):
     for row in db.execute("SELECT id,result FROM jobs WHERE agent_id='imprimatur' AND status='awaiting_provider' "
                           "AND json_valid(task) AND json_extract(task,'$.phase')='verify_select'").fetchall():
         if json.loads(row["result"]).get("next_check_epoch", now+600) <= now:
-            db.execute("UPDATE jobs SET status='queued' WHERE id=? AND status='awaiting_provider'", (row["id"],))
+            db.execute("UPDATE jobs SET status='queued',resume_count=coalesce(resume_count,0)+1 "
+                       "WHERE id=? AND status='awaiting_provider'", (row["id"],))
     db.commit()
 
 

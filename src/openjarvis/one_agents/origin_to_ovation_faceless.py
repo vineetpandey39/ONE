@@ -159,8 +159,8 @@ def enforce_prompt(text: str) -> str:
     sport = next((name for name, pattern in sport_patterns if re.search(pattern, safe, flags=re.I)),
                  "the commissioned sport")
     if safe.startswith(production_prefix):
-        # The shot's visual brief is authoritative. Remove biography/name policy
-        # context without losing its approved identity, age, sport or action.
+        # Remove only the boilerplate prefix. Preserve the commissioned
+        # identity, age, sport, action and approved-reference instructions.
         visual = safe.replace(production_prefix, "", 1)
         visual = visual.strip()
     else:

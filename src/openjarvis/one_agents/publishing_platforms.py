@@ -102,8 +102,6 @@ def resume_due(connect, now=None, enqueue=None):
         if enqueue is not None:
             from openjarvis.one_agents.paperback_observer import schedule
             schedule(db, enqueue, now)
-            from . import wide_release
-            wide_release.schedule(db, enqueue, now)
         rows = db.execute("SELECT id,result FROM jobs WHERE agent_id='googlebooks' "
                           "AND status='awaiting_provider'").fetchall()
         for row in rows:
@@ -129,6 +127,8 @@ def resume_due(connect, now=None, enqueue=None):
                 enqueue('hermes', json.dumps({'workflow': 'publishing_platform_handoff',
                         'platform': next_platform, 'source_job_id': row['id']}), mode='execute',
                         dedupe_key=f"platform-head-handoff:{row['id']}:{next_platform}")
+            from . import wide_release
+            wide_release.schedule(db, enqueue, now)
 
 
 def reserve_observer(job_id):

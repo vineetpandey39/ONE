@@ -116,6 +116,26 @@ def require_disclosure(levels: dict[str, str], labels: dict[str, str]) -> None:
         raise ValueError("The paperback requires all three title-specific AI disclosures")
 
 
+def apply_declared_details(page, packet):
+    """Only reuse explicit, checksum-bound answers for the same edition."""
+    if set(getattr(packet, "ai_levels", {})) != set(_AI_VALUES):
+        return False
+    if digest(packet.metadata_path) != packet.checksums["metadata"]:
+        raise ValueError("KDP metadata changed after validation")
+    metadata = json.loads(Path(packet.metadata_path).read_text(encoding="utf-8"))
+    declaration = metadata.get("ai_disclosure") or {}
+    labels = declaration.get("paperback_labels")
+    tools = declaration.get("paperback_tools")
+    if not labels or not tools:
+        return False
+    for kind, used in (("text", packet.ai_generated_text), ("images", packet.ai_generated_images)):
+        if (packet.ai_levels[kind] != "NONE") != used:
+            raise ValueError("Inconsistent title-specific AI declaration")
+    set_disclosure_levels(page, packet.ai_levels, labels)
+    set_disclosure_tools(page, packet.ai_levels, tools)
+    return True
+
+
 def set_disclosure_levels(page, levels: dict[str, str], labels: dict[str, str]) -> None:
     """Require explicit title-specific answers and verify every control."""
     require_disclosure(levels, labels)

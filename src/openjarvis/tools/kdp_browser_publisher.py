@@ -1387,6 +1387,10 @@ def _finish_print_content(page: Any, packet: "SubmissionPacket",
     """
     disclosed = bool(packet.ai_generated_text or packet.ai_generated_images)
     answered, pending = _answer_ai_disclosure(page, disclosed)
+    if fmt == "paperback" and answered and pending:
+        from openjarvis.tools.kdp_paperback_resume import apply_declared_details
+        if apply_declared_details(page, packet):
+            pending = []
     disclosure = {"ai_content_answered": answered, "ai_content_disclosed": disclosed,
                   "ai_detail_pending": pending}
 

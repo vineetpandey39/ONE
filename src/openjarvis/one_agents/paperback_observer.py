@@ -85,5 +85,6 @@ def schedule(db, enqueue, now):
         if json.loads(row['task']).get('phase') != 'observe_paperback':
             continue
         if json.loads(row['result']).get('next_check_epoch', now+1800) <= now:
-            db.execute("UPDATE jobs SET status='queued' WHERE id=? AND status='awaiting_provider'", (row['id'],))
+            db.execute("UPDATE jobs SET status='queued',resume_count=coalesce(resume_count,0)+1 "
+                       "WHERE id=? AND status='awaiting_provider'", (row['id'],))
     db.commit()

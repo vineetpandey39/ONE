@@ -82,7 +82,6 @@ def verify_publishing_qc():
     return "clean-pass/raw-markup-rejected"
 
 
-
 def record_deployment(runtime, revision, *, repo=REPO_ROOT, pid=None):
     """Persist what this interpreter loaded before it can claim production work."""
     import hashlib
