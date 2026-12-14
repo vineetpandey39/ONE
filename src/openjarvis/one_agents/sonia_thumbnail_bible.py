@@ -59,7 +59,19 @@ _GENERIC_PROP = re.compile(
 
 
 def usable_story_visual(concept: str) -> bool:
-    return bool(concept.strip()) and not _GENERIC_PROP.search(concept)
+    # Negated prop lists are instructions, not requested visual objects. Never
+    # throw away the real story because its editor wrote "No calculators".
+    positive = []
+    for clause in re.split(r"(?<=[.!?;])\s+|\n", str(concept)):
+        if re.match(r"^\s*(?:no|avoid|without|never(?: use| add)?|do not (?:use|add))\b", clause, re.I):
+            if re.search(r"\b(?:but|however|instead)\b", clause, re.I) and _GENERIC_PROP.search(clause):
+                return False
+            continue
+        if _GENERIC_PROP.search(clause):
+            return False
+        if clause.strip():
+            positive.append(clause)
+    return bool(positive)
 
 
 BRIEF_DIRECTION = (

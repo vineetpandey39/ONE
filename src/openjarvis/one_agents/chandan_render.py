@@ -152,8 +152,18 @@ def _drawtext_fontfile() -> str | None:
     return None
 
 
+def _kinetic_callout(director: dict) -> str:
+    """A sourced effects card already carries its fact; do not repeat it below."""
+    text = str(director.get('kinetic_text') or '')
+    normalized = ' '.join(text.casefold().split())
+    if normalized and any(' '.join(str(e.get('text', '')).casefold().split()) == normalized
+                          for e in director.get('effects', [])):
+        return ''
+    return text
+
+
 def _motion_filter(motion: str, frames: int, fade_in: bool, fade_out: bool, size: tuple[int,int],
-                   kinetic_text: str = '') -> str:
+                   kinetic_text: str = '', kinetic_textfile: Path | None = None) -> str:
     progress = f'on/{max(1,frames-1)}'
     x, y = 'iw/2-iw/zoom/2', 'ih/2-ih/zoom/2'
     if motion == 'slow_pullback':
@@ -182,12 +192,17 @@ def _motion_filter(motion: str, frames: int, fade_in: bool, fade_out: bool, size
         filters.append(f'fade=t=out:st={duration-fade:.4f}:d={fade:.4f}')
     if kinetic_text:
         text = _escape_drawtext(kinetic_text[:54])
+        if kinetic_textfile is not None:
+            filename = kinetic_textfile.as_posix().replace(':', r'\:').replace("'", r"\'")
+            text_option = "textfile='" + filename + "':expansion=none"
+        else:
+            text_option = "text='" + text + "'"
         start, end = max(.15, duration * .48), max(.35, duration * .90)
         fontfile = _drawtext_fontfile()
         if not fontfile:
             raise RuntimeError('Kinetic text requires an installed Arial, Segoe UI, or compatible font file')
         filters.append(
-            "drawtext=fontfile='" + fontfile + "':text='" + text + "':fontcolor=white:fontsize=h/22:"
+            "drawtext=fontfile='" + fontfile + "':" + text_option + ":fontcolor=white:fontsize=h/22:"
             "borderw=2:bordercolor=black@0.85:x=(w-text_w)/2:y=h*0.76:"
             f"enable='between(t,{start:.3f},{end:.3f})'"
         )
@@ -227,10 +242,10 @@ def _render(root: Path, *, expected_shots: int = 75, size: tuple[int,int] = (192
         transition=director.get('transition','hard_cut')
         dissolve=transition in {'measured_dissolve','dip_to_black'}
         signature={'version':VERSION,'image_sha256':_sha(Path(s['image'])),'frames':frames,'motion':s.get('motion','slow_push'),'size':size,
-                   'transition':transition,'sound_cue':director.get('sound_cue','none'),'kinetic_text':director.get('kinetic_text',''),
+                   'transition':transition,'sound_cue':director.get('sound_cue','none'),'kinetic_text':_kinetic_callout(director),
                    'chapter_start':i==0 or s['chapter']!=shots[i-1]['chapter'], 'chapter_end':i==len(shots)-1 or s['chapter']!=shots[i+1]['chapter']}
         if signature['kinetic_text']:
-            signature['kinetic_style_version'] = 2
+            signature['kinetic_style_version'] = 3 if "'" in signature['kinetic_text'] else 2
         if effects['intent'] is not None or effects['effects']:
             signature['effects_renderer_version'] = effects['version']
             signature['visual_effects'] = effects
@@ -240,7 +255,11 @@ def _render(root: Path, *, expected_shots: int = 75, size: tuple[int,int] = (192
         cached=json.loads(receipt.read_text()) if receipt.exists() else {}
         if not (clip.exists() and cached.get('input_sha256')==digest and cached.get('output_sha256')==_sha(clip)):
             pending=cache/f"{s['shot_id']}.pending.mp4"
-            filters=_motion_filter(signature['motion'],frames,signature['chapter_start'] or dissolve,signature['chapter_end'] or dissolve,size,signature['kinetic_text'])
+            textfile = None
+            if signature['kinetic_text']:
+                textfile = cache / f"{s['shot_id']}-kinetic.txt"
+                textfile.write_text(signature['kinetic_text'][:54], encoding='utf-8')
+            filters=_motion_filter(signature['motion'],frames,signature['chapter_start'] or dissolve,signature['chapter_end'] or dissolve,size,signature['kinetic_text'],textfile)
             overlay_qa = {'status':'not_applicable'}
             if effects['effects']:
                 effect_file = write_ass(cache/f"{s['shot_id']}-effects.ass", effects, frames/FPS)
