@@ -278,7 +278,7 @@ def main():
         validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
         validate_retention_hooks(cut)
     beatmap=plan
-    signature=fingerprint({'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
+    signature=fingerprint({'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
     chunks=out/'chunks';chunks.mkdir(exist_ok=True);paths=[]
     for start in ([] if args.shorts_only else range(0,math.ceil(motion.duration),15)):
         seconds=min(15,motion.duration-start)

@@ -9,6 +9,7 @@ YouTube Data API can create a comment but cannot pin it.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 from difflib import SequenceMatcher
@@ -170,12 +171,29 @@ def build_srt(package_path: Path) -> Path:
     # A completed caption checkpoint is deterministic for a fixed narration
     # and script. Re-running Whisper on the same 10+ minute track delayed the
     # final upload for several minutes on every ECHO retry. Reuse the SRT only
-    # when both its receipt and source audio exist and neither source is newer.
+    # when its content fingerprint matches. A picture-only reassembly can touch
+    # narration.m4a without changing its bytes; mtime alone must not rerun ASR.
+    fingerprint = hashlib.sha256(json.dumps({
+        "audio_sha256": hashlib.sha256(audio.read_bytes()).hexdigest() if audio.is_file() else None,
+        "script": record.get("full_script", ""), "segments": segments,
+        "language": spoken_language(pkg),
+    }, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if out.is_file() and alignment.is_file() and audio.is_file():
+        try:
+            saved = json.loads(alignment.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        caption_hash = hashlib.sha256(out.read_bytes()).hexdigest()
+        content_matches = (saved.get("source_fingerprint") == fingerprint
+                           and saved.get("caption_sha256") == caption_hash)
         source_mtime = max(audio.stat().st_mtime, plan_path.stat().st_mtime,
                            manifest_path.stat().st_mtime)
-        if (out.stat().st_mtime >= source_mtime and alignment.stat().st_mtime >= source_mtime
-                and json.loads(alignment.read_text(encoding="utf-8")).get("timing_validated") is True):
+        legacy_fresh = (not saved.get("source_fingerprint") and out.stat().st_mtime >= source_mtime
+                        and alignment.stat().st_mtime >= source_mtime)
+        if saved.get("timing_validated") is True and (content_matches or legacy_fresh):
+            if legacy_fresh:
+                saved.update(source_fingerprint=fingerprint, caption_sha256=caption_hash)
+                alignment.write_text(json.dumps(saved, indent=2), encoding="utf-8")
             return out
     out.parent.mkdir(parents=True, exist_ok=True)
     full_text = " ".join(re.sub(r"\s+", " ", cue[2]).strip() for cue in cues)
@@ -203,6 +221,7 @@ def build_srt(package_path: Path) -> Path:
     alignment.write_text(json.dumps({
         "source": source, "audio": str(audio), "cues": len(blocks), "timing_validated": True,
         "first_start": timed[0][0] if timed else None, "last_end": timed[-1][1] if timed else None,
+        "source_fingerprint": fingerprint, "caption_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
     }, indent=2), encoding="utf-8")
     return out
 
