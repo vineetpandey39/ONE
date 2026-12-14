@@ -442,6 +442,7 @@ def run_stage(job, *, enqueue):
                           "rejected": reviewed["rejected"], "mission_id": path.name}
                 write(path / "runtime/active.json", {**result, "agent": agent, "job_id": job["id"]})
                 return result
+            scene_review.prepare_render_plan(path)
             return scene_review.handoff(path, job, scene_review.RENDER, enqueue,
                 [master_dir / "shot-plan.json", path / "runtime/scene-visual-qa.json"])
         if checkpoint == scene_review.RENDER:

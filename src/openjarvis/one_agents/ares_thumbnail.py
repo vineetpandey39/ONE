@@ -369,7 +369,8 @@ def place_approved_portrait(generated: Path, portrait: Path, library: Path, out:
             "layout": layout, "portrait_frame": ("split", "inset", "arch")[mode]}
 
 
-def thumbnail_history(asset_root: Path, exclude: Path | None = None) -> list[dict[str, Any]]:
+def thumbnail_history(asset_root: Path, exclude: Path | None = None, *,
+                      brand: str | None = None, content_format: str | None = None) -> list[dict[str, Any]]:
     """Earlier thumbnails, newest first, including the winning direction and requested style."""
     rows = []
     for folder in asset_root.iterdir() if asset_root.is_dir() else []:
@@ -381,6 +382,13 @@ def thumbnail_history(asset_root: Path, exclude: Path | None = None) -> list[dic
                 try:
                     data = json.loads(receipt.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
+                    continue
+                declared_brand = data.get('brand') or data.get('creative_owner')
+                if brand and declared_brand and declared_brand != brand:
+                    continue
+                if content_format == 'long_form' and (data.get('layout') == 'vertical'
+                                                       or folder.name.startswith('vista-')
+                                                       or data.get('content_format') == 'short'):
                     continue
                 rows.append((receipt.stat().st_mtime, {
                     "layout": data.get("layout") or "right",
@@ -488,33 +496,29 @@ def experiment_variants(thumb: dict[str, Any]) -> list[dict[str, Any]]:
     for index, fmt in enumerate(EXPERIMENT_FORMATS):
         source = supplied[index] if index < len(supplied) else anchor
         text = str(source.get("text") or anchor.get("text") or thumb.get("text") or "WORTH IT?").strip()
-        # Three words can still be too wide for the protected mobile text
-        # lane (for example "AMAZON PAY TRAVEL").  When editorial supplied a
-        # shorter, explicit `Text: "..."` hook inside the approved visual
-        # concept, reuse that exact wording instead of inventing or truncating
-        # a claim.  This keeps the compose gate strict and evidence-safe.
-        if len(text) > 16:
-            concept = str(source.get("left_usp") or anchor.get("left_usp") or "")
-            explicit = re.search(r"\bText:\s*[\"“]([^\"”]{2,16})[\"”]", concept, flags=re.IGNORECASE)
-            if explicit:
-                text = explicit.group(1).strip()
-            elif not thumbnail_compose.fits(text):
-                # No explicit shorter hook was supplied and the full phrase still
-                # cannot be set at any readable size (e.g. "JAPAN IN DECEMBER",
-                # 2026-12-07 -- wasted four paid ChatGPT generations before the
-                # compose step noticed). Fall back to the longest word already in
-                # the truthful text that the compositor's own single-word lane
-                # (narrower condensed font) can fit, instead of inventing or
-                # truncating a new claim.
-                fitting = [w for w in sorted(text.upper().split(), key=len, reverse=True)
-                          if thumbnail_compose.fits(w, max_words=1)]
-                if fitting:
-                    text = fitting[0]
+        concept = str(source.get("left_usp") or anchor.get("left_usp") or "")
+        explicit = sonia_thumbnail_bible.explicit_hook(concept)
+        if explicit and sonia_thumbnail_bible.usable_hook(explicit):
+            text = explicit
         if neutral_route and text.upper() in UNSAFE_STANDALONE_ROUTE_CLAIMS:
             text = neutral_route
+        # Reserve the measured lane before generation. Keep the full approved
+        # meaning; calendar words must never win merely because they fit.
+        candidates = [text] + [str(v.get('text') or '').strip() for v in supplied]
+        fit = next(((candidate, zone, minimum)
+                    for candidate in candidates if sonia_thumbnail_bible.usable_hook(candidate)
+                    for zone, minimum in ((0.38, 96), (0.38, 84), (0.44, 96), (0.44, 84), (0.48, 84))
+                    if thumbnail_compose.fits(candidate, text_zone=zone, min_font=minimum,
+                                              typography=fmt['typography'], max_words=4)), None)
+        if fit:
+            text, text_zone, minimum = fit
+        else:
+            # Return a plan-stage problem before any paid image request.
+            raise ValueError('No readable story hook; supply a complete 1-4 word hook, not a date-only label')
         variants.append({**source, **fmt,
                          "left_usp": source.get("left_usp") or anchor.get("left_usp") or "destination context",
-                         "text": text})
+                         "text": text, 'text_zone': text_zone, 'min_font': minimum,
+                         'max_words': 4, 'creative_owner': sonia_thumbnail_bible.BRAND})
     return variants
 
 
@@ -657,7 +661,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     out_dir = root / "thumbnail"
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        history = thumbnail_history(root.parent, exclude=root)
+        history = thumbnail_history(root.parent, exclude=root, brand=sonia_thumbnail_bible.BRAND, content_format='long_form')
         layout = layout or next_layout(history)
         style = requested_thumbnail_style(thumb)
         portrait = portrait or pick_portrait(Path(thumb["portrait_library"]), pkg.get("recommended_title", ""),
@@ -669,12 +673,15 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
             visual = next((str(row["left_usp"]) for row in variants
                            if sonia_thumbnail_bible.usable_story_visual(str(row.get("left_usp") or ""))),
                           f"One recognisable, large-scale view of {destination} grounded in the title")
-        prompt = layout_prompt(thumb["chatgpt_prompt_template"], layout).format(
-            video_title=pkg["recommended_title"], destination=destination, left_usp=visual,
-            sonia_expression=variant["sonia_expression"], thumbnail_text=variant["text"])
+        prompt = sonia_thumbnail_bible.image_prompt(
+            title=pkg['recommended_title'], destination=destination, visual=visual,
+            expression=variant['sonia_expression'], hook=variant['text'], layout=layout,
+            text_zone=float(variant.get('text_zone', 0.38)))
         prompt += sonia_thumbnail_bible.IMAGE_DIRECTION
-        prompt += style_prompt(style, history, variant_index)
-        prompt += structured_glow_prompt(variant)
+        if variant.get('format_key') != 'structured_glow' or style == BLACK_DUAL_COLOUR_STYLE:
+            prompt += style_prompt(style, history, variant_index)
+        if style != BLACK_DUAL_COLOUR_STYLE:
+            prompt += structured_glow_prompt(variant)
         # Identity is not a creative variable. ChatGPT receives both the
         # selected pose/outfit and the clearest approved face anchor, and must
         # preserve Sonia naturally in the destination scene. Never turn the
@@ -708,7 +715,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
         try:
             base = _local_fallback_base(portrait, str(pkg.get("destination") or "Travel"),
                                         out_dir / f"variant-{variant_index + 1}-local-base.png")
-            hook_min_font = (84 if len(str(variant["text"]).split()) == 1
+            hook_min_font = variant.get('min_font') or (84 if len(str(variant["text"]).split()) == 1
                              and len(str(variant["text"])) > 8 else thumbnail_compose.MIN_FONT)
             composed = thumbnail_compose.compose(base, variant["text"],
                                                   out_dir / f"variant-{variant_index + 1}-final.png",
@@ -716,7 +723,9 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
                                                   accent=tuple(variant.get("accent_colour", [255, 214, 0])),
                                                   side=text_side, min_font=hook_min_font,
                                                   vertical_anchor=str(variant.get("vertical_anchor") or "adaptive"),
-                                                  typography=str(variant.get("typography") or "outline"))
+                                                  typography=str(variant.get("typography") or "outline"),
+                                                  text_zone=float(variant.get('text_zone', 0.38)),
+                                                  max_words=int(variant.get('max_words', 3)))
             receipt = {"ok": composed["qc"]["ok"], "path": composed["path"], "qc": composed["qc"],
                        "base": str(base), "portrait": str(portrait), "variant": variant["name"], "layout": layout,
                        "style": style, "typography": composed["qc"]["typography"],
@@ -775,7 +784,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     try:
         # Each variant writes its own file; only the experiment promotes a QC-passed winner to final.png. A failed
         # variant used to overwrite final.png, and the upload gate shipped it (Air France, 2026-10-09).
-        hook_min_font = (84 if len(str(variant["text"]).split()) == 1
+        hook_min_font = variant.get('min_font') or (84 if len(str(variant["text"]).split()) == 1
                          and len(str(variant["text"])) > 8 else thumbnail_compose.MIN_FONT)
         composed = thumbnail_compose.compose(Path(finish["path"]), variant["text"],
                                               out_dir / f"variant-{variant_index + 1}-final.png",
@@ -783,13 +792,17 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
                                               accent=tuple(variant.get("accent_colour", [255, 214, 0])),
                                               side=text_side, min_font=hook_min_font,
                                               vertical_anchor=str(variant.get("vertical_anchor") or "adaptive"),
-                                              typography=str(variant.get("typography") or "outline"))
+                                              typography=str(variant.get("typography") or "outline"),
+                                              text_zone=float(variant.get('text_zone', 0.38)),
+                                              max_words=int(variant.get('max_words', 3)))
     except (ValueError, OSError) as exc:
         return {"ok": False, "stage": "compose", "lao_job": lao_job, "base": str(base), "error": str(exc)}
     receipt = {"ok": composed["qc"]["ok"], "path": composed["path"], "qc": composed["qc"], "base": str(base),
                "lao_job": lao_job, "portrait": str(portrait), "variant": variant["name"], "text": variant["text"],
                "layout": layout, "style": style, "typography": composed["qc"]["typography"],
                "creative_bible": sonia_thumbnail_bible.VERSION, "story_visual": visual,
+               "creative_owner": sonia_thumbnail_bible.BRAND, "content_format": "long_form",
+               "prompt_source": "canonical_sonia_story_first_policy; legacy package template not executed",
                "retouch": finish,
                "identity_lock": {"mode": "chatgpt_reference_sheet",
                                  "reference_sheet": sheet["path"], "panels": sheet["panels"],
@@ -823,7 +836,7 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
     pkg["thumbnail"]["variants"] = variants
     package_path.write_text(json.dumps(pkg, ensure_ascii=False, indent=2), encoding="utf-8")
     root = package_path.parent.parent
-    history = thumbnail_history(root.parent, exclude=root)
+    history = thumbnail_history(root.parent, exclude=root, brand=sonia_thumbnail_bible.BRAND, content_format='long_form')
     style = requested_thumbnail_style(pkg["thumbnail"])
     # Rotate the host side between videos and test both hierarchies inside the
     # experiment.  The previous hard-coded `right` made every YATRA thumbnail
@@ -844,6 +857,7 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
         if result.get("source") == "editorial_approval":
             return result
         if result.get("ok"):
+            result.setdefault('text', variant['text'])
             saved = Path(result["path"])
             result["direction"] = {k: variant.get(k) for k in ("name", "posture", "gesture", "sonia_expression")}
             result["preupload_score"] = score_thumbnail(saved, result["qc"], variant)
@@ -851,7 +865,8 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
     approved = valid_editorial_approval(root)
     if approved:
         return approved
-    eligible = [r for r in results if r.get("ok") and r.get("preupload_score")]
+    eligible = [r for r in results if r.get("ok") and r.get("preupload_score")
+                and sonia_thumbnail_bible.usable_hook(str(r.get('text') or ''))]
     generated = [r for r in eligible if r.get("source") != "local_fallback"]
     # A local fallback is continuity insurance, not a creative winner. Its
     # simple geometry scored well on mechanical legibility while having no
@@ -887,6 +902,8 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
         final = root / "thumbnail" / "final.png"
         shutil.copyfile(winner["path"], final)
         receipt = {"ok": True, "path": str(final), "winner": winner["variant"],
+                   "creative_owner": sonia_thumbnail_bible.BRAND, "content_format": "long_form",
+                   "creative_bible": sonia_thumbnail_bible.VERSION,
                    "layout": winner.get("layout") or base_layout, "style": style,
                    "typography": winner.get("typography") or "outline",
                    "portrait": str(portrait),

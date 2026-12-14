@@ -14,6 +14,35 @@ CHECKS = ("identity_consistent", "dignified_framing", "anatomy", "historical_acc
 VERSION = "scene-review-v1"
 
 
+def prepare_render_plan(path):
+    """Replace legacy filler/schematic layers with the board's own sourced hook."""
+    target = path / "production/master-v1/shot-plan.json"
+    plan = p.read(target)
+    changed = []
+    for shot in plan:
+        director = shot.get("director", {})
+        for effect in director.get("effects", []):
+            placeholder = str(effect.get("text", "")).strip().lower() == "verified career milestone"
+            if placeholder or effect.get("kind") == "sport_graphic":
+                text = str(director.get("kinetic_text") or shot.get("chapter_title") or "").strip()
+                if not text or not shot.get("claim_ids"):
+                    raise ValueError("Scene-specific graphic direction required: " + shot["shot_id"])
+                # A rink outline over a portrait teaches no technique. Use a
+                # concise chapter fact/title, never an invented action trajectory.
+                effect.clear()
+                effect.update(kind="typography", start=0.16, end=0.78,
+                              text=text[:90], claim_ids=shot["claim_ids"])
+                changed.append(shot["shot_id"])
+    if changed:
+        archive = path / "runtime/shot-plan-before-graphic-cleanup.json"
+        if not archive.exists():
+            p.write(archive, p.read(target))
+        p.write(target, plan)
+        p.write(path / "runtime/graphic-cleanup.json", {"status": "applied", "shots": changed,
+            "policy": "Use the scene's sourced kinetic fact or chapter title; no generic milestone text or schematic patches"})
+    return changed
+
+
 def handoff(path, job, checkpoint, enqueue, files):
     """The receipt is never a terminal success without a discoverable next job."""
     task = json.loads(job["task"])

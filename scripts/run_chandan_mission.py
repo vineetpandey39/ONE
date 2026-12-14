@@ -19,6 +19,8 @@ def main():
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--mission", default="sachin-first-video")
+    parser.add_argument("--resume-job", help="Continue this exact existing same-mission job and its durable handoffs")
+    parser.add_argument("--stop-before-agent", help="Leave this downstream handoff reserved for separate operation")
     args = parser.parse_args()
     mission = args.mission
     if not mission or Path(mission).name != mission or "/" in mission or "\\" in mission:
@@ -35,9 +37,13 @@ def main():
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         runtime.enqueue_job = enqueue_original_guard(runtime.enqueue_job, mission)
-        job = enqueue("helios", json.dumps({"brand": "origin_to_ovation",
-                      "mission_id": mission, "stage": "commission"}), mode="execute",
-                      dedupe_key=f"origin_to_ovation:{mission}:runtime-commission-records-v2")
+        if args.resume_job:
+            job = runtime.get_job(args.resume_job)
+            validate_scope(job["task"], mission)
+        else:
+            job = enqueue("helios", json.dumps({"brand": "origin_to_ovation",
+                          "mission_id": mission, "stage": "commission"}), mode="execute",
+                          dedupe_key=f"origin_to_ovation:{mission}:runtime-commission-records-v2")
         while job:
             job = recover_failed(job, state, mission)
             validate_scope(job["task"], mission)
@@ -77,9 +83,16 @@ def main():
             else:
                 raise RuntimeError(f"Existing job {job['id']} is {job['status']}; inspect before retry")
             write(state / "last-result.json", {"job": job["id"], "agent": job["agent_id"], "result": result})
+            write(state / "active.json", {"job_id": result.get("next_job") or job["id"],
+                  "agent": result.get("to_agent") or job["agent_id"],
+                  "status": "handoff_pending" if result.get("next_job") else runtime.get_job(job["id"])["status"],
+                  "result_status": result.get("status"), "previous_job": job["id"]})
             print(json.dumps(result), flush=True)
             next_id = result.get("next_job")
             job = runtime.get_job(next_id) if next_id else None
+            if job and job["agent_id"] == args.stop_before_agent:
+                print("Downstream handoff preserved:", job["id"], flush=True)
+                break
 
 
 def validate_scope(task, mission):

@@ -619,7 +619,9 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
         "(exactly 3 objects with keys name, left_usp (one truthful focal visual, no portrait), "
         "text (a 2 to 4 word hook in capitals using only words found in the title or brief)).")
     if channel == SONIA:
-        variant_direction += " " + sonia_thumbnail_bible.BRIEF_DIRECTION
+        variant_direction += " " + sonia_thumbnail_bible.BRIEF_DIRECTION + (
+            " For this channel allow 1-4 words when the complete choice needs them. Never reduce a hook to "
+            "a month or year alone. Supply three different story scenes, not three colour changes of one beach portrait.")
     elif channel == PLANEXIUM:
         variant_direction += " " + planexium_thumbnail_bible.BRIEF_DIRECTION
     try:
@@ -674,12 +676,12 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
         words = text.split()
         concept = _clean((v or {}).get("left_usp") or "", 160)
         if channel == SONIA and (not sonia_thumbnail_bible.usable_story_visual(concept)
-                                or text.strip("?!.") in {"PLAN", "GUIDE"}):
+                                or not sonia_thumbnail_bible.usable_hook(text)):
             continue
         if channel == PLANEXIUM and (not planexium_thumbnail_bible.usable_story_visual(concept)
                                     or not planexium_thumbnail_bible.usable_hook(text)):
             continue
-        if (concept and 1 <= len(words) <= 3 and _words(text) <= allowed
+        if (concept and 1 <= len(words) <= (4 if channel == SONIA else 3) and _words(text) <= allowed
                 and text not in _GENERIC_THUMBNAIL_HOOKS):
             variants.append({"name": _clean(v.get("name", "Variant"), 30), "left_usp": concept,
                              "sonia_expression": _clean(v.get("sonia_expression", "curious"), 40), "text": text})
