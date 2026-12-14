@@ -92,6 +92,12 @@ def approve_reference(root,payload):
     if not all(payload.get(k) is True for k in checks):raise Blocked('Premium reference visual checks incomplete')
     review={k:payload[k] for k in ('image_sha256','reviewer',*checks)}
     write(root/'reviews/premium-reference.json',{**review,'approved':True,'version':VERSION})
+    if payload.get('owner_reference_approved') is True:
+        if not payload.get('authorization_reference'):
+            raise Blocked('Exact owner reference approval needs authorization evidence')
+        write(root/'reviews/premium-reference-owner.json',{'approved':True,'reviewer':'Owner',
+            'image_sha256':digest(image),'authorization_reference':payload['authorization_reference'],
+            'scope':'Continue remaining premium scene images from this exact reference; music and publication separate'})
     return {'status':'CANONICAL_PREMIUM_REFERENCE_APPROVED','image_sha256':digest(image),'new_provider_requests':0}
 
 def require_reference(root,mission):
