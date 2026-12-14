@@ -19,7 +19,7 @@ def is_current_ist_job(job: dict) -> bool:
     return datetime.fromisoformat(job["created_at"]).astimezone(IST).date() == datetime.now(IST).date()
 
 
-def community_poll_checkpoint(job_id: str) -> tuple[dict, str]:
+def _community_poll_original(job_id: str) -> tuple[dict, dict]:
     from . import sonia_community
 
     previous = runtime.get_job(job_id)
@@ -42,6 +42,14 @@ def community_poll_checkpoint(job_id: str) -> tuple[dict, str]:
         for head in heads
     ):
         raise ValueError("Missing original HELIOS handoff and trigger receipt")
+    return previous, brief
+
+
+def community_poll_checkpoint(job_id: str) -> tuple[dict, str]:
+    from . import sonia_community
+
+    previous, brief = _community_poll_original(job_id)
+    day = brief["today"]
     poll = sonia_community.load()
     path = poll.ROOT / day / poll.PREPARED_NAME
     prepared = poll.load_prepared(path, day)
@@ -53,8 +61,35 @@ def community_poll_checkpoint(job_id: str) -> tuple[dict, str]:
     return previous, digest.hexdigest()
 
 
-def resume_community_poll(job_id: str, checkpoint_revision: str) -> dict:
-    previous, revision = community_poll_checkpoint(job_id)
+def community_poll_copy_checkpoint(job_id: str) -> tuple[dict, str, dict]:
+    from . import sonia_community
+
+    previous, brief = _community_poll_original(job_id)
+    if brief["format"] != "news_pick" or "News poll fallback needs four eligible story destinations" not in previous["error"]:
+        raise ValueError("Expected a scheduled news poll that failed destination selection")
+    poll = sonia_community.load()
+    path = runtime._home() / "agent_outputs" / "sonia-poll-evidence" / brief["today"] / f"{job_id}-copy.json"
+    raw = path.read_bytes()
+    checkpoint = json.loads(raw)
+    if checkpoint.get("job_id") != job_id or checkpoint.get("today") != brief["today"]:
+        raise ValueError("Revised copy belongs to a different poll")
+    copy, reason = poll.validate_copy(checkpoint["copy"], brief)
+    if copy is None:
+        raise ValueError(f"Invalid revised poll copy: {reason}")
+    recent = {place.casefold() for place in brief["recent_places"]}
+    places = {option["place"].casefold() for option in copy["options"]}
+    if places & recent or places != {row["place"].casefold() for row in checkpoint["stories"]}:
+        raise ValueError("Revised poll options must be fresh places with a story for each option")
+    return previous, hashlib.sha256(raw).hexdigest(), copy
+
+
+def resume_community_poll(job_id: str, checkpoint_revision: str, *, revised_copy: bool = False) -> dict:
+    if revised_copy:
+        previous, revision, _ = community_poll_copy_checkpoint(job_id)
+        revision = "copy-" + revision
+        checkpoint_revision = "copy-" + checkpoint_revision
+    else:
+        previous, revision = community_poll_checkpoint(job_id)
     if revision != checkpoint_revision:
         raise ValueError("Community checkpoint changed since review")
     with coordination.external_repair_guard(runtime._connect, previous):
@@ -66,7 +101,8 @@ def resume_community_poll(job_id: str, checkpoint_revision: str) -> dict:
         return stages.head_briefs_worker(
             "helios", "echo",
             carrying_detail="Resuming today's scheduled Sonia poll",
-            briefing_detail="Publish or reconcile the prepared poll using its four saved images",
+            briefing_detail=("Illustrate and publish the reviewed poll copy" if revised_copy else
+                             "Publish or reconcile the prepared poll using its four saved images"),
             awaiting_detail="Awaiting the matching YouTube poll readback",
             extra_awaiting={"recovery_of": job_id, "checkpoint_revision": revision},
             enqueue=lambda: runtime.enqueue_job(
@@ -76,17 +112,22 @@ def resume_community_poll(job_id: str, checkpoint_revision: str) -> dict:
         )
 
 
-def community_poll_recovery_source(job: dict) -> str:
+def community_poll_recovery_source(job: dict, *, with_copy: bool = False):
     with runtime._connect() as db:
         row = db.execute("SELECT key FROM handoff_keys WHERE job_id=? AND key LIKE ?",
                          (job["id"], COMMUNITY_RECOVERY_PREFIX + "%")).fetchone()
     if not row:
-        return ""
+        return ("", None) if with_copy else ""
     previous_id, revision = row["key"].removeprefix(COMMUNITY_RECOVERY_PREFIX).split(":", 1)
-    previous, actual = community_poll_checkpoint(previous_id)
+    copy = None
+    if revision.startswith("copy-"):
+        previous, actual, copy = community_poll_copy_checkpoint(previous_id)
+        actual = "copy-" + actual
+    else:
+        previous, actual = community_poll_checkpoint(previous_id)
     if actual != revision or previous["task"] != job["task"]:
         raise ValueError("Community recovery job no longer matches its original task and checkpoint")
-    return previous_id
+    return (previous_id, copy) if with_copy else previous_id
 
 
 def read_vista_delivery_checkpoint(package: Path) -> tuple[str, dict, dict]:

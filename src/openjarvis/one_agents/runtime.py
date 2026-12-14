@@ -7821,7 +7821,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                         "question": (out.get("record") or {}).get("question"),
                         "content": "Community poll prepared as a dry run only: this job has no fire receipt from "
                                    "the daily schedule, so posting it needs OLYMPUS."}
-            recovery_of = echo_recovery.community_poll_recovery_source(job)
+            recovery_of, reviewed_copy = echo_recovery.community_poll_recovery_source(job, with_copy=True)
             poll = sonia_community.load()
             def preserve_poll_evidence():
                 try:
@@ -7833,7 +7833,10 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     return None
 
             try:
-                out = poll.run(brief, prepared_only=True) if recovery_of else poll.run(brief)
+                if reviewed_copy:
+                    out = poll.run(brief, reviewed_copy=reviewed_copy)
+                else:
+                    out = poll.run(brief, prepared_only=True) if recovery_of else poll.run(brief)
             except Exception:
                 preserve_poll_evidence()
                 raise
