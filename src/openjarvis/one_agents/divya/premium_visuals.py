@@ -181,3 +181,28 @@ def apply_overlay_plan(root,payload=None):
         'source':'Approved procedural animated overlays, not stock footage','new_provider_requests':0}
     write(root/'qa/explicit-scene-overlay-plan.json',result)
     return result
+
+
+def revise_scene_skin(root,payload):
+    root=Path(root);m=read(root/'mission.json');number=int(payload.get('scene_number') or 0)
+    if str(m.get('deity')).casefold()!='shiva' or number<2 or number>len(m['scenes']):
+        raise Blocked('Skin source repair must target a non-canonical Shiva scene')
+    old=dict(m['scenes'][number-1]);source=root/old['image']
+    if old.get('skin_repair')=='blue-palms-v1':return {'status':'EXISTING_SCENE_SKIN_REPAIR','scene':number}
+    if payload.get('source_sha256')!=digest(source) or payload.get('reviewer')!='Codex agent visual inspection':
+        raise Blocked('Skin repair requires the exact inspected source hash')
+    write(root/f'reviews/rejected-source-skin-{number:02d}.json',{'scene':old,'source_sha256':digest(source),
+        'reason':'Visible Shiva palm rendered pink instead of the owner-required consistent blue'})
+    instruction=(' SKIN COLOUR CONTRACT: Every exposed area of SHIVA skin must be consistently cool blue, '
+        'including raised palms, inner hands, fingers, fingertips and foot soles. No pink, peach, beige or human '
+        'flesh-colour patches on Shiva. Preserve natural warm skin only on separate human devotees or Parvati. '
+        'Keep canonical face, full head clearance, accurate anatomy and the rich existing scene composition.')
+    corrected={**old,'image':f'images-quality-v3/quality-{number:02d}-blue-v4.png',
+        'skin_repair':'blue-palms-v1','prompt':old['prompt']+instruction}
+    m['scenes'][number-1]=corrected
+    if payload.get('enforce_future_blue') is True:
+        for scene in m['scenes'][1:]:
+            if (root/scene['image']).exists() or scene.get('skin_contract')=='blue-palms-v1':continue
+            scene['prompt']+=instruction;scene['skin_contract']='blue-palms-v1'
+    write(root/'mission.json',m)
+    return {'status':'SOURCE_SKIN_REVISION_READY','scene':number,'image':corrected['image'],'new_provider_requests':0}
