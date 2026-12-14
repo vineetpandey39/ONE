@@ -26,6 +26,14 @@ STYLE = {
               'Mobile preview is review-only; ECHO uploads only the canonical 1280x720 file'],
 }
 
+def hook_lines(title_lines, hook):
+    """Keep an authored line break when it represents the same truthful hook."""
+    if ' '.join(' '.join(title_lines).split()) == ' '.join(hook.split()):
+        return list(title_lines)
+    words=hook.split();middle=max(1,(len(words)+1)//2)
+    return [' '.join(words[:middle]),' '.join(words[middle:])]
+
+
 def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creative=None, landscape_hook=None):
     if not 1 <= len(title_lines) <= 2 or any(len(s) > 16 for s in title_lines):
         raise ValueError('Keep title to one or two short lines for mobile readability')
@@ -38,10 +46,9 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     # YATRA/PLANEXIUM story-first contract and prevents a generic song title
     # from being mistaken for a high-CTR hook.
     landscape_hook = str(landscape_hook or (hooks[0] if hooks else 'दिव्य भक्ति')).strip()
-    hook_words = landscape_hook.split()
-    split_at = max(1, (len(hook_words) + 1) // 2)
-    hook_line_1 = escape(' '.join(hook_words[:split_at]))
-    hook_line_2 = escape(' '.join(hook_words[split_at:]))
+    lines = hook_lines(title_lines, landscape_hook)
+    hook_line_1 = escape(lines[0])
+    hook_line_2 = escape(lines[1]) if len(lines)>1 else ''
     hook_markup = f'<span class="hook-a">{hook_line_1}</span>'
     if hook_line_2:
         hook_markup += f'<br><span class="hook-b">{hook_line_2}</span>'
