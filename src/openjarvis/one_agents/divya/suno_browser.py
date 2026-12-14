@@ -297,6 +297,20 @@ def run(engine,args):
             raise Blocked('SUNO_ACCOUNT_REQUIRED: authorized persistent account not visible')
         value={'status':'SESSION_AUTHENTICATED','account':handle,'session_key':'shloka-suno',
                'url':page.url,'new_provider_requests':0,'form_modified':False,'create_clicked':False}
+        if (root/'runtime/balance-check-request.json').exists():
+            from datetime import datetime,timezone
+            profile=page.get_by_role('button',name='Profile menu button',exact=True)
+            profile.wait_for(state='visible',timeout=15000)
+            profile.click()
+            page.wait_for_timeout(700)
+            balance={'account':handle,'checked_at_utc':datetime.now(timezone.utc).isoformat(),
+                'url':page.url,'body':page.locator('body').inner_text()[-16000:],
+                'menus':page.locator('[role="menu"],[role="dialog"]').evaluate_all('els=>els.filter(e=>e.getClientRects().length).map(e=>e.innerText)'),
+                'create_clicked':False,'download_unlocked':False,'new_provider_requests':0}
+            target=root/'runtime/suno-credit-balance.json';write(target,balance)
+            page.screenshot(path=str(root/'runtime/suno-credit-balance.png'),full_page=False)
+            page.keyboard.press('Escape')
+            value['credit_balance_evidence']=str(target)
         write(root/'runtime/suno-session-verification.json',value)
         return value
     payload=request(m)
