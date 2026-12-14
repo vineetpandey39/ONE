@@ -59,6 +59,17 @@ def _radio(page,label,value):
     if not group:raise Blocked('SUNO_CONTROL_CHANGED: '+label)
     return page.locator(f'input[type="radio"][name="{group}"][value="{value}"]')
 
+def _require_download_menu_ready(control,root,url):
+    """A disabled menu is not a paid-download attempt or quota reservation."""
+    if not control.is_enabled():
+        write(root/'runtime/suno-download-readiness.json',{
+            'status':'SONG_NOT_DOWNLOADABLE','song_url':url,
+            'download_disabled':True,'download_unlocked':False,
+            'new_provider_requests':0,'create_clicked':False,
+            'control_html':control.evaluate('e=>e.outerHTML')})
+        raise Blocked('SUNO_SONG_NOT_DOWNLOADABLE: existing song menu is disabled; no quota reserved and no retry generation')
+
+
 def _download_versions(page,root,*,reconcile=False):
     create=read(root/'runtime/suno-create-request.json')
     if create.get('status')!='GENERATION_SUBMITTED' or len(create.get('song_urls',[]))!=2:
@@ -101,6 +112,7 @@ def _download_versions(page,root,*,reconcile=False):
         page.on('download',listener)
         try:
             download.wait_for(state='visible',timeout=10000)
+            _require_download_menu_ready(download,root,url)
             try:
                 suno_quota.reserve('shloka',create['song_urls'],url)
             except ValueError as exc:

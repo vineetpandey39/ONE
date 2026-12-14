@@ -249,6 +249,11 @@ def draft_url(url, account):
 def primary_genre(metadata):
     """Match the category label, never trust legacy generated BISAC codes."""
     category = metadata['categories_bisac'][0].split(' - ', 1)[-1].strip()
+    if category == 'Computers / Enterprise Applications' and any(
+        entry.split(' - ', 1)[-1].strip() == 'Computers / Security'
+        for entry in metadata['categories_bisac'][1:]
+    ):
+        return 'Computers / Security / General'
     aliases = {'Computers / System Administration / Windows':
                'Computers / System Administration / Windows Administration'}
     return aliases.get(category, category)
@@ -397,6 +402,9 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                         result.update(status='awaiting_content_processing', reason='Google upload is still processing; existing tab retained, no duplicate upload')
                         result['form_snapshot'] = active.locator('body').aria_snapshot()
                         return
+            # A failed metadata edit can leave a blocking unsaved-changes dialog.
+            if active and not result.get('content_url') and not result.get('pending_upload') and active.get_by_text('Continue without saving?', exact=True).is_visible():
+                active = None
             page = active or browser.contexts[0].new_page()
             try:
                 home = f"https://play.google.com/books/publish/a/{task['account']}"
@@ -473,7 +481,9 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     from playwright.sync_api import expect
                     expected_genre = primary_genre(metadata)
                     if genre.input_value() != expected_genre:
-                        genre.fill(expected_genre.rsplit(' / ', 1)[-1])
+                        genre.click()
+                        genre.fill('Security / General' if expected_genre == 'Computers / Security / General'
+                                   else expected_genre.rsplit(' / ', 1)[-1])
                         # Playwright delimits role-name regexes with '/', also used in BISAC paths.
                         genre_pattern = re.escape(expected_genre).replace('/', r'\/')
                         option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + genre_pattern + r'$'))
