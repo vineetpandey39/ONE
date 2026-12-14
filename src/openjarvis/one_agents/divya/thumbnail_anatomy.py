@@ -30,8 +30,10 @@ def candidate(root,payload):
 def apply_long(root,payload):
     import shutil
     from .publishing import client
-    root=Path(root);candidate_receipt=read(root/'qa/thumbnail-anatomy-v3-candidate.json')
-    review=read(root/'qa/thumbnail-anatomy-v3-review.json')
+    root=Path(root);revision=payload.get('revision','v3')
+    if revision not in {'v3','v4'}:raise Blocked('Unknown bounded thumbnail repair revision')
+    candidate_receipt=read(root/f'qa/thumbnail-anatomy-{revision}-candidate.json')
+    review=read(root/f'qa/thumbnail-anatomy-{revision}-review.json')
     candidate=Path(candidate_receipt['rendered']['canonical_upload']['path'])
     if review.get('reviewer')!='Codex agent visual inspection' or review.get('image_sha256')!=digest(candidate):
         raise Blocked('Exact candidate thumbnail needs actual visual QC')
@@ -57,7 +59,7 @@ def apply_long(root,payload):
     after=module._own_video(access,item['video_id'])
     if after['status']['privacyStatus']!='private' or {k:after['snippet'].get(k) for k in keys}!=metadata:
         raise Blocked('Thumbnail-only operation changed remote metadata/privacy unexpectedly')
-    archive=root/'publishing/thumbnail-anatomy-v3/previous-uploaded-thumbnail.jpg'
+    archive=root/f'publishing/thumbnail-anatomy-{revision}/previous-uploaded-thumbnail.jpg'
     if not archive.exists():shutil.copy2(canonical,archive)
     shutil.copy2(candidate,canonical)
     preview=Path(candidate_receipt['rendered']['preview_only']['path'])
@@ -67,7 +69,7 @@ def apply_long(root,payload):
         if Path(row['path']).name==canonical.name:row['sha256']=digest(canonical)
     manifest['canonical_upload']['sha256']=digest(canonical)
     manifest['long_thumbnail_revision']={'source_art':candidate_receipt['art'],'canonical_sha256':digest(canonical),
-        'scope':'long only; existing Short cover sources remain unchanged','review':'qa/thumbnail-anatomy-v3-review.json'}
+        'scope':'long only; existing Short cover sources remain unchanged','review':f'qa/thumbnail-anatomy-{revision}-review.json'}
     write(manifest_path,manifest)
     for path in package['outputs']:
         if Path(path).name==canonical.name:package['outputs'][path]=digest(canonical)
@@ -80,6 +82,35 @@ def apply_long(root,payload):
         'metadata_unchanged':True,'all_three_video_hashes_unchanged':True,'short_thumbnails_untouched':True,
         'package_sha256':digest(package_path),'published':False,'remote_visual_readback':'PENDING'}
     module.ledger_record(item['master_sha256'],thumbnail_set=True,thumbnail_sha256=digest(canonical))
-    write(root/'publishing/long-thumbnail-anatomy-v3-update.json',result)
+    write(root/f'publishing/long-thumbnail-anatomy-{revision}-update.json',result)
     return result
 
+
+
+def intake_builtin(root,payload):
+    import shutil
+    from .thumbnail_style import render_thumbnails
+    root=Path(root);source=root/'images-quality-v3/thumbnail-story-blue-v2.png'
+    supplied=Path(payload['artifact_path']).resolve()
+    allowed=Path('C:/Users/pc/.codex/generated_images').resolve()
+    if not supplied.is_relative_to(allowed) or digest(supplied)!=payload.get('artifact_sha256'):
+        raise Blocked('Official tool artifact is missing, outside its output root or changed')
+    if payload.get('reference_sha256')!=digest(source):raise Blocked('Original thumbnail edit reference changed')
+    target=root/'images-quality-v3/thumbnail-anatomy-v4.png'
+    if target.exists() and digest(target)!=digest(supplied):raise Blocked('Preserve existing bounded v4 source revision')
+    shutil.copy2(supplied,target)
+    provenance={'provider':'OpenAI official built-in image_gen image edit, executed by Codex ALANKAAR',
+        'tool_output_artifact':str(supplied),'sha256':digest(target),'reference_sha256':digest(source),
+        'edit_scope':'Local stacked-foot/dhoti correction; original faces, blue palm, human position and scene retained',
+        'new_music_requests':0,'visual_review':'PENDING'}
+    write(target.with_suffix('.json'),provenance)
+    brief=read(root/'review-package/thumbnail-brief.json');brief={**brief,'art':str(target.relative_to(root)),
+        'scope':'long thumbnail only','edit_source_sha256':digest(source)}
+    rendered=render_thumbnails(read(root/'config.json'),target,root/'publishing/thumbnail-anatomy-v4',
+        brief['title_lines'],'शिव भजन',[],creative=brief,landscape_hook='मन शिव में लगाओ')
+    receipt={'status':'CANDIDATE_READY_FOR_VISUAL_QC','source_sha256':digest(source),'art':str(target.relative_to(root)),
+        'art_sha256':digest(target),'rendered':rendered,'current_uploaded_thumbnail_untouched':True,
+        'previous_canonical_sha256':digest(root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg'),
+        'provider':provenance['provider'],'new_requests_by_this_intake':0,'video_music_unchanged':True}
+    write(root/'qa/thumbnail-anatomy-v4-candidate.json',receipt)
+    return receipt
