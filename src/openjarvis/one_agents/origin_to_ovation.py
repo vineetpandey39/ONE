@@ -432,6 +432,20 @@ def run_stage(job, *, enqueue):
                         [master_dir / "shot-plan.json", path / "mission.json"])
     if agent == "chandan":
         manifest = read(path / "mission.json")
+        from openjarvis.one_agents import chandan_scene_review as scene_review
+        checkpoint = payload.get("checkpoint")
+        if checkpoint == scene_review.QC:
+            reviewed = scene_review.review(path)
+            if reviewed["status"] != "passed":
+                result = {"_blocked": True, "status": "scene_visual_review_required",
+                          "blocked_reason": "Scene pixel QC held: " + ", ".join(reviewed["rejected"]),
+                          "rejected": reviewed["rejected"], "mission_id": path.name}
+                write(path / "runtime/active.json", {**result, "agent": agent, "job_id": job["id"]})
+                return result
+            return scene_review.handoff(path, job, scene_review.RENDER, enqueue,
+                [master_dir / "shot-plan.json", path / "runtime/scene-visual-qa.json"])
+        if checkpoint == scene_review.RENDER:
+            scene_review.validate(path)
         if payload.get("checkpoint") == "visual_qc_repair":
             from openjarvis.one_agents.chandan_visual_repair import run
             return run(path, payload)
@@ -442,6 +456,10 @@ def run_stage(job, *, enqueue):
         if payload.get("checkpoint") in {PREPRODUCTION, PRODUCTION, REGENERATE, SAVED_PREPRODUCTION, IMAGES}:
             checkpoint_result = run_checkpoint(path, job, payload)
             if checkpoint_result is not None:
+                if checkpoint_result.get("status") == "scene_images_ready_for_editorial_review":
+                    return scene_review.handoff(path, job, scene_review.QC, enqueue,
+                        [master_dir / "shot-plan.json", path / "runtime/scene-images-result.json",
+                         Path(manifest["character_reference"])])
                 return checkpoint_result
             manifest = read(path / "mission.json")
         if manifest.get("reference_review_required") and manifest.get("production_phase") != "reference_first":
@@ -452,7 +470,7 @@ def run_stage(job, *, enqueue):
         if payload.get("checkpoint") in {"identity_repair_v3", "identity_exact_request_p12"}:
             from openjarvis.one_agents.chandan_identity_repair import run
             return run(path, job)
-        if manifest.get("production_phase") in {"reference_first", "reference_then_produce"}:
+        if checkpoint != scene_review.RENDER and manifest.get("production_phase") in {"reference_first", "reference_then_produce"}:
             from openjarvis.one_agents.chandan_reference import run_reference
             reference_result = run_reference(path, job)
             if manifest["production_phase"] == "reference_first":
@@ -507,12 +525,13 @@ def run_stage(job, *, enqueue):
             "agent": agent, "job_id": job["id"], "status": "producing_images_single_chat",
             "processed": sum(Path(s["image"]).is_file() for s in plan), "total": len(plan)})
         with building_progress(manifest.get("subject") or path.name, plan) as phase:
-            image_batch_provider(path, plan)
-            from openjarvis.one_agents.origin_to_ovation_faceless import scene_qa
-            write(path / "runtime" / "scene-visual-qa.json", {
-                "status": "review_required", "shots": {
-                    shot["shot_id"]: scene_qa(Path(shot["image"]), age=shot.get("age"), era=shot.get("era"))
-                    for shot in plan if Path(shot["image"]).is_file()}})
+            if checkpoint != scene_review.RENDER:
+                image_batch_provider(path, plan)
+                return scene_review.handoff(path, job, scene_review.QC, enqueue,
+                    [master_dir / "shot-plan.json", Path(manifest["character_reference"])] )
+            # A render continuation consumes the reviewed saved pixels. Never
+            # replace its QC receipt with a detector-only pending placeholder.
+            scene_review.validate(path)
             # Generator validates the paid chapter receipts and skips valid audio.
             phase("narration")
             if sum(len(str(shot.get("narration") or "").split()) for shot in plan) > 1650:
