@@ -163,7 +163,7 @@ def _run_local(job):
             from .shorts_policy import plan
             result=plan(root)
         elif action=='shorts_qa':
-            from .shorts_policy import validate_cut
+            from .shorts_policy import validate_cut,validate_pair_sections
             from .render import _probe
             from .core import selected_music
             beatmap=read(root/'edit/v2/vocals-first-plan.json')
@@ -175,6 +175,7 @@ def _run_local(job):
             from .short_opening import evidence,opening,VERSION
             if beatmap.get('shorts_policy')!=VERSION:raise Blocked('Current Short opening policy required')
             ev=evidence(root,music,cues)
+            validate_pair_sections(beatmap['shorts'],cues,read(root/'mission.json').get('sections'))
             if any(not opening(c,cues,ev)['eligible'] for c in beatmap['shorts']):raise Blocked('Short opening review required')
             result={'status':'PASS','cuts':[validate_cut(c,cues,beatmap['beats'],duration) for c in beatmap['shorts']]}
         elif action=='scripture':

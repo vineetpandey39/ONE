@@ -291,7 +291,7 @@ def main():
     cv2.imwrite(str(out/'portrait-proof.jpg'),motion.portrait(min(52,motion.duration/2)))
     if args.proof:return
     # New renders must use the measured vocal-first plan; historic exports stay intact.
-    from .shorts_policy import validate_cut, validate_retention_hooks
+    from .shorts_policy import validate_cut, validate_retention_hooks, validate_pair_sections
     from .core import Blocked
     plan_path=root/'edit/v2/vocals-first-plan.json'
     if not plan_path.exists():raise Blocked('RAAG shorts_plan required before rendering')
@@ -301,6 +301,7 @@ def main():
     from .short_opening import evidence,opening,VERSION
     if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
     ev=evidence(root,music,motion.cues)
+    validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'))
     for cut in plan['shorts']:
         if not opening(cut,motion.cues,ev)['eligible']:raise Blocked('Short audio opening no longer eligible')
         validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))

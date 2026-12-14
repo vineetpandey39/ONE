@@ -1,0 +1,1593 @@
+{
+  "audio_sha256": "1499be2c57aceca7ccb278c72df0738e6cab0d74cddda1732a87cab2ace1d84a",
+  "transcript_sha256": "c82e47d1982afe64c6ebc4f71a72025063e8696adaba1966ed0eafa1d3693150",
+  "duration": 241.6,
+  "cues": [
+    {
+      "start": 16.96,
+      "end": 20.64,
+      "text": "भोले, मन की धूल हटाओ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 20.98,
+      "end": 24.06,
+      "text": "भीतर प्रेम का दीप जलाओ।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 24.075,
+      "end": 27.62,
+      "text": "डगमग पग को राह दिखाना,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 27.635,
+      "end": 31.34,
+      "text": "हर पल सच्चा साथ निभाना॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 44.82,
+      "end": 49.1,
+      "text": "कल की चिंता आज सताए,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 51.22,
+      "end": 56.02,
+      "text": "मन अपना ही शोर बढ़ाए।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 56.035,
+      "end": 63.1,
+      "text": "तेरा नाम हृदय में गाऊँ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 63.115,
+      "end": 69.92,
+      "text": "भटके मन को पास बुलाऊँ॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 72.0,
+      "end": 75.64,
+      "text": "भोले, मन की धूल हटाओ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 76.0,
+      "end": 79.08,
+      "text": "भीतर प्रेम का दीप जलाओ।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 79.44,
+      "end": 82.68,
+      "text": "डगमग पग को राह दिखाना,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 82.92,
+      "end": 86.2,
+      "text": "हर पल सच्चा साथ निभाना॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 99.92,
+      "end": 104.44,
+      "text": "जो बीता, वह लौट न आए,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 104.455,
+      "end": 111.54,
+      "text": "आने वाला क्यों डर लाए।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 111.555,
+      "end": 118.1,
+      "text": "आज का हर कर्तव्य निभाऊँ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 118.115,
+      "end": 124.94,
+      "text": "बीती भूलों से सीख पाऊँ॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 127.06,
+      "end": 130.74,
+      "text": "भोले, मन की धूल हटाओ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 130.755,
+      "end": 134.22,
+      "text": "भीतर प्रेम का दीप जलाओ।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 134.235,
+      "end": 137.76,
+      "text": "डगमग पग को राह दिखाना,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 137.775,
+      "end": 141.32,
+      "text": "हर पल सच्चा साथ निभाना॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 155.18,
+      "end": 159.8,
+      "text": "थके हुए का बोझ उठाऊँ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 161.86,
+      "end": 167.1,
+      "text": "रोते मन को धीर बँधाऊँ।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 167.115,
+      "end": 173.88,
+      "text": "कटुता आए, बात सँवारूँ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 175.72,
+      "end": 180.22,
+      "text": "पहले अपनी भूल सुधारूँ॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 182.12,
+      "end": 185.8,
+      "text": "भोले, मन की धूल हटाओ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 185.815,
+      "end": 189.24,
+      "text": "भीतर प्रेम का दीप जलाओ।",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 189.255,
+      "end": 192.82,
+      "text": "डगमग पग को राह दिखाना,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 192.835,
+      "end": 196.38,
+      "text": "हर पल सच्चा साथ निभाना॥",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 210.22,
+      "end": 215.72,
+      "text": "अब हर दिन बस यही निभाऊँ,",
+      "timing_source": "local_faster_whisper"
+    },
+    {
+      "start": 215.735,
+      "end": 221.6,
+      "text": "शांत रहूँ और प्रेम बढ़ाऊँ॥",
+      "timing_source": "local_faster_whisper"
+    }
+  ],
+  "words": [
+    {
+      "word": "भोले",
+      "start": 16.959999999999997,
+      "end": 18.2
+    },
+    {
+      "word": "मन",
+      "start": 18.2,
+      "end": 18.66
+    },
+    {
+      "word": "की",
+      "start": 18.66,
+      "end": 19.12
+    },
+    {
+      "word": "धूल",
+      "start": 19.12,
+      "end": 19.76
+    },
+    {
+      "word": "हटाओ,",
+      "start": 19.76,
+      "end": 20.64
+    },
+    {
+      "word": "भीतर",
+      "start": 20.98,
+      "end": 21.68
+    },
+    {
+      "word": "प्रेम",
+      "start": 21.68,
+      "end": 22.3
+    },
+    {
+      "word": "का",
+      "start": 22.3,
+      "end": 22.72
+    },
+    {
+      "word": "दीप",
+      "start": 22.72,
+      "end": 23.2
+    },
+    {
+      "word": "जलाओ",
+      "start": 23.2,
+      "end": 24.06
+    },
+    {
+      "word": "डगमगपग",
+      "start": 24.06,
+      "end": 25.56
+    },
+    {
+      "word": "को",
+      "start": 25.56,
+      "end": 26.08
+    },
+    {
+      "word": "राह",
+      "start": 26.08,
+      "end": 26.66
+    },
+    {
+      "word": "दिखाना",
+      "start": 26.66,
+      "end": 27.62
+    },
+    {
+      "word": "हर",
+      "start": 27.62,
+      "end": 28.14
+    },
+    {
+      "word": "पल",
+      "start": 28.14,
+      "end": 28.56
+    },
+    {
+      "word": "सच्चा",
+      "start": 28.56,
+      "end": 29.4
+    },
+    {
+      "word": "साथ",
+      "start": 29.4,
+      "end": 30.04
+    },
+    {
+      "word": "निभाना",
+      "start": 30.04,
+      "end": 31.34
+    },
+    {
+      "word": "कल",
+      "start": 44.82,
+      "end": 46.22
+    },
+    {
+      "word": "की",
+      "start": 46.22,
+      "end": 46.6
+    },
+    {
+      "word": "चिंता",
+      "start": 46.6,
+      "end": 47.48
+    },
+    {
+      "word": "आज",
+      "start": 47.48,
+      "end": 48.12
+    },
+    {
+      "word": "सताए",
+      "start": 48.12,
+      "end": 49.1
+    },
+    {
+      "word": "मन",
+      "start": 51.22,
+      "end": 52.62
+    },
+    {
+      "word": "अपना",
+      "start": 52.62,
+      "end": 53.52
+    },
+    {
+      "word": "ही",
+      "start": 53.52,
+      "end": 54.3
+    },
+    {
+      "word": "शोर",
+      "start": 54.3,
+      "end": 55.0
+    },
+    {
+      "word": "बढ़ाए",
+      "start": 55.0,
+      "end": 56.02
+    },
+    {
+      "word": "तेरा",
+      "start": 56.02,
+      "end": 59.54
+    },
+    {
+      "word": "नाम",
+      "start": 59.54,
+      "end": 60.8
+    },
+    {
+      "word": "हिर्दय",
+      "start": 60.8,
+      "end": 61.66
+    },
+    {
+      "word": "में",
+      "start": 61.66,
+      "end": 62.1
+    },
+    {
+      "word": "गाऊं",
+      "start": 62.1,
+      "end": 63.1
+    },
+    {
+      "word": "भटके",
+      "start": 63.1,
+      "end": 66.36
+    },
+    {
+      "word": "मन",
+      "start": 66.36,
+      "end": 66.82
+    },
+    {
+      "word": "को",
+      "start": 66.82,
+      "end": 67.3
+    },
+    {
+      "word": "पास",
+      "start": 67.3,
+      "end": 68.78
+    },
+    {
+      "word": "बुलाऊं",
+      "start": 68.78,
+      "end": 69.92
+    },
+    {
+      "word": "भोले",
+      "start": 72.0,
+      "end": 73.28
+    },
+    {
+      "word": "मन",
+      "start": 73.28,
+      "end": 73.72
+    },
+    {
+      "word": "की",
+      "start": 73.72,
+      "end": 74.16
+    },
+    {
+      "word": "धूल",
+      "start": 74.16,
+      "end": 74.8
+    },
+    {
+      "word": "हटाओ,",
+      "start": 74.8,
+      "end": 75.64
+    },
+    {
+      "word": "भीतर",
+      "start": 76.0,
+      "end": 76.74
+    },
+    {
+      "word": "प्रेम",
+      "start": 76.74,
+      "end": 77.38
+    },
+    {
+      "word": "का",
+      "start": 77.38,
+      "end": 77.74
+    },
+    {
+      "word": "दीप",
+      "start": 77.74,
+      "end": 78.26
+    },
+    {
+      "word": "जलाओ,",
+      "start": 78.26,
+      "end": 79.08
+    },
+    {
+      "word": "धगमगपग",
+      "start": 79.44,
+      "end": 80.62
+    },
+    {
+      "word": "को",
+      "start": 80.62,
+      "end": 81.06
+    },
+    {
+      "word": "राह",
+      "start": 81.06,
+      "end": 81.7
+    },
+    {
+      "word": "दिखाना,",
+      "start": 81.7,
+      "end": 82.68
+    },
+    {
+      "word": "हर",
+      "start": 82.92,
+      "end": 83.18
+    },
+    {
+      "word": "पल",
+      "start": 83.18,
+      "end": 83.62
+    },
+    {
+      "word": "सच्छा",
+      "start": 83.62,
+      "end": 84.42
+    },
+    {
+      "word": "साथ",
+      "start": 84.42,
+      "end": 85.12
+    },
+    {
+      "word": "निभाना",
+      "start": 85.12,
+      "end": 86.2
+    },
+    {
+      "word": "जो",
+      "start": 99.92,
+      "end": 100.86
+    },
+    {
+      "word": "बीता",
+      "start": 100.86,
+      "end": 101.78
+    },
+    {
+      "word": "वह",
+      "start": 101.78,
+      "end": 102.56
+    },
+    {
+      "word": "लोटनाये",
+      "start": 102.56,
+      "end": 104.44
+    },
+    {
+      "word": "आने",
+      "start": 104.44,
+      "end": 107.82
+    },
+    {
+      "word": "वाला",
+      "start": 107.82,
+      "end": 108.54
+    },
+    {
+      "word": "क्यों",
+      "start": 108.54,
+      "end": 109.96
+    },
+    {
+      "word": "डर",
+      "start": 109.96,
+      "end": 110.32
+    },
+    {
+      "word": "लाये",
+      "start": 110.32,
+      "end": 111.54
+    },
+    {
+      "word": "आज",
+      "start": 111.54,
+      "end": 114.2
+    },
+    {
+      "word": "का",
+      "start": 114.2,
+      "end": 114.62
+    },
+    {
+      "word": "हर",
+      "start": 114.62,
+      "end": 115.1
+    },
+    {
+      "word": "करतव्य",
+      "start": 115.1,
+      "end": 117.02
+    },
+    {
+      "word": "निभाऊं",
+      "start": 117.02,
+      "end": 118.1
+    },
+    {
+      "word": "बीती",
+      "start": 118.1,
+      "end": 121.5
+    },
+    {
+      "word": "भूलों",
+      "start": 121.5,
+      "end": 122.32
+    },
+    {
+      "word": "से",
+      "start": 122.32,
+      "end": 122.84
+    },
+    {
+      "word": "सीख",
+      "start": 122.84,
+      "end": 124.1
+    },
+    {
+      "word": "पाऊं",
+      "start": 124.1,
+      "end": 124.94
+    },
+    {
+      "word": "भोले",
+      "start": 127.06000000000002,
+      "end": 128.36
+    },
+    {
+      "word": "मन",
+      "start": 128.36,
+      "end": 128.78
+    },
+    {
+      "word": "की",
+      "start": 128.78,
+      "end": 129.26
+    },
+    {
+      "word": "धूल",
+      "start": 129.26,
+      "end": 129.88
+    },
+    {
+      "word": "हटाओ",
+      "start": 129.88,
+      "end": 130.74
+    },
+    {
+      "word": "भीतर",
+      "start": 130.74,
+      "end": 131.8
+    },
+    {
+      "word": "प्रेम",
+      "start": 131.8,
+      "end": 132.44
+    },
+    {
+      "word": "का",
+      "start": 132.44,
+      "end": 132.82
+    },
+    {
+      "word": "दीप",
+      "start": 132.82,
+      "end": 133.34
+    },
+    {
+      "word": "जलाओ",
+      "start": 133.34,
+      "end": 134.22
+    },
+    {
+      "word": "दगमग",
+      "start": 134.22,
+      "end": 135.26
+    },
+    {
+      "word": "पग",
+      "start": 135.26,
+      "end": 135.68
+    },
+    {
+      "word": "को",
+      "start": 135.68,
+      "end": 136.14
+    },
+    {
+      "word": "राह",
+      "start": 136.14,
+      "end": 136.8
+    },
+    {
+      "word": "दिखाना",
+      "start": 136.8,
+      "end": 137.76
+    },
+    {
+      "word": "हर",
+      "start": 137.76,
+      "end": 138.28
+    },
+    {
+      "word": "पल",
+      "start": 138.28,
+      "end": 138.68
+    },
+    {
+      "word": "सच्चा",
+      "start": 138.68,
+      "end": 139.52
+    },
+    {
+      "word": "साथ",
+      "start": 139.52,
+      "end": 140.2
+    },
+    {
+      "word": "निभाना",
+      "start": 140.2,
+      "end": 141.32
+    },
+    {
+      "word": "ठके",
+      "start": 155.18,
+      "end": 156.58
+    },
+    {
+      "word": "हुए",
+      "start": 156.58,
+      "end": 157.12
+    },
+    {
+      "word": "का",
+      "start": 157.12,
+      "end": 157.66
+    },
+    {
+      "word": "बोज",
+      "start": 157.66,
+      "end": 158.28
+    },
+    {
+      "word": "उठाऊं,",
+      "start": 158.28,
+      "end": 159.8
+    },
+    {
+      "word": "रोते",
+      "start": 161.86,
+      "end": 162.76
+    },
+    {
+      "word": "मन",
+      "start": 162.76,
+      "end": 163.2
+    },
+    {
+      "word": "को",
+      "start": 163.2,
+      "end": 163.98
+    },
+    {
+      "word": "धीर",
+      "start": 163.98,
+      "end": 165.18
+    },
+    {
+      "word": "बनाऊं",
+      "start": 165.18,
+      "end": 167.1
+    },
+    {
+      "word": "कट",
+      "start": 167.1,
+      "end": 169.24
+    },
+    {
+      "word": "उताय",
+      "start": 169.24,
+      "end": 170.44
+    },
+    {
+      "word": "बात",
+      "start": 170.44,
+      "end": 171.98
+    },
+    {
+      "word": "समारूं,",
+      "start": 171.98,
+      "end": 173.88
+    },
+    {
+      "word": "पहले",
+      "start": 175.72,
+      "end": 176.62
+    },
+    {
+      "word": "अपनी",
+      "start": 176.62,
+      "end": 177.44
+    },
+    {
+      "word": "भूल",
+      "start": 177.44,
+      "end": 178.94
+    },
+    {
+      "word": "सुधारूं",
+      "start": 178.94,
+      "end": 180.22
+    },
+    {
+      "word": "भोले",
+      "start": 182.12,
+      "end": 183.4
+    },
+    {
+      "word": "मन",
+      "start": 183.4,
+      "end": 183.84
+    },
+    {
+      "word": "की",
+      "start": 183.84,
+      "end": 184.3
+    },
+    {
+      "word": "धूल",
+      "start": 184.3,
+      "end": 184.96
+    },
+    {
+      "word": "हटाओ",
+      "start": 184.96,
+      "end": 185.8
+    },
+    {
+      "word": "भीतर",
+      "start": 185.8,
+      "end": 186.88
+    },
+    {
+      "word": "प्रेम",
+      "start": 186.88,
+      "end": 187.52
+    },
+    {
+      "word": "का",
+      "start": 187.52,
+      "end": 187.9
+    },
+    {
+      "word": "दीप",
+      "start": 187.9,
+      "end": 188.4
+    },
+    {
+      "word": "जलाओ",
+      "start": 188.4,
+      "end": 189.24
+    },
+    {
+      "word": "दग",
+      "start": 189.24,
+      "end": 189.92
+    },
+    {
+      "word": "मग",
+      "start": 189.92,
+      "end": 190.32
+    },
+    {
+      "word": "पग",
+      "start": 190.32,
+      "end": 190.76
+    },
+    {
+      "word": "को",
+      "start": 190.76,
+      "end": 191.2
+    },
+    {
+      "word": "राह",
+      "start": 191.2,
+      "end": 191.84
+    },
+    {
+      "word": "दिखाना",
+      "start": 191.84,
+      "end": 192.82
+    },
+    {
+      "word": "हर",
+      "start": 192.82,
+      "end": 193.34
+    },
+    {
+      "word": "पल",
+      "start": 193.34,
+      "end": 193.74
+    },
+    {
+      "word": "सच्छा",
+      "start": 193.74,
+      "end": 194.6
+    },
+    {
+      "word": "साथ",
+      "start": 194.6,
+      "end": 195.26
+    },
+    {
+      "word": "निभाना",
+      "start": 195.26,
+      "end": 196.38
+    },
+    {
+      "word": "अब",
+      "start": 210.22,
+      "end": 210.58
+    },
+    {
+      "word": "हर",
+      "start": 210.58,
+      "end": 211.0
+    },
+    {
+      "word": "दिन",
+      "start": 211.0,
+      "end": 211.56
+    },
+    {
+      "word": "बस",
+      "start": 211.56,
+      "end": 213.58
+    },
+    {
+      "word": "यही",
+      "start": 213.58,
+      "end": 214.28
+    },
+    {
+      "word": "निभाओं",
+      "start": 214.28,
+      "end": 215.72
+    },
+    {
+      "word": "शांत",
+      "start": 215.72,
+      "end": 217.74
+    },
+    {
+      "word": "रहूं",
+      "start": 217.74,
+      "end": 218.5
+    },
+    {
+      "word": "और",
+      "start": 218.5,
+      "end": 219.68
+    },
+    {
+      "word": "प्रेम",
+      "start": 219.68,
+      "end": 220.36
+    },
+    {
+      "word": "बढ़ाओं",
+      "start": 220.36,
+      "end": 221.6
+    },
+    {
+      "word": "झाल",
+      "start": 240.22,
+      "end": 241.58
+    }
+  ],
+  "occurrences": [
+    {
+      "occurrence": 1,
+      "expected": "भोले, मन की धूल हटाओ,",
+      "observed_asr": "भोले मन की धूल हटाओ,",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 16.96,
+      "end": 20.64,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 2,
+      "expected": "भीतर प्रेम का दीप जलाओ।",
+      "observed_asr": "भीतर प्रेम का दीप जलाओ",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 20.98,
+      "end": 24.06,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 3,
+      "expected": "डगमग पग को राह दिखाना,",
+      "observed_asr": "डगमगपग को राह दिखाना",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 24.075,
+      "end": 27.62,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 4,
+      "expected": "हर पल सच्चा साथ निभाना॥",
+      "observed_asr": "हर पल सच्चा साथ निभाना",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 27.635,
+      "end": 31.34,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 5,
+      "expected": "कल की चिंता आज सताए,",
+      "observed_asr": "कल की चिंता आज सताए",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 44.82,
+      "end": 49.1,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 6,
+      "expected": "मन अपना ही शोर बढ़ाए।",
+      "observed_asr": "मन अपना ही शोर बढ़ाए",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 51.22,
+      "end": 56.02,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 7,
+      "expected": "तेरा नाम हृदय में गाऊँ,",
+      "observed_asr": "तेरा नाम हिर्दय में गाऊं",
+      "character_similarity": 0.8421,
+      "selection_score": 0.8561,
+      "start": 56.035,
+      "end": 63.1,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 8,
+      "expected": "भटके मन को पास बुलाऊँ॥",
+      "observed_asr": "भटके मन को पास बुलाऊं",
+      "character_similarity": 0.9412,
+      "selection_score": 0.9518,
+      "start": 63.115,
+      "end": 69.92,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 9,
+      "expected": "भोले, मन की धूल हटाओ,",
+      "observed_asr": "भोले मन की धूल हटाओ,",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 72.0,
+      "end": 75.64,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 10,
+      "expected": "भीतर प्रेम का दीप जलाओ।",
+      "observed_asr": "भीतर प्रेम का दीप जलाओ,",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 76.0,
+      "end": 79.08,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 11,
+      "expected": "डगमग पग को राह दिखाना,",
+      "observed_asr": "धगमगपग को राह दिखाना,",
+      "character_similarity": 0.9412,
+      "selection_score": 0.9518,
+      "start": 79.44,
+      "end": 82.68,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 12,
+      "expected": "हर पल सच्चा साथ निभाना॥",
+      "observed_asr": "हर पल सच्छा साथ निभाना",
+      "character_similarity": 0.9444,
+      "selection_score": 0.9544,
+      "start": 82.92,
+      "end": 86.2,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 13,
+      "expected": "जो बीता, वह लौट न आए,",
+      "observed_asr": "जो बीता वह लोटनाये",
+      "character_similarity": 0.7586,
+      "selection_score": 0.7928,
+      "start": 99.92,
+      "end": 104.44,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 14,
+      "expected": "आने वाला क्यों डर लाए।",
+      "observed_asr": "आने वाला क्यों डर लाये",
+      "character_similarity": 0.9143,
+      "selection_score": 0.9221,
+      "start": 104.455,
+      "end": 111.54,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 15,
+      "expected": "आज का हर कर्तव्य निभाऊँ,",
+      "observed_asr": "आज का हर करतव्य निभाऊं",
+      "character_similarity": 0.9189,
+      "selection_score": 0.9267,
+      "start": 111.555,
+      "end": 118.1,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 16,
+      "expected": "बीती भूलों से सीख पाऊँ॥",
+      "observed_asr": "बीती भूलों से सीख पाऊं",
+      "character_similarity": 0.9444,
+      "selection_score": 0.9544,
+      "start": 118.115,
+      "end": 124.94,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 17,
+      "expected": "भोले, मन की धूल हटाओ,",
+      "observed_asr": "भोले मन की धूल हटाओ",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 127.06,
+      "end": 130.74,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 18,
+      "expected": "भीतर प्रेम का दीप जलाओ।",
+      "observed_asr": "भीतर प्रेम का दीप जलाओ",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 130.755,
+      "end": 134.22,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 19,
+      "expected": "डगमग पग को राह दिखाना,",
+      "observed_asr": "दगमग पग को राह दिखाना",
+      "character_similarity": 0.9412,
+      "selection_score": 0.9518,
+      "start": 134.235,
+      "end": 137.76,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 20,
+      "expected": "हर पल सच्चा साथ निभाना॥",
+      "observed_asr": "हर पल सच्चा साथ निभाना",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 137.775,
+      "end": 141.32,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 21,
+      "expected": "थके हुए का बोझ उठाऊँ,",
+      "observed_asr": "ठके हुए का बोज उठाऊं,",
+      "character_similarity": 0.8125,
+      "selection_score": 0.8463,
+      "start": 155.18,
+      "end": 159.8,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 22,
+      "expected": "रोते मन को धीर बँधाऊँ।",
+      "observed_asr": "रोते मन को धीर बनाऊं",
+      "character_similarity": 0.8485,
+      "selection_score": 0.8681,
+      "start": 161.86,
+      "end": 167.1,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 23,
+      "expected": "कटुता आए, बात सँवारूँ,",
+      "observed_asr": "कट उताय बात समारूं,",
+      "character_similarity": 0.6875,
+      "selection_score": 0.7285,
+      "start": 167.115,
+      "end": 173.88,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 24,
+      "expected": "पहले अपनी भूल सुधारूँ॥",
+      "observed_asr": "पहले अपनी भूल सुधारूं",
+      "character_similarity": 0.9444,
+      "selection_score": 0.9544,
+      "start": 175.72,
+      "end": 180.22,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 25,
+      "expected": "भोले, मन की धूल हटाओ,",
+      "observed_asr": "भोले मन की धूल हटाओ",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 182.12,
+      "end": 185.8,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 26,
+      "expected": "भीतर प्रेम का दीप जलाओ।",
+      "observed_asr": "भीतर प्रेम का दीप जलाओ",
+      "character_similarity": 1.0,
+      "selection_score": 1.0,
+      "start": 185.815,
+      "end": 189.24,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 27,
+      "expected": "डगमग पग को राह दिखाना,",
+      "observed_asr": "दग मग पग को राह दिखाना",
+      "character_similarity": 0.9412,
+      "selection_score": 0.9518,
+      "start": 189.255,
+      "end": 192.82,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 28,
+      "expected": "हर पल सच्चा साथ निभाना॥",
+      "observed_asr": "हर पल सच्छा साथ निभाना",
+      "character_similarity": 0.9444,
+      "selection_score": 0.9544,
+      "start": 192.835,
+      "end": 196.38,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 29,
+      "expected": "अब हर दिन बस यही निभाऊँ,",
+      "observed_asr": "अब हर दिन बस यही निभाओं",
+      "character_similarity": 0.8889,
+      "selection_score": 0.9089,
+      "start": 210.22,
+      "end": 215.72,
+      "status": "LISTENING_REQUIRED"
+    },
+    {
+      "occurrence": 30,
+      "expected": "शांत रहूँ और प्रेम बढ़ाऊँ॥",
+      "observed_asr": "शांत रहूं और प्रेम बढ़ाओं",
+      "character_similarity": 0.8571,
+      "selection_score": 0.8829,
+      "start": 215.735,
+      "end": 221.6,
+      "status": "LISTENING_REQUIRED"
+    }
+  ],
+  "sections": [
+    {
+      "name": "Chorus",
+      "lines": [
+        "भोले, मन की धूल हटाओ,",
+        "भीतर प्रेम का दीप जलाओ।",
+        "डगमग पग को राह दिखाना,",
+        "हर पल सच्चा साथ निभाना॥"
+      ],
+      "duration": 44.82
+    },
+    {
+      "name": "Verse 1",
+      "lines": [
+        "कल की चिंता आज सताए,",
+        "मन अपना ही शोर बढ़ाए।",
+        "तेरा नाम हृदय में गाऊँ,",
+        "भटके मन को पास बुलाऊँ॥"
+      ],
+      "duration": 27.18
+    },
+    {
+      "name": "Chorus",
+      "lines": [
+        "भोले, मन की धूल हटाओ,",
+        "भीतर प्रेम का दीप जलाओ।",
+        "डगमग पग को राह दिखाना,",
+        "हर पल सच्चा साथ निभाना॥"
+      ],
+      "duration": 27.92
+    },
+    {
+      "name": "Verse 2",
+      "lines": [
+        "जो बीता, वह लौट न आए,",
+        "आने वाला क्यों डर लाए।",
+        "आज का हर कर्तव्य निभाऊँ,",
+        "बीती भूलों से सीख पाऊँ॥"
+      ],
+      "duration": 27.14
+    },
+    {
+      "name": "Chorus",
+      "lines": [
+        "भोले, मन की धूल हटाओ,",
+        "भीतर प्रेम का दीप जलाओ।",
+        "डगमग पग को राह दिखाना,",
+        "हर पल सच्चा साथ निभाना॥"
+      ],
+      "duration": 28.12
+    },
+    {
+      "name": "Verse 3",
+      "lines": [
+        "थके हुए का बोझ उठाऊँ,",
+        "रोते मन को धीर बँधाऊँ।",
+        "कटुता आए, बात सँवारूँ,",
+        "पहले अपनी भूल सुधारूँ॥"
+      ],
+      "duration": 26.94
+    },
+    {
+      "name": "Chorus",
+      "lines": [
+        "भोले, मन की धूल हटाओ,",
+        "भीतर प्रेम का दीप जलाओ।",
+        "डगमग पग को राह दिखाना,",
+        "हर पल सच्चा साथ निभाना॥"
+      ],
+      "duration": 28.1
+    },
+    {
+      "name": "Outro",
+      "lines": [
+        "अब हर दिन बस यही निभाऊँ,",
+        "शांत रहूँ और प्रेम बढ़ाऊँ॥"
+      ],
+      "duration": 31.38
+    }
+  ],
+  "beats": [
+    0.4,
+    1.264,
+    2.128,
+    2.992,
+    3.856,
+    4.672,
+    5.536,
+    6.384,
+    7.232,
+    8.096,
+    8.944,
+    9.808,
+    10.672,
+    11.536,
+    12.56,
+    13.36,
+    14.32,
+    15.008,
+    15.952,
+    16.816,
+    17.68,
+    18.544,
+    19.408,
+    20.336,
+    21.104,
+    22.08,
+    22.912,
+    23.728,
+    24.64,
+    25.504,
+    26.304,
+    27.184,
+    28.048,
+    28.912,
+    29.776,
+    30.64,
+    31.488,
+    32.368,
+    33.232,
+    34.096,
+    34.992,
+    35.856,
+    36.688,
+    37.552,
+    38.384,
+    39.28,
+    40.08,
+    41.008,
+    41.872,
+    42.736,
+    43.6,
+    44.4,
+    45.248,
+    46.192,
+    47.056,
+    48.016,
+    48.784,
+    49.648,
+    50.432,
+    51.296,
+    52.224,
+    53.024,
+    54.064,
+    54.928,
+    55.792,
+    56.56,
+    57.504,
+    58.288,
+    59.056,
+    60.016,
+    60.96,
+    61.808,
+    62.672,
+    63.472,
+    64.4,
+    65.2,
+    66.112,
+    66.96,
+    67.792,
+    68.576,
+    69.52,
+    70.432,
+    71.28,
+    72.144,
+    73.008,
+    73.824,
+    74.72,
+    75.568,
+    76.448,
+    77.296,
+    78.16,
+    79.024,
+    79.888,
+    80.768,
+    81.616,
+    82.464,
+    83.328,
+    84.144,
+    85.104,
+    85.904,
+    86.768,
+    87.664,
+    88.496,
+    89.392,
+    90.208,
+    91.12,
+    91.936,
+    92.8,
+    93.664,
+    94.576,
+    95.376,
+    96.208,
+    97.104,
+    98.032,
+    98.832,
+    99.68,
+    100.544,
+    101.408,
+    102.272,
+    103.152,
+    103.984,
+    104.944,
+    105.712,
+    106.672,
+    107.44,
+    108.496,
+    109.168,
+    110.032,
+    110.992,
+    111.952,
+    112.624,
+    113.68,
+    114.352,
+    115.408,
+    116.176,
+    117.136,
+    117.904,
+    118.848,
+    119.632,
+    120.576,
+    121.36,
+    122.32,
+    123.088,
+    123.984,
+    124.816,
+    125.744,
+    126.608,
+    127.456,
+    128.272,
+    129.184,
+    130.016,
+    130.896,
+    131.728,
+    132.624,
+    133.424,
+    134.336,
+    135.2,
+    136.064,
+    136.912,
+    137.792,
+    138.64,
+    139.6,
+    140.368,
+    141.232,
+    142.08,
+    142.96,
+    143.824,
+    144.688,
+    145.536,
+    146.4,
+    147.28,
+    148.128,
+    148.976,
+    149.84,
+    150.736,
+    151.568,
+    152.432,
+    153.28,
+    154.128,
+    155.008,
+    155.984,
+    156.72,
+    157.568,
+    158.608,
+    159.376,
+    160.16,
+    161.008,
+    161.952,
+    162.832,
+    163.792,
+    164.624,
+    165.52,
+    166.384,
+    167.248,
+    168.112,
+    168.944,
+    169.824,
+    170.688,
+    171.552,
+    172.416,
+    173.28,
+    174.128,
+    174.992,
+    175.856,
+    176.72,
+    177.52,
+    178.4,
+    179.296,
+    180.16,
+    181.024,
+    181.872,
+    182.736,
+    183.6,
+    184.464,
+    185.312,
+    186.176,
+    187.04,
+    187.904,
+    188.768,
+    189.616,
+    190.48,
+    191.344,
+    192.208,
+    193.056,
+    193.92,
+    194.816,
+    195.664,
+    196.496,
+    197.36,
+    198.224,
+    199.072,
+    199.936,
+    200.8,
+    201.664,
+    202.512,
+    203.376,
+    204.24,
+    205.104,
+    205.952,
+    206.816,
+    207.68,
+    208.544,
+    209.392,
+    210.256,
+    211.12,
+    212.08,
+    212.944,
+    213.808,
+    214.64,
+    215.536,
+    216.4,
+    217.2,
+    218.176,
+    218.992,
+    219.904,
+    220.72,
+    221.616,
+    222.48,
+    223.344,
+    224.192,
+    225.056,
+    225.92,
+    226.784,
+    227.648,
+    228.496,
+    229.36,
+    230.224,
+    231.088,
+    231.952,
+    232.8,
+    233.664,
+    234.528,
+    235.392,
+    236.272,
+    237.136,
+    237.952,
+    238.864,
+    239.728,
+    240.592,
+    241.456
+  ]
+}

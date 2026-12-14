@@ -176,6 +176,31 @@ def select_cuts(cues, beats, duration, count=2, sections=None, *, opening_eviden
         result.append(item)
     return result
 
+def validate_pair_sections(cuts,cues,sections):
+    """Derive whole-section and pair invariants again at render time."""
+    if len(cuts)!=2 or not sections or [line for s in sections for line in s.get('lines',[])]!=[c['text'] for c in cues]:
+        raise Blocked('Two cuts and complete authoritative section alignment required')
+    boundaries={0};cursor=0
+    for section in sections:
+        cursor+=len(section.get('lines',[]));boundaries.add(cursor)
+    for cut in cuts:
+        indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
+        if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:
+            raise Blocked('Short cuts a whole lyrical section')
+        if any(cues[i]['start']<cut['start']-.001 or cues[i]['end']>cut['end']+.001 for i in indices):
+            raise Blocked('Short cuts a measured sung phrase')
+    a,b=cuts
+    if ((a['start']<b['end'] and b['start']<a['end']) or _same_lyrics(_lyric_words(a,cues),_lyric_words(b,cues))):
+        raise Blocked('Short pair overlaps or repeats the same lyrics')
+    return True
+
+
+def selection_binding(root):
+    from .core import fingerprint
+    m=read(root/'mission.json')
+    return fingerprint({'sections':m.get('sections'),'reviewed_short_windows':m.get('reviewed_short_windows')})
+
+
 def plan(root, *, preview=False):
     from .render import _probe
     from .core import selected_music
@@ -188,7 +213,12 @@ def plan(root, *, preview=False):
     mission=read(root/'mission.json')
     hold=active_review(root)
     if hold and not preview:raise Blocked('Unchanged source remains on Short audio-opening review hold; no automatic retry')
-    ev=evidence(root,audio,cues)
+    try:ev=evidence(root,audio,cues)
+    except (Blocked,FileNotFoundError,KeyError,ValueError,TypeError) as exc:
+        ev={'audio_sha256':digest(audio),
+            'transcript_sha256':digest(root/'audio/local-transcript.json') if (root/'audio/local-transcript.json').is_file() else None,
+            'diagnostic_sha256':digest(root/'qa/caption-alignment-diagnostic.json') if (root/'qa/caption-alignment-diagnostic.json').is_file() else None}
+        return _review(root,beatmap,ev,[],preview,'Measured source-bound opening timing unavailable: '+str(exc))
     diagnostics=[]
     # Decode existing source read-only once. No synthesis, speed change or saved download.
     import subprocess,numpy as np
@@ -196,25 +226,31 @@ def plan(root, *, preview=False):
     pcm=np.frombuffer(decoded,dtype='<i2')
     windows=mission.get('reviewed_short_windows')
     if windows:
-        if len(windows)!=2:raise Blocked('Exactly two source-reviewed Short windows required')
+        if len(windows)!=2:return _review(root,beatmap,ev,[],preview,'Exactly two source-reviewed Short windows required')
         boundaries={0};cursor=0
         for section in mission['sections']:
             cursor+=len(section['lines']);boundaries.add(cursor)
         shorts=[]
         for number,window in enumerate(windows,1):
-            cut={'id':f'short-{number:02}','start':float(window['start']),'end':float(window['end'])}
-            qa=validate_cut(cut,cues,beatmap['beats'],duration)
+            cut={'id':f'short-{number:02}','start':float(window['start']),'end':float(window['end']),'phrase_boundary_end':True}
+            try:qa=validate_cut(cut,cues,beatmap['beats'],duration)
+            except Blocked as exc:return _review(root,beatmap,ev,[],preview,str(exc))
             indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
-            if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:raise Blocked('Reviewed Short cuts a complete lyrical section')
-            report=opening(cut,cues,ev)
+            if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:return _review(root,beatmap,ev,[],preview,'Reviewed Short cuts a complete lyrical section')
+            try:report=opening(cut,cues,ev)
+            except Blocked as exc:return _review(root,beatmap,ev,[],preview,str(exc))
             if not report['eligible']:
                 return _review(root,beatmap,ev,diagnostics+[{'cut':cut,'opening':report}],preview,'Reviewed manual window fails the same audio opening gate')
             cut['audio_opening']=report
             cut.update(qa=qa,complete_lyrical_sections=True,rationale='Source-reviewed complete verse and returning chorus, continuous approved song',hook_overlays=window.get('hook_overlays') or retention_hook_copy(cut,cues))
             validate_retention_hooks(cut);shorts.append(cut)
+        if (shorts[0]['start']<shorts[1]['end'] and shorts[1]['start']<shorts[0]['end']) or _same_lyrics(_lyric_words(shorts[0],cues),_lyric_words(shorts[1],cues)):
+            return _review(root,beatmap,ev,[],preview,'Reviewed manual windows overlap or repeat the same lyrics; two diverse sections required')
     else:
         try:shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'),opening_evidence=ev,pcm=pcm,diagnostics=diagnostics)
         except Blocked as exc:return _review(root,beatmap,ev,diagnostics,preview,str(exc))
+    try:validate_pair_sections(shorts,cues,mission.get('sections'))
+    except Blocked as exc:return _review(root,beatmap,ev,diagnostics,preview,str(exc))
     result={**beatmap,'shorts':shorts,'shorts_policy':POLICY,'cue_sha256':digest(root/'edit/v2/caption-cues.json')}
     # Separate proposal: preserve published pilot source and its historic receipts.
     result.update(audio_opening_policy=VERSION,opening_policy_code_sha256=digest(__import__('pathlib').Path(__file__).with_name('short_opening.py')),opening_evidence={k:v for k,v in ev.items() if k not in {'words','occurrences'}})
@@ -224,7 +260,8 @@ def plan(root, *, preview=False):
 
 def _review(root,beatmap,ev,diagnostics,preview,reason):
     result={'status':'REVIEW_REQUIRED','policy':VERSION,'reason':reason,
-            'source_sha256':ev['audio_sha256'],'transcript_sha256':ev['transcript_sha256'],
+            'source_sha256':ev['audio_sha256'],'transcript_sha256':ev['transcript_sha256'],'diagnostic_sha256':ev.get('diagnostic_sha256'),
+            'selector_code_sha256':digest(__import__('pathlib').Path(__file__)),'selection_sha256':selection_binding(root),
             'cue_sha256':digest(root/'edit/v2/caption-cues.json'),
             'opening_policy_code_sha256':digest(__import__('pathlib').Path(__file__).with_name('short_opening.py')),
             'candidates':diagnostics,'retry_unchanged_source':False,
@@ -244,5 +281,9 @@ def active_review(root):
     hold=read(path)
     if (hold.get('policy')==VERSION and hold.get('source_sha256')==digest(selected_music(root))
         and hold.get('cue_sha256')==digest(root/'edit/v2/caption-cues.json')
+        and hold.get('transcript_sha256')==(digest(root/'audio/local-transcript.json') if (root/'audio/local-transcript.json').is_file() else None)
+        and hold.get('diagnostic_sha256')==(digest(root/'qa/caption-alignment-diagnostic.json') if (root/'qa/caption-alignment-diagnostic.json').is_file() else None)
+        and hold.get('selection_sha256')==selection_binding(root)
+        and hold.get('selector_code_sha256')==digest(Path(__file__))
         and hold.get('opening_policy_code_sha256')==digest(Path(__file__).with_name('short_opening.py'))):return hold
     return None

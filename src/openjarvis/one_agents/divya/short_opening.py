@@ -20,6 +20,14 @@ def evidence(root,audio,cues):
     occurrences=d.get('occurrences',[])
     if len(occurrences)!=len(cues) or any(norm(o.get('expected'))!=norm(c['text']) for o,c in zip(occurrences,cues)):
         raise Blocked('Opening alignment diagnostic does not match every authoritative caption')
+    prior=0.
+    for o,c in zip(occurrences,cues):
+        a,b=float(c['start']),float(c['end'])
+        da,db=float(o['start']),float(o['end'])
+        if (not all(math.isfinite(x) for x in (a,b,da,db)) or not prior<=a<b
+            or abs(a-da)>.020 or abs(b-db)>.020):
+            raise Blocked('Caption timing differs from source-bound alignment diagnostic')
+        prior=b
     words=[dict(w) for s in t.get('segments',[]) for w in s.get('words',[]) if norm(w.get('word',''))]
     validate_words(words)
     return {'audio_sha256':sha,'transcript_sha256':digest(path),'diagnostic_sha256':digest(diagnostic),
@@ -63,7 +71,8 @@ def opening(cut,cues,ev):
     i,first=selected[0];onset=first_word(first,ev)
     for index,_ in selected[:2]:
         occurrence=ev['occurrences'][index]
-        if float(occurrence.get('character_similarity',0))<.80:
+        similarity=float(occurrence.get('character_similarity',0))
+        if not math.isfinite(similarity) or similarity<.80:
             raise Blocked('Opening line alignment is too uncertain; timing/listening review required')
     start=float(cut['start']);lead=onset-start
     end=min(start+LIMITS['early_window'],float(cut['end']))
