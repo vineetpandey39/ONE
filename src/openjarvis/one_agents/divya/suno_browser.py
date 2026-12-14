@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import re,time
 from .core import Blocked,read,write,fingerprint,require_review,digest
 from . import suno_quota
-from .suno_music import request,SETTINGS
+from .suno_music import request,SETTINGS,require_automatic_create_allowed
 
 SELECTOR_VERSION='suno-composer-2026-12-13-v1'
 SELECTOR_CONTRACT={
@@ -324,6 +324,7 @@ def fill_and_verify(page,payload,account_handle):
 def run(engine,args):
     root=Path(args['root']).resolve();mode=args.get('mode','prepare')
     if mode not in {'prepare','generate','status','inspect','download'}:raise Blocked('Unknown Suno browser action')
+    if mode=='generate':require_automatic_create_allowed(root)
     m=read(root/'mission.json')
     if mode not in {'status','inspect','download'} and m.get('selected_suno_song'):
         raise Blocked('Existing owner-selected song: do not prepare or regenerate it')

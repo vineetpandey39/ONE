@@ -75,10 +75,17 @@ def prepare(root):
         str(target.parent/'suno-lyrics.txt'),str(target.parent/'suno-styles.txt'),str(ticket)],
         'new_provider_requests':0,'music_created':False}
 
+def require_automatic_create_allowed(root):
+    hold=Path(root)/'runtime/manual-create-handoff.json'
+    if hold.exists() and read(hold).get('active') is True:
+        raise Blocked('SUNO_MANUAL_CREATE_HANDOFF: owner will click Create; automatic submission is disabled')
+
+
 def browser_job(root,config,mode='prepare'):
     """Hand off to the existing LAO CDP lease; no direct API/session copying."""
     root=Path(root)
     if mode not in {'prepare','generate','status','inspect','download'}:raise Blocked('Unknown Suno browser mode')
+    if mode=='generate':require_automatic_create_allowed(root)
     mission=read(root/'mission.json')
     if mode not in {'status','inspect','download'}:
         if mission.get('selected_suno_song'):raise Blocked('Use the selected recording; no new Suno browser creation')
