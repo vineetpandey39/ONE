@@ -59,6 +59,65 @@ def _radio(page,label,value):
     if not group:raise Blocked('SUNO_CONTROL_CHANGED: '+label)
     return page.locator(f'input[type="radio"][name="{group}"][value="{value}"]')
 
+def _playable_song_media(media):
+    """Ignore short UI sounds: a recording needs a real loaded duration."""
+    return next((row for row in media if row.get('hasSource') is True
+        and isinstance(row.get('duration'),(float,int)) and row['duration']>=30
+        and int(row.get('readyState') or 0)>=2),None)
+
+
+def _wait_created_audio(page,root,urls,timeout_seconds=240):
+    """Bounded ordinary-UI readiness; never Create, unlock or regenerate."""
+    deadline=time.monotonic()+timeout_seconds;observations=[]
+    title=read(root/'mission.json')['title']
+    while time.monotonic()<deadline:
+        for url in urls:
+            observation={'song_url':url,'download_enabled':False,'playable_duration':None}
+            try:
+                page.goto(url,wait_until='domcontentloaded')
+                more=page.get_by_role('button',name='More options for '+title,exact=True).first
+                more.wait_for(state='visible',timeout=15000)
+                observation['visible_title']=page.title()
+                observation['visible_account_handle']=read(root/'config.json').get('suno_account_handle','vineet_niittech')
+                observation['owner_links']=page.locator('a').filter(has_text=re.compile(r'^\s*'+re.escape(observation['visible_account_handle'])+r'\s*$')).evaluate_all('els=>els.filter(e=>e.getClientRects().length).map(e=>({text:e.innerText,href:e.href}))')
+                observation['visible_notices']=page.locator('[role="alert"],[role="status"],[data-sonner-toast]').evaluate_all('els=>els.filter(e=>e.getClientRects().length).map(e=>e.innerText)')
+                observation['visible_page_excerpt']=page.locator('body').inner_text()[:3000]
+                if urlsplit(page.url).path!=urlsplit(url).path:
+                    raise Blocked('Created song page changed target')
+                more.click()
+                download=page.get_by_role('menuitem',name='Download',exact=True)
+                download.wait_for(state='visible',timeout=5000)
+                observation['download_enabled']=download.is_enabled()
+                page.keyboard.press('Escape')
+                if observation['download_enabled']:
+                    play=page.get_by_role('button',name='Play',exact=True)
+                    if play.count() and play.first.is_visible():play.first.click()
+                    page.wait_for_timeout(1000)
+                    media=page.locator('audio,video').evaluate_all("els=>els.map(e=>({readyState:e.readyState,duration:Number.isFinite(e.duration)?e.duration:null,hasSource:!!(e.currentSrc||e.getAttribute('src'))}))")
+                    pause=page.get_by_role('button',name='Pause',exact=True)
+                    if pause.count() and pause.first.is_visible():pause.first.click()
+                    observation['media']=media
+                    ready=_playable_song_media(media)
+                    if ready:
+                        observation['playable_duration']=ready['duration'];observations.append(observation)
+                        result={'status':'AUDIO_READY','song_url':url,'duration':ready['duration'],
+                            'observations':observations[-6:],'create_clicked':False,'download_unlocked':False}
+                        write(root/'runtime/suno-created-audio-readiness.json',result)
+                        return result
+            except Exception as exc:
+                observation['readiness_error']=str(exc).splitlines()[0][:300]
+            observations.append(observation)
+            write(root/'runtime/suno-created-audio-readiness.json',{
+                'status':'WAITING_FOR_CREATED_AUDIO','observations':observations[-6:],
+                'create_clicked':False,'download_unlocked':False})
+            if time.monotonic()>=deadline:break
+        if time.monotonic()<deadline:page.wait_for_timeout(5000)
+    result={'status':'AUDIO_NOT_READY_WITHIN_BOUND','observations':observations[-6:],
+        'create_clicked':False,'download_unlocked':False,'automatic_paid_retry':False}
+    write(root/'runtime/suno-created-audio-readiness.json',result)
+    return result
+
+
 def _require_download_menu_ready(control,root,url):
     """A disabled menu is not a paid-download attempt or quota reservation."""
     if not control.is_enabled():
@@ -80,7 +139,7 @@ def _download_versions(page,root,*,reconcile=False):
     page.keyboard.press('Escape')
     # Owner limit: one downloaded alternative per Create; Suno's monthly
     # allowance is shared with Toonly/Moonly. A resume never downloads version 2.
-    chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else create['song_urls'][:1]
+    chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else [create.get('preferred_download_song_url') or create['song_urls'][0]]
     if any(url not in create['song_urls'] for url in chosen):raise Blocked('Saved download belongs to another Create')
     for url in chosen:
         song_id=urlsplit(url).path.rsplit('/',1)[-1]
@@ -351,7 +410,17 @@ def run(engine,args):
             new=sorted(now-before)
             if len(new)==2:
                 data=read(receipt);data.update(status='GENERATION_SUBMITTED',song_urls=new);write(receipt,data)
-                return {'status':'GENERATION_SUBMITTED','song_urls':new,'files':[str(receipt)],'new_provider_requests':1}
+                write(root/'runtime/suno-post-create-visible.json',{
+                    'song_urls':new,'visible_notices':page.locator('[role="alert"],[role="status"],[data-sonner-toast]').evaluate_all('els=>els.filter(e=>e.getClientRects().length).map(e=>e.innerText)'),
+                    'visible_body':page.locator('body').inner_text()[:14000],
+                    'expected_title':payload['title'],'request_sha256':fingerprint(payload)})
+                ready=_wait_created_audio(page,root,new)
+                data=read(receipt);data['audio_readiness']=ready['status']
+                if ready['status']=='AUDIO_READY':data['preferred_download_song_url']=ready['song_url']
+                write(receipt,data)
+                return {'status':'GENERATION_SUBMITTED','song_urls':new,'audio_readiness':ready['status'],
+                    'files':[str(receipt),str(root/'runtime/suno-created-audio-readiness.json')],
+                    'new_provider_requests':1,'automatic_paid_retry':False}
             if len(new)>2:raise Blocked('Concurrent Suno creation detected; reconcile exact songs')
             time.sleep(2)
         raise Blocked('Suno result unknown after Create; do not click again')
