@@ -413,7 +413,8 @@ def run_stage(job, *, enqueue):
             sys.path.insert(0, str(ROOT))
             from agent_runtime.content_calendar import ContentCalendar
             calendar = ContentCalendar(ROOT)
-            calendar.complete(path.name, master_dir / "master.mp4", path / "runtime" / "editorial-qc.json")
+            from .chandan_release import calendar_review
+            calendar.complete(path.name, master_dir / "master.mp4", calendar_review(path))
             calendar.export()
             return {"status": "reconciled", "mission_id": path.name,
                     "upload": upload}
