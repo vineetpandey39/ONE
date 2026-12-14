@@ -396,6 +396,7 @@ def thumbnail_history(asset_root: Path, exclude: Path | None = None, *,
                     "direction": data.get("winner") or data.get("variant") or "",
                     "style": data.get("style") or DEFAULT_THUMBNAIL_STYLE,
                     "typography": data.get("typography") or "outline",
+                    "variety": data.get("variety") or {},
                 }))
                 break
     return [row for _, row in sorted(rows, key=lambda r: r[0], reverse=True)]
@@ -677,6 +678,12 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
             title=pkg['recommended_title'], destination=destination, visual=visual,
             expression=variant['sonia_expression'], hook=variant['text'], layout=layout,
             text_zone=float(variant.get('text_zone', 0.38)))
+        from openjarvis.one_agents import sonia_thumbnail_variety
+        variety = sonia_thumbnail_variety.saved_plan(
+            out_dir / f"variant-{variant_index + 1}-variety.json",
+            title=pkg['recommended_title'], visual=visual, history=history,
+            variant_index=variant_index, content_format="long_form")
+        prompt += sonia_thumbnail_variety.prompt(variety)
         prompt += sonia_thumbnail_bible.IMAGE_DIRECTION
         if variant.get('format_key') != 'structured_glow' or style == BLACK_DUAL_COLOUR_STYLE:
             prompt += style_prompt(style, history, variant_index)
@@ -687,7 +694,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
         # preserve Sonia naturally in the destination scene. Never turn the
         # approved photo into a card or framed portrait.
         prompt += ("\n\nVARIANT DIRECTION (mandatory): Composition: "
-                   + str(variant.get("composition") or "one unobstructed hero object")
+                   + str(variety["direction"])
                    + ". Sonia posture: " + str(variant.get("posture") or "close-up")
                    + ". Gesture: " + str(variant.get("gesture") or "preserve only the visible source gesture")
                    + ". Creative variation belongs in the story object, depth, lighting, layout and typography."
@@ -800,7 +807,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     receipt = {"ok": composed["qc"]["ok"], "path": composed["path"], "qc": composed["qc"], "base": str(base),
                "lao_job": lao_job, "portrait": str(portrait), "variant": variant["name"], "text": variant["text"],
                "layout": layout, "style": style, "typography": composed["qc"]["typography"],
-               "creative_bible": sonia_thumbnail_bible.VERSION, "story_visual": visual,
+               "creative_bible": sonia_thumbnail_bible.VERSION, "story_visual": visual, "variety": variety,
                "creative_owner": sonia_thumbnail_bible.BRAND, "content_format": "long_form",
                "prompt_source": "canonical_sonia_story_first_policy; legacy package template not executed",
                "retouch": finish,
@@ -876,6 +883,11 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
         eligible = generated
     # Mechanical scoring used to select the same high-contrast composition repeatedly. Prefer a direction and a
     # layout/typography signature that did not win either of the last two videos whenever one passed the same gates.
+    recent_families = {row.get("variety", {}).get("family") for row in history[:3]}
+    novel = [row for row in eligible if row.get("variety", {}).get("family")
+             and row["variety"]["family"] not in recent_families]
+    if novel:
+        eligible = novel
     recent_directions = {str(row.get("direction") or "") for row in history[:2] if row.get("direction")}
     fresh = [row for row in eligible if str(row.get("variant") or "") not in recent_directions]
     if fresh:
@@ -908,6 +920,7 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
                    "typography": winner.get("typography") or "outline",
                    "portrait": str(portrait),
                    "winner_score": winner["preupload_score"], "variants": results,
+                   "variety": winner.get("variety") or {},
                    "selection": "fresh recent direction, then highest transparent pre-upload score; actual CTR requires YouTube Test & Compare"}
         from openjarvis.one_agents import youtube_thumbnail_ab
         receipt["native_ab_test"] = youtube_thumbnail_ab.build_plan(
