@@ -162,7 +162,10 @@ def check_cover(image: str | Path, *, title: str, author: str = "",
             "Words that belong to a different title are on this cover, which "
             "means something was painted over the finished art: "
             f"{', '.join(intruders[:6])}.")
-    ok = bool(found) and coverage >= minimum_title_coverage and not intruders
+    wrapper = re.search(r"<\s*/?\s*(?:sub)?title\s*>", text, re.I)
+    if wrapper:
+        notes.append("Raw title wrapper visible on cover.")
+    ok = bool(found) and coverage >= minimum_title_coverage and not intruders and not wrapper
     if not ok and found:
         notes.append(
             f"Only {coverage:.0%} of the title was readable on the cover; "

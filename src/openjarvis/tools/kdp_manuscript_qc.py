@@ -1,11 +1,22 @@
 """Block obvious factory markup leaks in the actual upload artifact."""
 from pathlib import Path
+from html import unescape
+import json
 import re
 import zipfile
 from xml.etree import ElementTree as ET
 
 
 def assert_clean_manuscript(path: Path) -> None:
+    # The cover pixels may contain the raw outline even when DOCX text is clean.
+    for name in ("outline.json", "lao_result.json", "kdp_metadata.json"):
+        source = path.parent / name
+        if not source.exists():
+            continue
+        data = json.loads(source.read_text(encoding="utf-8-sig"))
+        for key in ("title", "subtitle"):
+            if re.search(r"<\s*/?\s*(?:title|subtitle)\b", unescape(str(data.get(key, ""))), re.I):
+                raise ValueError(f"KDP cover QC: raw {key} wrapper in {name}; rebuild cover and manuscript")
     if path.suffix.lower() != ".docx":
         return
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}

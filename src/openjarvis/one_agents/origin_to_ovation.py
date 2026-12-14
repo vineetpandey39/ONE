@@ -625,6 +625,13 @@ def run_stage(job, *, enqueue):
         return transfer(job, path, "echo", "thumbnail_upload", enqueue,
                         [master_dir / "master.mp4", path / "runtime" / "seo.json"])
     if agent == "echo":
+        if payload.get("checkpoint") == "authorized_channel_delivery":
+            from openjarvis.one_agents.chandan_delivery import run as deliver
+            delivery = deliver(path)
+            if delivery.get("status") == "delivered_private":
+                return transfer(job, path, "helios", "reconcile", enqueue,
+                                [path / "runtime/upload-receipt.json"])
+            return delivery
         manifest = read(path / "mission.json")
         reference = read(master_dir / "shot-plan.json")[0]["reference"]
         metadata_path = master_dir / "editorial-metadata.json"
