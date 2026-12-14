@@ -35,6 +35,8 @@ def print_source(run_dir, scribe_job_id, ebook_asin):
     }
     if (json.loads(receipt.read_text(encoding='utf-8')) != expected
             or revised.checksums['metadata'] != original.checksums['metadata']
+            or Path(revised.manuscript_path) != revision / 'KDP_Book_Professional.docx'
+            or Path(revised.cover_path) != revision / 'visual_assets' / 'cover.jpg'
             or digest(revision / 'book.md') != expected['book_sha256']):
         raise ValueError('Print revision does not match the reviewed checkpoint')
     return str(revision)
