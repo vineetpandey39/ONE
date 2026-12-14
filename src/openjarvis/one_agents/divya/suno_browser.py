@@ -81,9 +81,20 @@ def _download_versions(page,root,*,reconcile=False):
         pending_unlock=click_receipt.exists()
         if pending_unlock and not reconcile:raise Blocked('Download unlock already attempted; reconcile without consuming another allowance')
         anchor=page.locator('a[href="'+urlsplit(url).path+'"]').or_(page.locator('a[href="'+url+'"]'))
-        anchor.wait_for(state='visible',timeout=60000)
-        row=anchor.locator('xpath=ancestor::*[.//button[@aria-label="More options"]][1]')
-        row.get_by_role('button',name='More options',exact=True).click()
+        if anchor.count() and anchor.first.is_visible():
+            row=anchor.locator('xpath=ancestor::*[.//button[@aria-label="More options"]][1]')
+            row.get_by_role('button',name='More options',exact=True).click()
+        else:
+            # A saved song can be absent from the refreshed Create list. Open
+            # its receipted public page, verify the exact title, and use that
+            # song's rendered menu; never regenerate or borrow a nearby row.
+            page.goto(url,wait_until='domcontentloaded')
+            title=read(root/'mission.json')['title']
+            control=page.get_by_role('button',name='More options for '+title,exact=True).first
+            control.wait_for(state='visible',timeout=45000)
+            if urlsplit(page.url).path!=urlsplit(url).path:
+                raise Blocked('Suno direct song navigation changed target')
+            control.click()
         download=page.get_by_role('menuitem',name='Download',exact=True)
         transfers=[]
         listener=lambda item:transfers.append(item)
@@ -227,6 +238,14 @@ def run(engine,args):
         raise Blocked('SUNO_ACCOUNT_READINESS_REQUIRED: persistent session has not reached the authorized composer') from exc
     if mode=='download':return _download_versions(page,root,reconcile=True)
     if mode=='inspect':
+        receipt_path=root/'runtime/suno-create-request.json'
+        if receipt_path.exists():
+            receipt=read(receipt_path)
+            urls=receipt.get('song_urls') or []
+            if urls and not page.locator('a[href="'+urlsplit(urls[0]).path+'"]').count():
+                page.goto(urls[0],wait_until='domcontentloaded')
+                page.wait_for_timeout(2500)
+                page.screenshot(path=str(root/'runtime/suno-saved-song-inspection.png'),full_page=False)
         contract=_capture_controls(page,root)
         write(root/'runtime/suno-dialog-controls.json',{
             'dialogs':page.get_by_role('dialog').evaluate_all('els=>els.map(e=>({text:e.innerText,html:e.outerHTML.slice(0,24000)}))'),
