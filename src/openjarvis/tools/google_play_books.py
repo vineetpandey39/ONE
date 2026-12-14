@@ -63,6 +63,7 @@ def require_nonexclusive(groups, asin):
 def require_approval(action, task):
     fields = ("account", "ebook_asin", "title", "run_dir")
     if (not action or action.status != "approved" or action.action_type != "google_play_ebook_release"
+            or (task.get("release_id") and action.id != task["release_id"])
             or datetime.fromisoformat(action.expires_at) <= datetime.now(timezone.utc)
             or any(action.payload.get(key) != task[key] for key in fields)
             or action.payload.get("distribution_rights_confirmed") is not True
@@ -71,6 +72,10 @@ def require_approval(action, task):
             or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.[0-9]{2}", str(action.payload.get("price") or ""))
             or action.payload["price"] == "0.00"):
         raise PermissionError("Exact Google ebook release, rights, price and territories require owner approval")
+    if task.get("release_id"):
+        package = read(Path(task["run_dir"]) / "distribution" / "release.json")
+        if not package.get("sha256") or package["sha256"] != action.payload.get("sha256"):
+            raise PermissionError("Release hashes do not match approved files")
 
 
 def preflight_files(task):
@@ -89,10 +94,17 @@ def preflight_files(task):
     if not any(re.search(r"(?m)^Live\s*$", row["text"]) for group in groups for row in group
                if row.get("asins") == [task["ebook_asin"]] and row.get("cardBound") is True):
         raise ValueError("Exact KDP ebook has no verified Live listing")
-    repair = read(root / "format-repair" / "repair-evidence.json")
+    if task.get("release_id"):
+        folder = root / "distribution"
+        repair = read(folder / "release.json")
+        files = [folder / "KDP_Book_Professional.epub", folder / "cover.jpg"]
+        if repair.get("title") != task["title"]:
+            raise ValueError("Wrong release title")
+    else:
+        repair = read(root / "format-repair" / "repair-evidence.json")
+        files = [root / "KDP_Book_Professional.epub", root / "format-repair" / "cover.jpg"]
     if repair.get("asin") != task["ebook_asin"]:
         raise ValueError("Repair evidence belongs to another ebook")
-    files = [root / "KDP_Book_Professional.epub", root / "format-repair" / "cover.jpg"]
     for path in files:
         if digest(path) != repair["sha256"].get(path.name):
             raise ValueError(f"Approved production artifact changed: {path.name}")
@@ -115,6 +127,29 @@ def catalogue_status(text, title):
     return "unreconciled"
 
 
+def complete_catalogue(text, rows, title):
+    """Only a fully enumerated, unfiltered catalogue can prove absence."""
+    status = catalogue_status(text, title)
+    if status != "unreconciled" or "Loading" in text:
+        return status
+    count = re.search(r"Showing (\d+) of (\d+) matching books", text)
+    if not count or not rows or int(count[1]) != int(count[2]) or len(rows) != int(count[2]):
+        return "unreconciled"
+    normalize = lambda x: " ".join(x.casefold().split())
+    if any(not row.strip() or normalize(title) in normalize(row) for row in rows):
+        return "existing_title_requires_identifier"
+    return "title_absent"
+
+
+def catalogue_check(page, title):
+    table = page.get_by_role("table", name="Book catalog", exact=True)
+    table.wait_for(timeout=15000)
+    if any(box.input_value().strip() for box in page.get_by_role("searchbox").all()):
+        return "unreconciled"
+    rows = [r.inner_text() for r in table.get_by_role("row").all() if r.get_by_role("cell").count()]
+    return complete_catalogue(page.locator("body").inner_text(), rows, title)
+
+
 def payment_profile_present(rows):
     """Google renders header and body in separate tables; inspect data cells."""
     return any(len(row) >= 5 and all(str(cell).strip() for cell in row[:5]) for row in rows)
@@ -129,7 +164,7 @@ def preflight_status(catalogue, payment_profile_row, account_ready, approved):
         reason = ("Google Payment Center has no payment profile" if payment_profile_row is False
                   else "Google payment, bank, tax and territory readiness is unverified")
         return "awaiting_account_setup", reason
-    if catalogue != "empty":
+    if catalogue not in ("empty", "title_absent"):
         return "awaiting_catalogue_reconciliation", "Reconcile the existing Google identifier"
     if not approved:
         return "awaiting_approval", "Exact Google ebook approval is missing"
@@ -174,7 +209,7 @@ def probe(task, lease_dir):
                 page.get_by_role("table", name="Book catalog", exact=True).wait_for(timeout=10000)
                 require_account(page.url, account)
                 catalogue_text = page.locator("body").inner_text()
-                catalog = catalogue_status(catalogue_text, task["title"])
+                catalog = catalogue_check(page, task["title"])
                 review_pending = "account goes through a preliminary policy review" in catalogue_text
                 page.get_by_text("Payment center", exact=True).click(timeout=8000)
                 page.get_by_role("heading", name=re.compile(r"^Payment Profiles$", re.IGNORECASE)).wait_for(timeout=10000)
@@ -393,13 +428,13 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     page.goto(draft_url(result.get('content_url') or result["draft_url"], task["account"]), wait_until="domcontentloaded")
                 else:
                     page.goto(home + "#list", wait_until="domcontentloaded")
-                    page.get_by_text("No books match these filters", exact=True).wait_for(timeout=15000)
+                    page.get_by_text("Add book", exact=True).wait_for(timeout=15000)
                     page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
                     require_account(page.url, task["account"])
-                    if catalogue_status(page.locator("body").inner_text(), task["title"]) != "empty":
+                    if catalogue_check(page, task["title"]) not in ("empty", "title_absent"):
                         raise ValueError("Catalogue changed before creation")
                     if result.get("creation_intent"):
-                        result["empty_catalogue_reconciled_at"] = datetime.now(timezone.utc).isoformat()
+                        raise ValueError("A previous creation attempt requires draft ID reconciliation")
                     page.get_by_role("link", name="Add book", exact=True).click()
                     page.get_by_role("combobox", name="Select a sell option", exact=True).click()
                     page.get_by_role("option", name="Sell ebook on Google Play", exact=True).click()
@@ -590,7 +625,9 @@ def run(job, task, data_dir, *, browser_authorized):
             result["status"], result["reason"] = preflight_status(
                 result["catalogue"], result["payment_profile_row"], result["account_ready"], "approval_id" in result
             )
-            if release_approval and result.get("payment_profile_row") and result.get("worldwide_territory_linked"):
+            if (release_approval and result.get("payment_profile_row") and result.get("worldwide_territory_linked")
+                    and (result.get("draft_url") or (result.get("account_ready") is not False
+                         and result.get("catalogue") in ("empty", "title_absent")))):
                 prepare_google_draft(task, result, path, release_approval, Path(data_dir) / "resource-leases")
         else:
             result.update(status="awaiting_capability_approval",
@@ -616,7 +653,7 @@ def reserve_resume(job_id):
     from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
 
     job = runtime.get_job(job_id)
-    if not job or job["agent_id"] != "imprimatur" or job["status"] not in {"blocked", "awaiting_login"}:
+    if not job or job["agent_id"] != "googlebooks" or job["status"] not in {"blocked", "awaiting_login"}:
         raise ValueError("Expected the existing blocked or login-held IMPRIMATUR pilot")
     task = json.loads(job["task"])
     if task.get("workflow") != WORKFLOW or task.get("phase") != PHASE:

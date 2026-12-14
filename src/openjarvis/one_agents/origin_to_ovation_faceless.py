@@ -147,6 +147,7 @@ def enforce_prompt(text: str) -> str:
         "original illustrative reconstruction, not archival footage."
     )
     sport_patterns = (
+        ("figure skating", r"\b(figure skating|skater|skating|ice rink|quadruple axel)\b"),
         ("swimming", r"\b(swim|swimmer|pool|aquatic|butterfly|freestyle|medley|goggles|starting block|lane rope)\b"),
         ("tennis", r"\b(tennis|racket|baseline|serve|backhand|forehand)\b"),
         ("cricket", r"\b(cricket|wicket|batter|bowler|crease|stumps)\b"),
@@ -159,18 +160,16 @@ def enforce_prompt(text: str) -> str:
                  "the commissioned sport")
     if safe.startswith(production_prefix):
         # The shot's visual brief is authoritative. Remove biography/name policy
-        # suffixes while retaining its sport, action, setting and camera grammar.
+        # context without losing its approved identity, age, sport or action.
         visual = safe.replace(production_prefix, "", 1)
-        visual = re.split(r"\s+Episode subject\s+", visual, maxsplit=1, flags=re.I)[0].strip()
+        visual = visual.strip()
     else:
         visual = safe.strip()
-    visual = re.sub(r"\b(recognisable|recognizable)\b", "internally consistent", visual, flags=re.I)
-    visual = re.sub(r"\b(Lionel Messi|Cristiano Ronaldo|Serena Williams|Usain Bolt|Michael Phelps|Virat Kohli|MS Dhoni|Sachin Tendulkar)\b",
-                    "the fictional editorial protagonist from the attached reference", visual, flags=re.I)
     rules = (
         f"Use only {sport}-specific environments, equipment and physically correct mechanics; never import another sport. "
-        "Use the attached approved fictional CGI character only for internal visual continuity. "
-        "Keep character design and wardrobe progression internally consistent without naming a real person. "
+        "The approved reference identity overrides hidden-face instructions or generic fictional-character substitutions. "
+        "Preserve the commissioned athlete's recognisable, age-locked canonical CGI identity from the attached "
+        "approved reference. Keep facial proportions, age, hair and wardrobe progression consistent. "
         "Use varied front, three-quarter, true side-profile, close-up, medium and wide coverage; rear views are rare "
         "transitions only and must stay below 15 percent of the episode. Keep framing dignified. No logos, crests, sponsors, signatures, watermarks, flags, event "
         "branding, venue lettering or readable text. Anatomy, contact, reflections and equipment interaction "

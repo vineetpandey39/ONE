@@ -19,6 +19,13 @@ def handoff(job, payload, get_job, enqueue):
         raise ValueError("Source job is missing or still active")
     task = json.loads(previous["task"])
     result = json.loads(previous["result"])
+    if platform == "google_play_books" and payload.get("release_id"):
+        from .wide_release import approved
+        request = approved(previous, payload["release_id"])
+        request.update(phase="verify_select", parent_job_id=job["id"])
+        child = enqueue("imprimatur", json.dumps(request), mode="execute",
+                        dedupe_key="select-check:"+payload["release_id"])
+        return {"agent":"HERMES","handed_to":{"agent":"IMPRIMATUR","job_id":child["id"]}}
     if platform != "google_play_books":
         order = list(OWNERS)
         predecessor = order[order.index(platform) - 1]
@@ -95,6 +102,8 @@ def resume_due(connect, now=None, enqueue=None):
         if enqueue is not None:
             from openjarvis.one_agents.paperback_observer import schedule
             schedule(db, enqueue, now)
+            from . import wide_release
+            wide_release.schedule(db, enqueue, now)
         rows = db.execute("SELECT id,result FROM jobs WHERE agent_id='googlebooks' "
                           "AND status='awaiting_provider'").fetchall()
         for row in rows:

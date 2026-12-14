@@ -82,6 +82,28 @@ def verify_publishing_qc():
     return "clean-pass/raw-markup-rejected"
 
 
+
+def record_deployment(runtime, revision, *, repo=REPO_ROOT, pid=None):
+    """Persist what this interpreter loaded before it can claim production work."""
+    import hashlib
+    import json
+    from datetime import datetime, timezone
+    process_id = os.getpid() if pid is None else pid
+    files = ["src/openjarvis/one_agents/" + name for name in (
+        "runtime.py", "origin_to_ovation.py", "chandan_delivery.py", "chandan_release.py",
+        "chandan_scene_review.py", "chandan_render.py", "origin_to_ovation_faceless.py")]
+    evidence = {name: hashlib.sha256((repo / name).read_bytes()).hexdigest() for name in files}
+    root = runtime._home() / "worker-deployments"
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{process_id}.json"
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"pid": process_id, "revision": revision,
+        "loaded_at": datetime.now(timezone.utc).isoformat(), "source": str(runtime.__file__),
+        "source_sha256": evidence, "status": "ready_to_claim"}, indent=2), encoding="utf-8")
+    temporary.replace(target)
+    return target
+
+
 def install_revision_gate(runtime, *, started_revision, revision_reader=committed_revision,
                           restart=None, successor=None, retire=None, check_seconds=0.0,
                           on_settled=None):
@@ -221,4 +243,5 @@ if __name__ == "__main__":
 
     start_monitor(runtime_module._home() / "agent_outputs")
     install_revision_gate(runtime_module, started_revision=started_revision, on_settled=refresh_after_job)
+    record_deployment(runtime_module, started_revision)
     run_worker()

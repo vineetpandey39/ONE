@@ -200,6 +200,12 @@ def transfer(job, path, target, stage, enqueue, evidence):
     dispatch_options = {"reserved": True} if read(path / "mission.json").get("fresh_code_required") else {}
     receipt = enqueue(target, json.dumps(packet), mode="execute",
                       dedupe_key=f"{BRAND}:{path.name}:{stage}:{revision}", **dispatch_options)
+    if receipt.get("status") in {"failed", "blocked", "cancelled", "stopped"}:
+        raise ValueError("Existing held downstream job requires an explicit descendant: " + receipt["id"])
+    if receipt.get("task"):
+        bound = json.loads(receipt["task"])
+        if any(bound.get(key) != packet[key] for key in ("brand", "mission_id", "stage", "from_agent", "evidence")):
+            raise ValueError("Existing downstream job binds different mission evidence")
     write(path / "runtime" / f"handoff-{job['agent_id']}-{target}.json",
           {**packet, "to_agent": target, "job_id": receipt["id"]})
     write(path / "runtime/active.json", {"agent": target, "job_id": receipt["id"],
@@ -626,7 +632,9 @@ def run_stage(job, *, enqueue):
         return transfer(job, path, "echo", "thumbnail_upload", enqueue,
                         [master_dir / "master.mp4", path / "runtime" / "seo.json"])
     if agent == "echo":
-        if payload.get("checkpoint") == "authorized_channel_delivery":
+        delivery_policy = read(path / "mission.json").get("upload_policy") == "authorized_private_upload"
+        if payload.get("checkpoint") == "authorized_channel_delivery" or (
+                delivery_policy and (path / "runtime/package-review.json").is_file()):
             from openjarvis.one_agents.chandan_delivery import run as deliver
             delivery = deliver(path)
             if delivery.get("status") == "delivered_private":
@@ -684,6 +692,16 @@ def run_stage(job, *, enqueue):
             return {"status": "package_ready_upload_not_authorized", "mission_id": path.name,
                     "master": str(master_dir / "master.mp4"), "seo": str(path / "runtime" / "seo.json"),
                     "thumbnail": str(master_dir / "thumbnail.png")}
+
+        # Route freshly packaged authorized private uploads through the same
+        # exact-package gate as resumed delivery. No weaker legacy receipt path.
+        if delivery_policy:
+            from .chandan_delivery import run as deliver
+            delivery = deliver(path)
+            if delivery.get("status") == "delivered_private":
+                return transfer(job, path, "helios", "reconcile", enqueue,
+                                [path / "runtime/upload-receipt.json"])
+            return delivery
 
         # An upload is never inferred from a generated thumbnail.
         from openjarvis.one_agents.chandan_release import editorial_ready

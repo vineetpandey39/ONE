@@ -66,7 +66,12 @@ def run(path):
     if (path / 'runtime/upload-receipt.json').is_file():
         return {'status': 'delivered_private', 'upload': verify_receipt(path, request)}
     progress = path / 'runtime/upload-in-progress.json'
-    existing_id = p.read(progress).get('video_id') if progress.is_file() else None
+    existing = p.read(progress) if progress.is_file() else {}
+    existing_id = existing.get('video_id')
+    if existing_id and (not re.fullmatch(r'[A-Za-z0-9_-]{11}', str(existing_id))
+            or any(existing.get(key) != request[key] for key in
+                   ('mission_id', 'channel_id', 'master_sha256', 'visibility'))):
+        raise ValueError('Saved upload progress differs from this mission, channel or master; inspect before uploading')
     return {'_blocked': True, 'status': 'owned_profile_upload_required', 'mission_id': path.name,
             'resume_video_id': existing_id,
             'blocked_reason': 'Owned Studio upload operator required; verify intended channel, upload or resume the saved video ID, attach reviewed metadata/thumbnail/captions, and save a verified private receipt. Do not create a duplicate.',

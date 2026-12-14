@@ -5156,6 +5156,9 @@ def _run_platform_publisher(job: dict[str, Any]) -> dict[str, Any]:
 def _run_imprimatur(job: dict[str, Any]) -> dict[str, Any]:
     """Prepare, submit, and monitor one KDP listing as resumable phases."""
     payload = _json_task(job)
+    if payload.get('phase') == 'verify_select':
+        from openjarvis.one_agents.wide_release import verify
+        return verify(job, payload, get_job, enqueue_job)
     if payload.get('phase') == 'observe_paperback':
         from openjarvis.one_agents.paperback_observer import observe
         return observe(job, payload, get_job)
