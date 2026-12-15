@@ -18,15 +18,16 @@ def approve_selected(root,payload):
         raise Blocked('Approved audio provenance changed')
     receipt=root/'runtime/music-request.json'
     if not receipt.exists():
-        intake(root,source,{**create,'song_url':row['song_url'],
+        intake(root,source,{**create,'song_url':row['song_url'],'native_format_proof':row.get('native_format_proof'),'legacy_existing_mp3':source.suffix.lower()=='.mp3',
             'authorization_reference':payload['authorization_reference']})
-    if digest(root/'audio/composition.mp3')!=row['sha256']:raise Blocked('A different recording is already selected')
+    source_filename=read(receipt).get('audio_file','composition.mp3')
+    if digest(root/'audio'/source_filename)!=row['sha256']:raise Blocked('A different recording is already selected')
     transcript=root/'qa/suno-versions'/f"{row['song_id']}-transcript.json"
     shutil.copy2(transcript,root/'audio/local-transcript.json')
     binding={'audio_sha256':row['sha256'],'lyrics_sha256':fingerprint(m['lyrics'])}
     write(root/'reviews/music-and-pronunciation.json',{'approved':True,'binding_sha256':fingerprint(binding),
         'reviewer':'Owner','authorization_reference':payload['authorization_reference'],
-        'pronunciation_verified':True,'lyrics_match_verified':True,'review_source':'Owner listened to the exact linked MP3 and accepted flagged words'})
+        'pronunciation_verified':True,'lyrics_match_verified':True,'review_source':'Owner listened to the exact linked recording and accepted flagged words'})
     audit_path=root/'qa/suno-versions'/f"{row['song_id']}-audit.json"
     audit=read(audit_path)
     if audit.get('audio_sha256')!=row['sha256'] or audit.get('lyrics_sha256')!=binding['lyrics_sha256']:

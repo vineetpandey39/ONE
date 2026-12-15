@@ -220,6 +220,7 @@ def _download_versions(page,root,*,reconcile=False):
             _require_download_menu_ready(download,root,url)
             download.click()
             page.wait_for_timeout(1000)
+            if transfers:raise Blocked('SUNO_NATIVE_WAV_FORMAT_SELECTION_REQUIRED: unexpected direct transfer; no fallback or quota reservation')
             if not transfers:
                 from .native_wav import select_wav
                 page.get_by_role('button',name='WAV',exact=True).wait_for(state='visible',timeout=10000)

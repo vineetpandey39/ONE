@@ -40,7 +40,10 @@ def artifact(root, relative):
 def selected_music(root):
     """Use a content-bound local cleanup without mutating the provider source."""
     root = Path(root)
-    original = root/'audio/composition.mp3'
+    source_receipt=root/'runtime/music-request.json'
+    filename=read(source_receipt).get('audio_file','composition.mp3') if source_receipt.exists() else 'composition.mp3'
+    if filename not in {'composition.wav','composition.mp3'}:raise Blocked('Invalid source audio filename')
+    original = root/'audio'/filename
     receipt_path = root/'runtime/local-audio-cleanup.json'
     if not receipt_path.exists():
         return original

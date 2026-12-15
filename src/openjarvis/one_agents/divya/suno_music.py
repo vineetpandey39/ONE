@@ -114,7 +114,10 @@ def browser_job(root,config,mode='prepare'):
     return {**value,'provider_job':job_id,'provider':'Suno'}
 
 def compose(root,config,mission):
-    root=Path(root);receipt=root/'runtime/music-request.json';audio=root/'audio/composition.mp3'
+    root=Path(root);receipt=root/'runtime/music-request.json'
+    filename=read(receipt).get('audio_file','composition.mp3') if receipt.exists() else 'composition.wav'
+    if filename not in {'composition.wav','composition.mp3'}:raise Blocked('Invalid source audio filename')
+    audio=root/'audio'/filename
     payload=selection_request(mission) if mission.get('selected_suno_song') else request(mission)
     if receipt.exists():
         prior=read(receipt)
@@ -169,13 +172,20 @@ def intake(root,source,proof):
         raise Blocked('Canonical Suno song URL required')
     media=_probe_utf8(source)
     if not any(s.get('codec_type')=='audio' for s in media['streams']):raise Blocked('Suno download contains no audio')
-    target=root/'audio/composition.mp3';receipt=root/'runtime/music-request.json'
+    suffix=source.suffix.lower()
+    if suffix=='.wav':
+        from .native_wav import validate
+        native=validate(source)
+        if not proof.get('native_format_proof') or proof.get('native_format_proof',{}).get('format')!='WAV':raise Blocked('Official native WAV provenance required')
+    elif suffix=='.mp3' and proof.get('legacy_existing_mp3') is True:
+        native={'format':'MP3','legacy_existing_source':True,'converted_to_native_wav':False}
+    else:raise Blocked('Native WAV required; only explicitly adopted existing MP3 is legacy eligible')
+    target=root/('audio/composition'+suffix);receipt=root/'runtime/music-request.json'
     if receipt.exists() or target.exists():raise Blocked('Existing music must not be overwritten')
-    if source.suffix.lower()!='.mp3':raise Blocked('Use a verified MP3 intake; do not relabel other formats')
     target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
     saved={**proof,'provider':'Suno','status':'COMPLETE','request_sha256':fingerprint(payload),
         'audio_sha256':digest(target),'duration':float(media['format']['duration']),
-        'lyrics_sha256':payload['lyrics_sha256'],'automatic_paid_retry':False}
+        'lyrics_sha256':payload['lyrics_sha256'],'automatic_paid_retry':False,'audio_file':target.name,'source_format':native}
     write(receipt,saved)
     write(root/'qa/music-content-gate.json',{'status':'REVIEW_REQUIRED','release_allowed':False,
         'audio_sha256':saved['audio_sha256'],'lyrics_sha256':saved['lyrics_sha256'],
