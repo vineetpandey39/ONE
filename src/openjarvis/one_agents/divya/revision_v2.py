@@ -92,7 +92,10 @@ class Revision(Motion):
             if preserve:
                 from .portrait_follow import follow
                 return cv2.resize(follow(self.images[self.order[index]],None),(W,H),interpolation=cv2.INTER_LINEAR)
-            source=tracked_camera(self.images[self.order[index]],self.portrait_follow.get(scene['image']),
+            bounds=self.portrait_follow.get(scene['image'])
+            if short and self.short_layout and short['id'] in self.short_layout['short_ids']:
+                bounds=self.short_layout.get('head_bounds_overrides',{}).get(scene['image'],bounds)
+            source=tracked_camera(self.images[self.order[index]],bounds,
                                   *self.bounds[index:index+2],t,index,preserve=preserve)
             # Both sides of a dissolve are independently centered. Interpolating
             # landscape crop centers between shots clips both faces mid-change.
