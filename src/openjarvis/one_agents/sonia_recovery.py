@@ -21,7 +21,7 @@ def scheduled_origin(runtime, job_id: str):
     return previous
 
 
-def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str):
+def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str, *, replaces: str = ""):
     from . import runtime
 
     previous = scheduled_origin(runtime, job_id)
@@ -33,6 +33,8 @@ def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str):
     if hashlib.sha256(raw).hexdigest() != receipt_sha256:
         raise ValueError("Reviewed research hash changed")
     receipt = json.loads(raw)
+    if not str(receipt.get("viewers_question") or "").strip():
+        raise ValueError("Reviewed research requires the viewer question")
     def load_snapshot(path, digest):
         snapshot = Path(path).read_bytes()
         if hashlib.sha256(snapshot).hexdigest() != digest:
@@ -61,20 +63,37 @@ def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str):
     with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
         with runtime._connect() as db:
             bound = db.execute(
-                """SELECT id FROM jobs WHERE json_valid(task)
-                   AND (json_extract(task,'$.fallback_of')=? OR json_extract(task,'$.origin_job')=?)""",
-                (job_id, job_id),
-            ).fetchone()
-        if bound:
-            raise ValueError(f"Existing Sonia successor or child {bound['id']} requires reconciliation")
+                """SELECT id, status, error, external_job, task FROM jobs WHERE json_valid(task)
+                   AND (json_extract(task,'$.fallback_of')=? OR json_extract(task,'$.origin_job')=?
+                        OR json_extract(task,'$.parent_job')=? OR json_extract(task,'$.origin_job')=?)""",
+                (job_id, job_id, replaces or job_id, replaces or job_id),
+            ).fetchall()
+        if replaces:
+            if len(bound) != 1 or bound[0]["id"] != replaces:
+                raise ValueError("Expected one blocked Sonia predecessor and no production children")
+            failed = bound[0]
+            task = json.loads(failed["task"])
+            if (failed["status"] != "blocked" or failed["external_job"]
+                    or failed["error"] != "KeyError: 'viewers_question'"
+                    or task.get("fallback_of") != job_id
+                    or task.get("stage") != "reviewed_research_resume"
+                    or task.get("reviewed_outlier_receipt", {}).get("sha256") == receipt_sha256):
+                raise ValueError("Predecessor must have stopped before production on the missing viewer question")
+        elif bound:
+            raise ValueError(f"Existing Sonia successor or child {bound[0]['id']} requires reconciliation")
+        dedupe = f"sonia-reviewed-research-resume:{job_id}"
+        replacement = {"replaces": replaces} if replaces else {}
+        if replaces:
+            dedupe += f":replace:{replaces}"
         with helios_repair_coordination.repair_dispatch(previous, receipt_sha256):
             return runtime.enqueue_job(
                 "helios", json.dumps({
                     "brand": "sonia_travel_vlogs", "stage": "reviewed_research_resume",
                     "fallback_of": job_id, "original_task": previous["task"],
                     "reviewed_outlier_receipt": {"path": str(receipt_path), "sha256": receipt_sha256},
+                    **replacement,
                 }), mode=previous["mode"], tier=previous["tier"], reserved=True,
-                dedupe_key=f"sonia-reviewed-research-resume:{job_id}",
+                dedupe_key=dedupe,
             )
 
 

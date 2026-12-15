@@ -78,6 +78,7 @@ def reference_prompt(manifest, brief):
         'katie-ledecky': ('swimmer', 'sports equipment'),
         'rafael-nadal': ('tennis player', 'rackets, balls'),
         'yuzuru-hanyu': ('Japanese figure skater', 'skates, blades, medals'),
+        'ireen-wust': ('Dutch long-track speed skater', 'skates, blades, medals, running tracks'),
     }
     if subject_id in reviewed_profiles:
         sport, excluded_gear = reviewed_profiles[subject_id]
