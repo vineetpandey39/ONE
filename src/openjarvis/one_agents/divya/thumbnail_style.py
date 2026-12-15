@@ -115,16 +115,20 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
         p.set_viewport_size({'width':320,'height':180})
         preview=out/'thumbnail-mobile-preview-only.jpg'
         p.screenshot(path=str(preview),type='jpeg',quality=100)
+        safe_portrait=bool((creative or {}).get('portrait_face_safe_lower_copy'))
+        portrait_art_css=('.art{position:absolute;left:0;top:0;width:1080px;height:1120px;background:url(ART) left top/auto 1120px no-repeat}'.replace('ART',art) if safe_portrait else '.art{position:absolute;inset:0;background:url(ART) left top/auto 1920px no-repeat}'.replace('ART',art))
+        portrait_shade_css=('.shade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 0%,transparent 52%,#03284e 60%,#03284e 100%)}' if safe_portrait else '.shade{position:absolute;inset:0;background:linear-gradient(90deg,transparent 42%,#03284e33 60%,#03284ecc 100%)}')
+        portrait_copy_css=('.copy{position:absolute;left:60px;right:60px;top:1220px;text-align:center}' if safe_portrait else '.copy{position:absolute;left:560px;right:45px;top:830px;text-align:center}')
         for n,hook in enumerate(hooks,1):
             words=hook.split();split=max(1,(len(words)+1)//2)
             portrait_hook='<span style="color:white">'+escape(' '.join(words[:split]))+'</span>'
             if words[split:]:portrait_hook+='<br>'+escape(' '.join(words[split:]))
             portrait=f'''<html lang="hi"><meta charset="utf-8"><style>{common}
             html,body{{width:1080px;height:1920px}}
-            .art{{position:absolute;inset:0;background:url('{art}') left top/auto 1920px no-repeat}}
-            .shade{{position:absolute;inset:0;background:linear-gradient(90deg,transparent 42%,#03284e33 60%,#03284ecc 100%)}}
-            .copy{{position:absolute;left:560px;right:45px;top:830px;text-align:center}}
-            .title{{font-size:100px;line-height:1.18;-webkit-text-stroke:4px #06142b}}
+            {portrait_art_css}
+            {portrait_shade_css}
+            {portrait_copy_css}
+            .title{{font-size:{146 if safe_portrait else 100}px;line-height:1.18;-webkit-text-stroke:4px #06142b}}
             .topic{{font:800 43px 'Nirmala UI';color:#fff0bd;line-height:1.4;margin-top:32px;text-shadow:0 3px 8px #001}}
             .brand{{position:absolute;right:45px;top:70px;font-size:23px;letter-spacing:1px}}
             </style><div class="art"></div><div class="shade"></div>
@@ -132,7 +136,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
             <div class="copy"><div class="title">{portrait_hook}</div>
             <div class="topic">{escape(subtitle)}</div></div>
             <script>(()=>{{const t=document.querySelector('.title'),c=document.querySelector('.copy');
-            let s=100;while(s>64&&(t.scrollWidth>c.clientWidth||t.scrollHeight>500)){{s-=4;t.style.fontSize=s+'px';}}}})();</script></html>'''
+            let s={146 if safe_portrait else 100};while(s>64&&(t.scrollWidth>c.clientWidth||t.scrollHeight>500)){{s-=4;t.style.fontSize=s+'px';}}}})();</script></html>'''
             capture(f'short-{n}-thumbnail-golden-blue-v2',portrait,1080,1920)
     canonical=out/'thumbnail-golden-blue-v2.jpg'
     manifest={'style':STYLE,'creative':creative or {},'art_path':str(art_path),'art_sha256':digest(art_path),'outputs':files,
