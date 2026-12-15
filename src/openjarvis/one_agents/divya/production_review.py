@@ -124,6 +124,10 @@ def prepare(root):
         'source_type':'animated graphics, not stock footage','all_scenes_have_layers':all(len(s['layers'])>=2 for s in overlays),
         'visual_review':'PENDING_RENDERED_PROOFS'})
     preserve_agent_briefs(root,m)
+    beatpath=root/'edit/v2/beat-map.json'
+    if not beatpath.is_file() or read(beatpath).get('source_sha256')!=digest(selected_music(root)):
+        from .audio_prepare import _analysis_audio,beat_map
+        beat_map(root,_analysis_audio(root))
     result=editorial(root,draft=True)
     return {**result,'overlay_scene_count':len(overlays),'public_release_allowed':False}
 

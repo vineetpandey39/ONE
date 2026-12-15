@@ -72,7 +72,7 @@ def cues(root,mission):
 
 class Motion:
     def __init__(self,root,mission,cues):
-        self.root=root; self.cues=cues; self.preset=PRESETS[mission['preset']]
+        self.root=root; self.cues=cues; self.preset=PRESETS[{'HANUMAN':'HANUMAN_DIVINE_POWER'}.get(mission['preset'],mission['preset'])]
         self.intro_fade_seconds=float(mission.get('intro_fade_seconds',1.5))
         self.images=[]
         for s in mission['scenes']:

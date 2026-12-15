@@ -144,16 +144,37 @@ def intake_selected(root,source,proof):
         raise Blocked('Owner selection and exact existing Suno song required')
     if not re.fullmatch(r'https://suno\.com/song/[a-fA-F0-9-]{36}',binding['song_url']):
         raise Blocked('Invalid selected Suno URL')
-    media=_probe_utf8(source);seconds=float(media['format']['duration'])
-    if media['format'].get('format_name')!='mp3' or abs(seconds-binding['expected_duration'])>2:
-        raise Blocked('Downloaded audio does not match selected song duration/format')
-    target=root/'audio/composition.mp3';receipt=root/'runtime/music-request.json'
-    if receipt.exists() or target.exists():
+    receipt=root/'runtime/music-request.json'
+    if receipt.exists():
         return compose(root,{},m)
+    import math
+    media=_probe_utf8(source);seconds=float(media['format']['duration'])
+    if not math.isfinite(seconds) or seconds<=0 or abs(seconds-binding['expected_duration'])>2:
+        raise Blocked('Downloaded audio does not match selected song duration/format')
+    suffix=source.suffix.lower();source_sha=digest(source)
+    if suffix=='.wav':
+        from .native_wav import validate
+        native=validate(source)
+        if (proof.get('native_format_proof',{}).get('format')!='WAV'
+                or proof.get('audio_sha256')!=source_sha):
+            raise Blocked('Hash-bound official native WAV provenance required for selected song')
+    elif suffix=='.mp3' and proof.get('legacy_existing_mp3') is True:
+        legacy_path=Path(proof.get('legacy_artifact_receipt') or '')
+        if not legacy_path.is_file():raise Blocked('Existing legacy MP3 artifact receipt required')
+        legacy=read(legacy_path)
+        if (legacy.get('provider')!='Suno' or legacy.get('song_url')!=binding['song_url']
+                or legacy.get('audio_sha256')!=source_sha or media['format'].get('format_name')!='mp3'):
+            raise Blocked('Legacy MP3 receipt does not bind this selected recording')
+        native={'format':'MP3','legacy_existing_source':True,'converted_to_native_wav':False,
+                'legacy_artifact_receipt_sha256':digest(legacy_path)}
+    else:raise Blocked('Native WAV required for selected song; no new MP3 fallback')
+    target=root/('audio/composition'+suffix)
+    if target.exists():raise Blocked('Unreceipted selected music must not be overwritten')
     target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
     saved={**proof,'provider':'Suno','status':'COMPLETE','operation':binding['operation'],
         'request_sha256':fingerprint(binding),'audio_sha256':digest(target),'duration':seconds,
         'lyrics_sha256':binding['lyrics_sha256'],'model':binding['model'],
+        'audio_file':target.name,'source_format':native,
         'new_provider_requests':0,'additional_generation_credits':0,'automatic_paid_retry':False}
     write(receipt,saved)
     write(root/'qa/music-content-gate.json',{'status':'OWNER_SELECTED_LISTENING_APPROVED',
