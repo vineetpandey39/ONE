@@ -395,7 +395,7 @@ def main():
     approval_path=root/'reviews/user-pronunciation-approval.json'
     approval=read(approval_path) if approval_path.exists() else {}
     listening_review='USER_APPROVED' if approval.get('approved') and approval.get('audio_sha256')==beatmap.get('source_sha256') else 'PENDING'
-    write(out/'qa.json',{'outputs':reports,'shorts_plan_sha256':digest(plan_path),'caption_renderer':'Chromium complex-script shaping','portrait_policy':'deity-follow-v1','distinct_images':len(motion.bank),'shots':len(motion.order),'shorts':beatmap['shorts'],'listening_review':listening_review,'listening_review_receipt':str(approval_path.relative_to(root)) if listening_review=='USER_APPROVED' else None,'review_export':args.review_export,'public_release_allowed':False,'published':False,'additional_music_credits':0})
+    write(out/'qa.json',{'outputs':reports,'shorts_plan_sha256':digest(plan_path),'short_layout_override_sha256':digest(root/'reviews/short-layout-overrides.json') if (root/'reviews/short-layout-overrides.json').exists() else None,'caption_renderer':'Chromium complex-script shaping','portrait_policy':'deity-follow-v1','distinct_images':len(motion.bank),'shots':len(motion.order),'shorts':beatmap['shorts'],'listening_review':listening_review,'listening_review_receipt':str(approval_path.relative_to(root)) if listening_review=='USER_APPROVED' else None,'review_export':args.review_export,'public_release_allowed':False,'published':False,'additional_music_credits':0})
     print('V2 exports complete',flush=True)
 
 if __name__=='__main__':main()
