@@ -50,7 +50,7 @@ def _select_gender(page,value):
 def _account(page, handle):
     # Avatar alt text can be part of an anchor's accessible name. Match the
     # exact visible account handle on the link, not that changing image label.
-    return page.locator('a').filter(has_text=re.compile(r'^\s*'+re.escape(handle)+r'\s*$'))
+    return page.locator('a:not([aria-label^="Playbar:"])').filter(has_text=re.compile(r'^\s*'+re.escape(handle)+r'\s*$')).first
 
 def _radio(page,label,value):
     group=page.get_by_text(label,exact=True).evaluate('''el=>{
@@ -254,7 +254,13 @@ def _download_versions(page,root,*,reconcile=False):
                     if archived.exists():raise Blocked('Later unlock outcome uncertain; disabled-control proof was already used')
                     write(archived,{**prior,'status':'NOT_SUBMITTED_DISABLED_CONTROL',
                         'quota_unchanged':int(after.group(1))})
-                try:suno_quota.reserve('shloka',create['song_urls'],url)
+                quota_lane='shloka';quota_review=None
+                pilot_auth=root/'runtime/pilot-authorization.json'
+                if root.name.endswith('-shorts-pilot') and pilot_auth.is_file():
+                    auth=read(pilot_auth)
+                    if (auth.get('request_sha256')!=create['request_sha256'] or auth.get('maximum_credits')!=10 or auth.get('maximum_creates')!=1 or auth.get('maximum_chosen_native_wav_downloads')!=1 or not auth.get('owner_authorization')):raise Blocked('Exact owner pilot budget required for additional chosen download')
+                    quota_lane='shloka-shorts-pilot';quota_review={'owner_approved_extra_download':True,'authorization_reference':auth['owner_authorization']}
+                try:suno_quota.reserve(quota_lane,create['song_urls'],url,quota_review)
                 except ValueError as exc:raise Blocked(str(exc)) from exc
                 write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'WAV',
                     'unlock_click_count':1,'maximum_versions':1,'automatic_retry':False,

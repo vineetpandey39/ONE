@@ -23,8 +23,10 @@ def key(url):
 
 
 def reserve(channel, urls, winner, reviews=None):
-    if channel not in ("toonly", "shloka") or len(urls) != 2:
+    if channel not in ("toonly", "shloka", "shloka-shorts-pilot") or len(urls) != 2:
         raise ValueError("Expected one channel and two takes")
+    if channel == "shloka-shorts-pilot" and not ((reviews or {}).get("owner_approved_extra_download") is True and str((reviews or {}).get("authorization_reference") or "").strip()):
+        raise ValueError("Extra pilot download requires explicit owner authorization")
     ids = sorted(set(map(key, urls)))
     if len(ids) != 2 or winner not in urls:
         raise ValueError("Select one take from this Create")
