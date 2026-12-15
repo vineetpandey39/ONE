@@ -89,7 +89,7 @@ def require_continuous_lyrics_release(root):
         raise Blocked('Independent verse generations cannot be released as one song; generate one continuous composition')
     mission=read(root/'mission.json')
     audio=selected_music(root)
-    if not audio.is_file() or receipt.get('audio_sha256')!=digest(root/'audio/composition.mp3'):
+    if not audio.is_file() or receipt.get('audio_sha256')!=digest(audio):
         raise Blocked('Completed continuous Music receipt does not match the provider recording')
     binding={'audio_sha256':digest(audio),'lyrics_sha256':fingerprint(mission['lyrics'])}
     review=require_review(root,'music-and-pronunciation',binding)
