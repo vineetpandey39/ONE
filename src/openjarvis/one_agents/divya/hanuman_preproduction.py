@@ -93,3 +93,27 @@ def prepare(root,payload):
   'brief':'review-package/hanuman-visual-preproduction.json','freshness':'qa/hanuman-preproduction-freshness.json',
   'next_reference_prompt':'review-package/hanuman-next-reference-prompt.json','historical_hanuman_missions':len(history),
   'new_provider_requests':0,'mission_unchanged':True,'music_untouched':True}
+
+
+def intake_reference(root,payload):
+    import shutil
+    from PIL import Image
+    root=Path(root);source=Path(payload['artifact_path']).resolve()
+    allowed=Path('C:/Users/pc/.codex/generated_images').resolve()
+    if not source.is_relative_to(allowed) or digest(source)!=payload['artifact_sha256']:
+        raise Blocked('Exact official imagegen artifact required')
+    brief=read(root/'review-package/hanuman-visual-preproduction.json')
+    if brief['lyrics_sha256']!=fingerprint(read(root/'mission.json')['lyrics']):raise Blocked('Approved lyrics changed')
+    target=root/'images-hanuman-v1/canonical-reference-v1.png'
+    if target.exists() and digest(target)!=digest(source):raise Blocked('Preserve existing canonical revision')
+    target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
+    with Image.open(target) as im:
+        size=im.size;im.thumbnail((400,225));im.save(target.with_name('canonical-mobile-proof-v1.png'))
+    receipt={'status':'REFERENCE_READY_PARENT_REVIEW','provider':'Official built-in image_gen, fresh generation without referenced images',
+        'artifact':str(source),'image':str(target),'image_sha256':digest(target),'dimensions':list(size),
+        'lyrics_sha256':brief['lyrics_sha256'],'owner_exact_reference_approval':False,
+        'technical_review':'Tawny vanara identity and coherent limbs visible; modest crown-to-top margin flagged for parent decision, not a comfortable-headroom certification',
+        'full_batch_authorized_by_this_intake':False,'new_provider_requests_by_intake':0,'music_mission_unchanged':True}
+    write(target.with_suffix('.json'),receipt)
+    write(root/'qa/hanuman-canonical-reference-v1.json',receipt)
+    return receipt

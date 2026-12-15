@@ -35,7 +35,11 @@ def approve_selected(root,payload):
         'reviewer':'Owner','authorization_reference':payload['authorization_reference'],
         'automated_pronunciation_certified':False,
         'listening_review_sha256':digest(root/'reviews/music-and-pronunciation.json')})
-    result=prepare(root)
+    try:result=prepare(root)
+    except Blocked as exc:
+        timing={'status':'OWNER_APPROVED_AUDIO_TIMING_REVIEW_REQUIRED','audio_sha256':row['sha256'],'reason':str(exc),'owner_listening_approved':True,'automatic_generation_authorized':False,'retry_unchanged_source':False}
+        write(root/'qa/music-timing-review.json',timing)
+        return {**timing,'pronunciation_review':'OWNER_APPROVED','source_sha256':row['sha256'],'additional_music_credits':0}
     return {**result,'status':'OWNER_APPROVED_AUDIO_PREPARED','pronunciation_review':'OWNER_APPROVED','source_sha256':row['sha256']}
 
 

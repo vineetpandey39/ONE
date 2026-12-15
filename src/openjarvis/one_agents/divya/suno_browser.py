@@ -218,22 +218,15 @@ def _download_versions(page,root,*,reconcile=False):
         try:
             download.wait_for(state='visible',timeout=10000)
             _require_download_menu_ready(download,root,url)
-            try:
-                suno_quota.reserve('shloka',create['song_urls'],url)
-            except ValueError as exc:
-                raise Blocked(str(exc)) from exc
             download.click()
             page.wait_for_timeout(1000)
             if not transfers:
-                mp3=page.get_by_role('menuitem',name=re.compile('MP3',re.I)).or_(page.get_by_role('button',name=re.compile('MP3',re.I)))
-                mp3.wait_for(state='visible',timeout=10000)
-                mp3.click()
+                from .native_wav import select_wav
+                page.get_by_role('button',name='WAV',exact=True).wait_for(state='visible',timeout=10000)
+                select_wav(page)
                 unlock=page.get_by_role('button',name='Unlock & Download',exact=True)
                 unlock.wait_for(state='visible',timeout=10000)
-                # Format buttons toggle. MP3 is already selected on opening;
-                # clicking it can clear the only selection and disable Unlock.
-                if not unlock.is_enabled():mp3.click()
-                if not unlock.is_enabled():raise Blocked('Suno MP3 selection did not enable Unlock')
+                if not unlock.is_enabled():raise Blocked('Suno WAV selection did not enable Unlock')
                 if pending_unlock:
                     capture=root/'runtime/suno-download-reconciliation.json'
                     write(capture,{'song_url':url,'body':page.locator('body').inner_text()[-2000:],
@@ -260,7 +253,9 @@ def _download_versions(page,root,*,reconcile=False):
                     if archived.exists():raise Blocked('Later unlock outcome uncertain; disabled-control proof was already used')
                     write(archived,{**prior,'status':'NOT_SUBMITTED_DISABLED_CONTROL',
                         'quota_unchanged':int(after.group(1))})
-                write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'MP3',
+                try:suno_quota.reserve('shloka',create['song_urls'],url)
+                except ValueError as exc:raise Blocked(str(exc)) from exc
+                write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'WAV',
                     'unlock_click_count':1,'maximum_versions':1,'automatic_retry':False,
                     'visible_dialog':page.locator('body').inner_text()[-1200:]})
                 with page.expect_download(timeout=120000) as transfer:
@@ -274,17 +269,20 @@ def _download_versions(page,root,*,reconcile=False):
             raise Blocked('SUNO_DOWNLOAD_CONTROL_REVIEW_REQUIRED: inspect saved visible menu') from exc
         finally:
             page.remove_listener('download',listener)
-        audio=root/'audio/suno-versions'/f'{song_id}.mp3'
+        audio=root/'audio/suno-versions'/f'{song_id}.wav'
         if audio.exists():raise Blocked('Unreceipted audio exists; reconcile before another download')
         audio.parent.mkdir(parents=True,exist_ok=True)
         file=transfers[0]
-        if file.failure():raise Blocked('Official Suno MP3 download failed')
-        pending=audio.with_suffix('.mp3.pending');file.save_as(str(pending))
+        if file.failure():raise Blocked('Official Suno native WAV download failed')
+        pending=audio.with_suffix('.wav.pending');file.save_as(str(pending))
         if pending.stat().st_size<1000:raise Blocked('Downloaded audio is empty')
+        from .native_wav import validate
+        format_proof=validate(pending)
+        if not file.suggested_filename.lower().endswith('.wav'):raise Blocked('Official filename is not WAV; no lossy fallback')
         pending.replace(audio)
         suno_quota.complete(url,audio)
         manifest['versions'].append({'song_id':song_id,'song_url':url,'path':str(audio),'sha256':digest(audio),
-            'suggested_filename':file.suggested_filename,'method':'official Suno menu MP3 download',
+            'suggested_filename':file.suggested_filename,'method':'official Suno menu native WAV download','native_format_proof':format_proof,
             'request_sha256':create['request_sha256']})
         write(target,manifest)
         if click_receipt.exists():
