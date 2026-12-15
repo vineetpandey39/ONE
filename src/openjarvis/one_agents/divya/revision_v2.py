@@ -44,6 +44,13 @@ class Revision(Motion):
                 path=root/item['image']
                 if item.get('image_sha256')==digest(path):
                     self.portrait_follow[item['image']]=item.get('head_bounds')
+        self.short_layout=None
+        layout=root/'reviews/short-layout-overrides.json'
+        if layout.is_file():
+            from .core import selected_music,Blocked
+            value=read(layout)
+            if value.get('audio_sha256')!=digest(selected_music(root)) or value.get('plan_sha256')!=digest(root/'edit/v2/vocals-first-plan.json') or any(digest(root/p)!=sha for p,sha in value.get('source_images',{}).items()):raise Blocked('Short layout source binding changed')
+            self.short_layout=value
         self.profile=read(root/'edit/v2/editorial-profile.json') if (root/'edit/v2/editorial-profile.json').exists() else None
         if root.name!='shiva-pilot' and not self.profile:
             from .core import Blocked
@@ -80,6 +87,8 @@ class Revision(Motion):
             scene=self.portrait_scenes[self.order[index]]
             preserve=bool(scene.get('portrait_preserve_full_frame') or
                 (self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame'))
+            short=getattr(self,'active_short',None)
+            if short and self.short_layout and short['id'] in self.short_layout['short_ids'] and scene['image'] in self.short_layout['follow_images']:preserve=False
             if preserve:
                 from .portrait_follow import follow
                 return cv2.resize(follow(self.images[self.order[index]],None),(W,H),interpolation=cv2.INTER_LINEAR)
@@ -344,6 +353,9 @@ def main():
         if tail>.01:
             fade_seconds=min(.65,tail)
             af+=f',afade=t=out:st={duration-fade_seconds}:d={fade_seconds}'
+        else:
+            # A6msdeclick edge never adds the next verse as tail.
+            af+=f',afade=t=out:st={max(0,duration-.006)}:d=.006'
         _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(start),'-i',str(root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
         # Keep a clean original-audio social master BEFORE YouTube's subscribe
         # treatment. Meta delivery must never remove/replace the song merely
@@ -362,6 +374,7 @@ def main():
         # deliberately separate.
         from .subscribe_cta import apply_original_short
         apply_original_short(root,dest,seconds=duration)
+        write(dest.with_suffix('.edge.json'),{'source_sha256':digest(music),'start':start,'end':end,'duration':duration,'last_measured_release':last_release,'tail':tail,'audio_filter':af,'rendered_sha256':digest(dest),'phonetic_boundary_certified':False,'owner_cadence_exception':short.get('audio_opening_gate',{}).get('status')})
         outputs.append(dest)
     reports=[]
     for p in outputs:
