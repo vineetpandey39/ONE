@@ -58,7 +58,9 @@ def prepare(root,payload):
  for i,(theme,effect,story) in enumerate(SCENES,1):
   scores=[(len(tokens(story)&tokens(p))/max(1,len(tokens(story)|tokens(p))),name,p,image) for name,p,image in old_prompts]
   nearest=max(scores,default=(0,None,'',None),key=lambda a:a[0])
-  scenes.append({'id':f'hanuman-15dec-{i:02d}','theme':theme,'story_concept':story,
+  needles={'dawn':('भोर','उठकर','दिन महकाऊँ'),'ram_lagan':('रामदूत','लगन','तुमने अपना'),'daily_offering':('काम सँवारूँ','हृदय में धारूँ','चरणों में चढ़ाऊँ'),'sustained_sitaram':('धड़कन','सीताराम','हर स्वर'),'closing':('साँझ','दिन ढल','मन सीताराम')}[theme]
+  support=list(dict.fromkeys(line for line in lyrics if any(needle in line for needle in needles)))
+  scenes.append({'lyric_support':support,'id':f'hanuman-15dec-{i:02d}','theme':theme,'story_concept':story,
    'prompt':PREMIUM_DIRECTION+IDENTITY+story,'proposed_image':f'images-hanuman-v1/scene-{i:02d}.png',
    'reference_mode':'fresh_canonical_first' if i==1 else 'approved_new_canonical_only',
    'overlay_group':effect,'overlay_layers':list(OVERLAY_GROUPS[effect]),
