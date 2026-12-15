@@ -100,7 +100,24 @@ def community_poll_copy_checkpoint(job_id: str) -> tuple[dict, str, dict]:
     return previous, hashlib.sha256(raw).hexdigest(), copy
 
 
-def resume_community_poll(job_id: str, checkpoint_revision: str, *, revised_copy: bool = False) -> dict:
+def community_poll_failed_replacement(previous: dict, replacement_id: str) -> dict:
+    replacement = runtime.get_job(replacement_id)
+    if (not replacement or replacement["status"] != "failed"
+            or replacement["agent_id"] != previous["agent_id"]
+            or replacement["mode"] != previous["mode"]
+            or replacement["task"] != previous["task"] or not is_current_ist_job(replacement)):
+        raise ValueError("Expected today's failed replacement of the same Community poll")
+    prefix = f"{COMMUNITY_RECOVERY_PREFIX}{previous['id']}:"
+    with runtime._connect() as db:
+        linked = db.execute("SELECT 1 FROM handoff_keys WHERE job_id=? AND substr(key,1,?)=?",
+                            (replacement_id, len(prefix), prefix)).fetchone()
+    if not linked:
+        raise ValueError("Missing original-to-replacement Community poll handoff")
+    return replacement
+
+
+def resume_community_poll(job_id: str, checkpoint_revision: str, *, revised_copy: bool = False,
+                          failed_replacement_id: str = "") -> dict:
     if revised_copy:
         previous, revision, _ = community_poll_copy_checkpoint(job_id)
         revision = "copy-" + revision
@@ -109,7 +126,9 @@ def resume_community_poll(job_id: str, checkpoint_revision: str, *, revised_copy
         previous, revision = community_poll_checkpoint(job_id)
     if revision != checkpoint_revision:
         raise ValueError("Community checkpoint changed since review")
-    with coordination.external_repair_guard(runtime._connect, previous):
+    repair_target = (community_poll_failed_replacement(previous, failed_replacement_id)
+                     if failed_replacement_id else previous)
+    with coordination.external_repair_guard(runtime._connect, repair_target):
         with runtime._connect() as db:
             active = db.execute("SELECT id FROM jobs WHERE agent_id='echo' "
                                 "AND status IN ('queued','reserved','running')").fetchone()
@@ -121,7 +140,8 @@ def resume_community_poll(job_id: str, checkpoint_revision: str, *, revised_copy
             briefing_detail=("Illustrate and publish the reviewed poll copy" if revised_copy else
                              "Publish or reconcile the prepared poll using its four saved images"),
             awaiting_detail="Awaiting the matching YouTube poll readback",
-            extra_awaiting={"recovery_of": job_id, "checkpoint_revision": revision},
+            extra_awaiting={"recovery_of": job_id, "replaces": repair_target["id"],
+                            "checkpoint_revision": revision},
             enqueue=lambda: runtime.enqueue_job(
                 "echo", previous["task"], mode=previous["mode"], tier=previous["tier"], reserved=True,
                 dedupe_key=f"{COMMUNITY_RECOVERY_PREFIX}{job_id}:{revision}",
