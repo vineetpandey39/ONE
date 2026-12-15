@@ -88,8 +88,8 @@ def build(episode: Path, master: Path, playlist_id: str = "") -> dict:
         "LYRICS\n" + facts["lyrics"],
         f"{ch.playlist_heading}\n{playlist_url}" if playlist_url else "",
         f"SUBSCRIBE TO {ch.display_name.upper()}\n{ch.subscribe_url}",
-        SHARE_NOTE,
-        AI_NOTE,
+        facts.get("share_note", SHARE_NOTE),
+        facts.get("ai_note", AI_NOTE),
         " ".join(hashtags),
     ]))[:5000]
 
