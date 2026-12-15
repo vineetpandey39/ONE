@@ -166,6 +166,8 @@ def _require_download_menu_ready(control,root,url):
 
 
 def _download_versions(page,root,*,reconcile=False):
+    from .pilot_stop import require_recovery_allowed
+    require_recovery_allowed(root, 'music_browser_download')
     create=read(root/'runtime/suno-create-request.json')
     if create.get('status')!='GENERATION_SUBMITTED' or len(create.get('song_urls',[]))!=2:
         raise Blocked('Two source-bound generated song URLs required for download')
@@ -260,12 +262,14 @@ def _download_versions(page,root,*,reconcile=False):
                     auth=read(pilot_auth)
                     if (auth.get('request_sha256')!=create['request_sha256'] or auth.get('maximum_credits')!=10 or auth.get('maximum_creates')!=1 or auth.get('maximum_chosen_native_wav_downloads')!=1 or not auth.get('owner_authorization')):raise Blocked('Exact owner pilot budget required for additional chosen download')
                     quota_lane='shloka-shorts-pilot';quota_review={'owner_approved_extra_download':True,'authorization_reference':auth['owner_authorization']}
+                require_recovery_allowed(root, 'music_browser_download')
                 try:suno_quota.reserve(quota_lane,create['song_urls'],url,quota_review)
                 except ValueError as exc:raise Blocked(str(exc)) from exc
                 write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'WAV',
                     'unlock_click_count':1,'maximum_versions':1,'automatic_retry':False,
                     'visible_dialog':page.locator('body').inner_text()[-1200:]})
                 with page.expect_download(timeout=120000) as transfer:
+                    require_recovery_allowed(root, 'music_browser_download')
                     unlock.click()
                 transfers.append(transfer.value)
         except Exception as exc:
@@ -329,6 +333,8 @@ def fill_and_verify(page,payload,account_handle):
 
 def run(engine,args):
     root=Path(args['root']).resolve();mode=args.get('mode','prepare')
+    from .pilot_stop import require_recovery_allowed
+    require_recovery_allowed(root, 'music_browser_' + mode)
     if mode not in {'prepare','generate','status','inspect','download'}:raise Blocked('Unknown Suno browser action')
     if mode=='generate':require_automatic_create_allowed(root)
     m=read(root/'mission.json')

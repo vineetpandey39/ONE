@@ -11,6 +11,8 @@ def prepare(root,payload):
  if m['deity']!='Hanuman' or fingerprint(m['lyrics'])!=brief['lyrics_sha256']:raise Blocked('Approved Hanuman lyrics changed')
  audio=selected_music(root)
  if payload.get('audio_sha256')!=digest(audio):raise Blocked('Exact accepted native audio required')
+ from .render import _probe
+ total=float(_probe(audio)['format']['duration'])
  cues=read(root/'lyrics-cues.json');effective=read(root/'qa/effective-word-timing.json')
  if effective['audio_sha256']!=digest(audio) or len(cues)!=30:raise Blocked('Technically adopted complete measured cues required')
  shorts=read(root/'review-package/original-hanuman-bhajan/ares-cut-hooks.json')['shorts']
@@ -19,13 +21,15 @@ def prepare(root,payload):
  by={i+1:s for i,s in enumerate(brief['scenes'])};scenes=[];annotations=[];cursor=0
  for section,numbers in enumerate(ORDER):
   start=0 if section==0 else cues[cursor]['start'];cursor+=len(m['sections'][section]['lines'])
-  end=cues[cursor]['start'] if cursor<len(cues) else float(effective.get('duration',277.6))
+  end=cues[cursor]['start'] if cursor<len(cues) else total
   for n in numbers:
    path=('images-hanuman-v1/canonical-reference-v1.png' if n==1 else f'images-hanuman-v1/scene-{n:02d}'+('-v2' if n in (17,23) else '')+'.png')
    p=root/path
    if not p.is_file():raise Blocked('Missing fresh scene '+path)
    sidecar=p.with_suffix('.json');provenance=read(sidecar)
-   if provenance['sha256']!=digest(p) if 'sha256' in provenance else provenance['image_sha256']!=digest(p):raise Blocked('Fresh image provenance changed')
+   sha=provenance.get('sha256',provenance.get('image_sha256'))
+   if sha!=digest(p):raise Blocked('Fresh image provenance changed')
+   if 'sha256' not in provenance:write(sidecar,{**provenance,'sha256':sha})
    # All contextual Ram-shrine/service scenes preserve the narrative. Canonical
    # near-edge crown is always full-art fit; no missing pixels are invented.
    preserve=n not in (3,7,8)

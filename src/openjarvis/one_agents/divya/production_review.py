@@ -113,7 +113,8 @@ def prepare(root):
         section['duration']=round(end-start,3)
     m['devotional_overlay_policy']='scene-rich-v1';write(root/'mission.json',m)
     receipt=read(root/'runtime/music-request.json')
-    if receipt['audio_sha256']!=digest(root/'audio/composition.mp3'):raise Blocked('Approved song changed')
+    from .core import selected_music
+    if receipt['audio_sha256']!=digest(selected_music(root)):raise Blocked('Approved song changed')
     receipt.update(owner_listening_approved=True,operation='generated_owner_approved_song')
     write(root/'runtime/music-request.json',receipt)
     write(root/'reviews/user-pronunciation-approval.json',{'approved':True,'audio_sha256':receipt['audio_sha256'],

@@ -24,6 +24,9 @@ def _run_local(job):
     if not (root/'mission.json').is_file():
         raise ValueError('Existing mission root required')
     agent=job.get('agent_id','naad');action=payload.get('action','status')
+    from .pilot_stop import owner_pause
+    pause=owner_pause(root,action)
+    if pause:return pause
     allowed={'naad':{'status','audit','shorts_qa'},'raag':{'status','scripture','audio_audit','shorts_plan'},'alankaar':{'status','render','proof','short_labels'}}
     allowed['alankaar'].update({'adopt_caption_candidate','hanuman_production_assets'})
     allowed['alankaar'].add('hanuman_reference_intake')
@@ -328,6 +331,9 @@ def run_job(job):
     from openjarvis.one_agents import stages
     from openjarvis.one_agents import runtime
     payload=bound_payload(job);agent=job['agent_id'];action=payload.get('action','status')
+    from .pilot_stop import owner_pause
+    pause=owner_pause(payload['root'],action)
+    if pause:return pause
     if agent not in ROLES:raise ValueError('Unassigned Shloka seat')
     pipeline=action=='verify_pipeline'
     packaging_pipeline=action=='package_pipeline'
@@ -405,6 +411,9 @@ def head_job(job,enqueue):
         return commission_daily(job,enqueue)
     payload=bound_payload(job)
     action=payload.get('action','status')
+    from .pilot_stop import owner_pause
+    pause=owner_pause(payload['root'],action)
+    if pause:return pause
     if action in {'shorts_plan','prepare_edit','prepare_draft','render','render_review','reframe_shorts','finish_pipeline'}:
         from .shorts_policy import active_review
         hold=active_review(Path(payload['root']))

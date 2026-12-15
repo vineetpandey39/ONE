@@ -130,6 +130,7 @@ def gate(root,cut,cues,ev):
            and bool(owner.get('authorization_reference'))
            and owner.get('mission_id')==mission['mission_id']
            and owner.get('audio_sha256')==ev['audio_sha256']
+           and (Path(root)/'qa/proposed-long-timing/caption-mapping.json').is_file()
            and owner.get('candidate_sha256')==digest(Path(root)/'qa/proposed-long-timing/caption-mapping.json')
            and owner.get('global_v3_unchanged') is True
            and any(abs(float(w['start'])-cut['start'])<1e-6 and abs(float(w['end'])-cut['end'])<1e-6 for w in owner.get('final_windows',[])))

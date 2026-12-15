@@ -244,6 +244,7 @@ def plan(root, *, preview=False):
                 return _review(root,beatmap,ev,diagnostics+[{'cut':cut,'opening':report}],preview,'Reviewed manual window fails the same audio opening gate')
             cut['audio_opening']=report
             cut['audio_opening_gate']=decision
+            if decision['status']=='OWNER_DIRECTED_SAME_SOURCE_CADENCE_EXCEPTION':qa.update(status=decision['status'],v3_pass_claimed=False)
             cut.update(qa=qa,complete_lyrical_sections=True,rationale='Source-reviewed complete verse and returning chorus, continuous approved song',hook_overlays=window.get('hook_overlays') or retention_hook_copy(cut,cues))
             validate_retention_hooks(cut);shorts.append(cut)
         if (shorts[0]['start']<shorts[1]['end'] and shorts[1]['start']<shorts[0]['end']) or _same_lyrics(_lyric_words(shorts[0],cues),_lyric_words(shorts[1],cues)):

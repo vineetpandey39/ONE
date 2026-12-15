@@ -66,11 +66,17 @@ def prepare(root, draft=False):
         # Local review exports retain truthful ASR provenance; never mint human approval.
         import math
         previous=0
-        for c in cs:
+        effective=None
+        if any(c.get('timing_source')!='local_faster_whisper' for c in cs):
+            from .short_opening import evidence
+            from .core import selected_music
+            effective=evidence(root,selected_music(root),cs).get('effective_rows')
+            if not effective:raise Blocked('Nonraw captions need source-bound adopted timing evidence')
+        for occurrence,c in enumerate(cs):
             a,b=float(c['start']),float(c['end'])
             if not all(math.isfinite(v) for v in (a,b)) or not previous<=a<b<=duration:
                 raise Blocked('Invalid draft caption bounds')
-            if c['text'] not in lyric_fragments(m['lyrics']) or c.get('timing_source')!='local_faster_whisper':
+            if c['text'] not in lyric_fragments(m['lyrics']) or (c.get('timing_source')!='local_faster_whisper' and (not effective or c.get('timing_source')!=effective[occurrence]['timing_provenance'])):
                 raise Blocked('Draft captions need approved spelling and explicit ASR provenance')
             previous=b
         if not cs:raise Blocked('Draft has no measured captions')
