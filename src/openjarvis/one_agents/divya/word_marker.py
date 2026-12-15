@@ -35,12 +35,19 @@ def marker_markup(text,indices):
 def prepare(root,payload=None):
     from .render import cards_module
     m=read(root/'mission.json');source=read(root/'audio/local-transcript.json');cues=read(root/'lyrics-cues.json')
-    if source['audio_sha256']!=digest(root/'audio/composition.mp3'):raise Blocked('Word transcript audio changed')
+    from .core import selected_music
+    audio=selected_music(root)
+    if source['audio_sha256']!=digest(audio):raise Blocked('Word transcript audio changed')
     raw=[w for s in source['segments'] for w in s.get('words',[]) if norm(w['word'])]
+    effective=None
+    diag=root/'qa/caption-alignment-diagnostic.json'
+    if diag.is_file() and read(diag).get('effective_word_timing_path'):
+        from .short_opening import evidence
+        effective=evidence(root,audio,cues)['effective_rows']
     rows=[];variants={}
-    for cue in cues:
+    for occurrence,cue in enumerate(cues):
         observed=[w for w in raw if float(w['end'])>cue['start']+.005 and float(w['start'])<cue['end']-.005]
-        groups=align_groups(cue['text'],observed)
+        groups=([dict(g) for g in effective[occurrence]['word_groups']] if effective else align_groups(cue['text'],observed))
         for g in groups:
             g['start']=max(cue['start'],g['start']);g['end']=min(cue['end'],g['end'])
             g['key']=cue['text']+'::'+','.join(map(str,g['indices']))
@@ -58,7 +65,7 @@ def prepare(root,payload=None):
             tiles.append({'key':key,'file':str(path.relative_to(root)),'sha256':digest(path)})
     result={'status':'MEASURED_WORD_MARKER_READY','audio_sha256':source['audio_sha256'],'master_sha256':digest(root/'audio/master.wav'),
         'transcript_sha256':digest(root/'audio/local-transcript.json'),'cue_sha256':digest(root/'lyrics-cues.json'),
-        'timing_source':'actual local ASR word/group boundaries, no proportional interpolation','pronunciation_certification':False,
+        'timing_source':read(diag)['status'] if effective else 'actual local ASR word/group boundaries, no proportional interpolation','pronunciation_certification':False,
         'unresolved_policy':'Group merged ASR tokens together; unmatched authored words retain base text without fabricated marker times',
         'cues':rows,'tiles':tiles,'transparent_background':True,'gold_marker':True,'black_panel':False}
     write(root/'edit/v2/word-marker-atlas.json',result);return {'status':result['status'],'lines':len(rows),'tiles':len(tiles),

@@ -17,6 +17,19 @@ def evidence(root,audio,cues):
     t=read(path);d=read(diagnostic);sha=digest(audio)
     if t.get('audio_sha256')!=sha or d.get('audio_sha256')!=sha or d.get('transcript_sha256')!=digest(path):
         raise Blocked('Audio opening needs source-bound measured word timing and alignment diagnostic')
+    effective=None
+    if d.get('effective_word_timing_path'):
+        ep=(root/d['effective_word_timing_path']).resolve()
+        if not ep.is_relative_to(root.resolve()) or digest(ep)!=d.get('effective_word_timing_sha256'):
+            raise Blocked('Effective measured timing artifact changed or escaped root')
+        effective=read(ep)
+        if (effective.get('audio_sha256')!=sha or effective.get('raw_transcript_sha256')!=digest(path)
+            or effective.get('candidate_sha256')!=digest(root/'qa/proposed-long-timing/caption-mapping.json')):
+            raise Blocked('Effective timing source/candidate binding changed')
+        if (effective.get('equivalence_sha256')!=digest(root/'runtime/native-wav-pcm-equivalence.json')
+            or effective.get('conditioned_candidate_sha256')!=digest(root/'qa/script-conditioned-opening/candidate-second.json')):
+            raise Blocked('Effective timing equivalence/conditioned evidence changed')
+        t=effective
     occurrences=d.get('occurrences',[])
     if len(occurrences)!=len(cues) or any(norm(o.get('expected'))!=norm(c['text']) for o,c in zip(occurrences,cues)):
         raise Blocked('Opening alignment diagnostic does not match every authoritative caption')
@@ -31,7 +44,9 @@ def evidence(root,audio,cues):
     words=[dict(w) for s in t.get('segments',[]) for w in s.get('words',[]) if norm(w.get('word',''))]
     validate_words(words)
     return {'audio_sha256':sha,'transcript_sha256':digest(path),'diagnostic_sha256':digest(diagnostic),
-            'words':words,'occurrences':occurrences,'timing_precision':'ASR phrase/group intervals; not verified phoneme boundaries'}
+            'words':words,'occurrences':occurrences,'effective_rows':effective.get('cues') if effective else None,
+            'effective_timing_sha256':d.get('effective_word_timing_sha256'),
+            'timing_precision':effective.get('status') if effective else 'ASR phrase/group intervals; not verified phoneme boundaries'}
 
 def validate_words(words):
     if not words:raise Blocked('Measured ASR word/group timestamps required for Short opening')
@@ -102,3 +117,23 @@ def rank(report,section_name=''):
     chorus=any(s in str(section_name).casefold() for s in ('chorus','mukhda','मुखड़ा','मुखड़ा'))
     return (report['two_lines_complete_seconds']+report['early_max_gap_seconds']*2,
             report['first_line_complete_seconds'],-report['early_asr_coverage'],0 if chorus else 1)
+
+
+def gate(root,cut,cues,ev):
+    """Only a source-and-exact-cut-bound owner cadence exception may proceed."""
+    report=opening(cut,cues,ev)
+    if report['eligible']:return {'allowed':True,'status':VERSION,'opening':report}
+    path=Path(root)/'reviews/today-short-cadence-owner-exception.json'
+    if not path.is_file():return {'allowed':False,'status':'REVIEW_REQUIRED','opening':report}
+    owner=read(path);mission=read(Path(root)/'mission.json')
+    valid=(owner.get('approved') is True and owner.get('reviewer')=='Owner'
+           and bool(owner.get('authorization_reference'))
+           and owner.get('mission_id')==mission['mission_id']
+           and owner.get('audio_sha256')==ev['audio_sha256']
+           and owner.get('candidate_sha256')==digest(Path(root)/'qa/proposed-long-timing/caption-mapping.json')
+           and owner.get('global_v3_unchanged') is True
+           and any(abs(float(w['start'])-cut['start'])<1e-6 and abs(float(w['end'])-cut['end'])<1e-6 for w in owner.get('final_windows',[])))
+    allowed={'slow_first_line_completion','slow_two_line_completion','long_early_vocal_gap','low_early_vocal_coverage'}
+    valid=valid and set(report['reasons'])<=allowed and set(report['reasons'])<=set(owner.get('waived_reason_codes',[]))
+    return {'allowed':bool(valid),'status':'OWNER_DIRECTED_SAME_SOURCE_CADENCE_EXCEPTION' if valid else 'REVIEW_REQUIRED',
+            'opening':report,'v3_pass_claimed':False,'owner_exception_sha256':digest(path)}

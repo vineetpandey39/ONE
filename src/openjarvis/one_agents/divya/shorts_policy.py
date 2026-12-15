@@ -4,7 +4,7 @@ import unicodedata
 from .core import Blocked, read, write, digest
 
 POLICY = 'audio_opening_v3'
-from .short_opening import opening, safe_start, rank, first_word, evidence, VERSION
+from .short_opening import opening, safe_start, rank, first_word, evidence, VERSION, gate
 
 HOOK_RULES = (
     (('क्रोध','कड़वे बोल'), ('क्रोध कैसे शांत हो?', 'वाणी में प्रेम जगाएँ')),
@@ -198,7 +198,8 @@ def validate_pair_sections(cuts,cues,sections):
 def selection_binding(root):
     from .core import fingerprint
     m=read(root/'mission.json')
-    return fingerprint({'sections':m.get('sections'),'reviewed_short_windows':m.get('reviewed_short_windows')})
+    exception=root/'reviews/today-short-cadence-owner-exception.json'
+    return fingerprint({'sections':m.get('sections'),'reviewed_short_windows':m.get('reviewed_short_windows'),'owner_exception_sha256':digest(exception) if exception.is_file() else None})
 
 
 def plan(root, *, preview=False):
@@ -237,11 +238,12 @@ def plan(root, *, preview=False):
             except Blocked as exc:return _review(root,beatmap,ev,[],preview,str(exc))
             indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
             if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:return _review(root,beatmap,ev,[],preview,'Reviewed Short cuts a complete lyrical section')
-            try:report=opening(cut,cues,ev)
+            try:decision=gate(root,cut,cues,ev);report=decision['opening']
             except Blocked as exc:return _review(root,beatmap,ev,[],preview,str(exc))
-            if not report['eligible']:
+            if not decision['allowed']:
                 return _review(root,beatmap,ev,diagnostics+[{'cut':cut,'opening':report}],preview,'Reviewed manual window fails the same audio opening gate')
             cut['audio_opening']=report
+            cut['audio_opening_gate']=decision
             cut.update(qa=qa,complete_lyrical_sections=True,rationale='Source-reviewed complete verse and returning chorus, continuous approved song',hook_overlays=window.get('hook_overlays') or retention_hook_copy(cut,cues))
             validate_retention_hooks(cut);shorts.append(cut)
         if (shorts[0]['start']<shorts[1]['end'] and shorts[1]['start']<shorts[0]['end']) or _same_lyrics(_lyric_words(shorts[0],cues),_lyric_words(shorts[1],cues)):

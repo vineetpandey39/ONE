@@ -25,6 +25,7 @@ def _run_local(job):
         raise ValueError('Existing mission root required')
     agent=job.get('agent_id','naad');action=payload.get('action','status')
     allowed={'naad':{'status','audit','shorts_qa'},'raag':{'status','scripture','audio_audit','shorts_plan'},'alankaar':{'status','render','proof','short_labels'}}
+    allowed['alankaar'].update({'adopt_caption_candidate','hanuman_production_assets'})
     allowed['alankaar'].add('hanuman_reference_intake')
     allowed['alankaar'].add('hanuman_visual_preproduction')
     allowed['alankaar'].add('preview_short_openings')
@@ -158,6 +159,12 @@ def _run_local(job):
         elif action in {'metadata','thumbnail_art','thumbnails','assemble'}:
             from . import packaging
             result=getattr(packaging,action)(root)
+        elif action=='adopt_caption_candidate':
+            from .caption_candidate import adopt
+            result=adopt(root,payload)
+        elif action=='hanuman_production_assets':
+            from .hanuman_production import prepare
+            result=prepare(root,payload)
         elif action=='hanuman_reference_intake':
             from .hanuman_preproduction import intake_reference
             result=intake_reference(root,payload)
@@ -180,11 +187,11 @@ def _run_local(job):
             if beatmap.get('source_sha256')!=digest(music) or beatmap.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
                 raise Blocked('Shorts plan is stale')
             duration=float(_probe(music)['format']['duration'])
-            from .short_opening import evidence,opening,VERSION
+            from .short_opening import evidence,gate,VERSION
             if beatmap.get('shorts_policy')!=VERSION:raise Blocked('Current Short opening policy required')
             ev=evidence(root,music,cues)
             validate_pair_sections(beatmap['shorts'],cues,read(root/'mission.json').get('sections'))
-            if any(not opening(c,cues,ev)['eligible'] for c in beatmap['shorts']):raise Blocked('Short opening review required')
+            if any(not gate(root,c,cues,ev)['allowed'] for c in beatmap['shorts']):raise Blocked('Short opening review required')
             result={'status':'PASS','cuts':[validate_cut(c,cues,beatmap['beats'],duration) for c in beatmap['shorts']]}
         elif action=='scripture':
             from .worker import scripture, lyrics_binding
@@ -403,7 +410,7 @@ def head_job(job,enqueue):
         hold=active_review(Path(payload['root']))
         if hold:return {**hold,'_blocked':True,'blocked_reason':'Unchanged-source Short opening review hold; owner/source decision required','handed_to':None}
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
-    seat=seat or {'hanuman_reference_intake':'alankaar','hanuman_visual_preproduction':'alankaar','preview_short_openings':'alankaar','verify_public_uploads':'echo','thumbnail_anatomy_intake':'alankaar','apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
+    seat=seat or {'adopt_caption_candidate':'alankaar','hanuman_production_assets':'alankaar','hanuman_reference_intake':'alankaar','hanuman_visual_preproduction':'alankaar','preview_short_openings':'alankaar','verify_public_uploads':'echo','thumbnail_anatomy_intake':'alankaar','apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
