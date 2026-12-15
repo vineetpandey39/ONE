@@ -65,6 +65,18 @@ def _coordinate(fetch,put,save,ids,expected,state,now):
     state.update(status=phase,short1={'video_id':first_id,'visibility':'public','published_at_utc':stamp(baseline),'published_at_ist':baseline.astimezone(IST).isoformat()},short2={'video_id':second_id,'visibility':second['status']['privacyStatus'],'publish_at_utc':stamp(target),'publish_at_ist':target.astimezone(IST).isoformat(),'native_schedule_readback_verified':True},long={'video_id':long_id,'visibility':'private','modified':False},gap_minutes=15,checked_at_utc=stamp(now()),published=True,all_three_public=False)
     save(state);return state
 
+
+def require_authorization(root,package):
+    path=root/'reviews/upload-and-short-schedule-owner-authorization.json';approval=read(path)
+    if (approval.get('reviewer')!='Owner' or approval.get('shorts_public_authorized') is not True
+            or approval.get('selected_gap_minutes')!=15 or approval.get('long_public_authorized') is not False
+            or approval.get('long_privacy')!='private' or approval.get('package_sha256')!=digest(root/'publishing/package.json')
+            or approval.get('outputs')!=package.get('outputs') or len(approval.get('outputs') or {})!=8):
+        raise Blocked('Exact owner Shorts-only15minute/long-private artifact authorization required')
+    if any(digest(root/path)!=sha for path,sha in approval['outputs'].items()):raise Blocked('Owner-authorized outputs changed')
+    return digest(path)
+
+
 def run(root,payload):
     root=Path(root)
     if payload.get('shorts_public_authorized') is not True or payload.get('gap_minutes')!=15:raise Blocked('Explicit Shorts-only authorization and15minute gap required')
@@ -79,6 +91,7 @@ def run(root,payload):
             if uploaded.get('status')!='UPLOADED_PRIVATE' or verified.get('status')!='PRIVATE_CHANNEL_SEO_READBACK_VERIFIED':raise Blocked('Verified private upload/readback required')
             rows=uploaded.get('items') or [];vr=verified.get('items') or []
             if len(rows)!=3 or {x.get('id') for x in rows}!={'long','short-1','short-2'} or len(vr)!=3 or {x.get('id') for x in vr}!={'long','short-1','short-2'}:raise Blocked('Exactly the approved long and two Shorts required')
+            authorization_sha256=require_authorization(root,package)
             if any(digest(root/p)!=sha for p,sha in package['outputs'].items()):raise Blocked('Assembled upload artifacts changed')
             module,access,scopes,channel=client(root)
             if channel.get('id')!=CHANNEL or 'https://www.googleapis.com/auth/youtube.force-ssl' not in scopes:raise Blocked('Verified authorized Shloka publishing client required')
@@ -90,7 +103,7 @@ def run(root,payload):
                 if rb.get('video_id')!=row['video_id'] or rb.get('upload_body_sha256')!=digest(path) or rb.get('thumbnail_upload_ack') is not True:raise Blocked('Exact metadata/cover readback binding required')
                 if not cover.is_file() or digest(Path(rb['remote_thumbnail_path']))!=rb.get('remote_thumbnail_sha256'):raise Blocked('Thumbnail evidence changed')
             ids=[by_id[k]['video_id'] for k in ('long','short-1','short-2')]
-            binding=fingerprint({'package':digest(root/'publishing/package.json'),'upload':digest(root/'publishing/private-upload-receipt.json'),'readback':digest(root/'publishing/private-upload-readback.json'),'ids':ids})
+            binding=fingerprint({'package':digest(root/'publishing/package.json'),'upload':digest(root/'publishing/private-upload-receipt.json'),'readback':digest(root/'publishing/private-upload-readback.json'),'ids':ids,'owner_authorization_sha256':authorization_sha256})
             receipt=root/'publishing/shorts-release-schedule-receipt.json';state=read(receipt) if receipt.exists() else {'owner':'ECHO','channel_id':CHANNEL,'binding_sha256':binding,'authorization':'SHORTS_ONLY_15_MINUTES_LONG_PRIVATE'}
             if state.get('binding_sha256')!=binding:raise Blocked('Release binding changed; do not reuse prior operation')
             auth={'Authorization':'Bearer '+access}
