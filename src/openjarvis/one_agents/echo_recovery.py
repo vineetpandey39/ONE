@@ -65,8 +65,12 @@ def community_poll_copy_checkpoint(job_id: str) -> tuple[dict, str, dict]:
     from . import sonia_community
 
     previous, brief = _community_poll_original(job_id)
-    if brief["format"] != "news_pick" or "News poll fallback needs four eligible story destinations" not in previous["error"]:
-        raise ValueError("Expected a scheduled news poll that failed destination selection")
+    news_reselection = (brief["format"] == "news_pick"
+                        and "News poll fallback needs four eligible story destinations" in previous["error"])
+    photo_reselection = (brief["format"] == "famous_vs_hidden"
+                         and previous["error"].startswith("community poll not posted: no verified Envato photo for "))
+    if not (news_reselection or photo_reselection):
+        raise ValueError("Expected a scheduled poll with a supported selection failure")
     poll = sonia_community.load()
     path = runtime._home() / "agent_outputs" / "sonia-poll-evidence" / brief["today"] / f"{job_id}-copy.json"
     raw = path.read_bytes()
@@ -78,8 +82,21 @@ def community_poll_copy_checkpoint(job_id: str) -> tuple[dict, str, dict]:
         raise ValueError(f"Invalid revised poll copy: {reason}")
     recent = {place.casefold() for place in brief["recent_places"]}
     places = {option["place"].casefold() for option in copy["options"]}
-    if places & recent or places != {row["place"].casefold() for row in checkpoint["stories"]}:
-        raise ValueError("Revised poll options must be fresh places with a story for each option")
+    if places & recent:
+        raise ValueError("Revised poll options must be fresh places")
+    if news_reselection and places != {row["place"].casefold() for row in checkpoint["stories"]}:
+        raise ValueError("Revised news options require a story for each option")
+    if photo_reselection:
+        references = checkpoint["references"]
+        categories = {group: {row["place"].casefold() for row in references
+                              if row["group"] == group and row.get("url", "").startswith("https://")}
+                      for group in ("famous", "lesser_known")}
+        famous, lesser_known = categories["famous"], categories["lesser_known"]
+        failed_places = previous["error"].splitlines()[0].split(" for ", 1)[1].split(", ")
+        if (len({option["country"].casefold() for option in copy["options"]}) != 1
+                or len(famous) != 2 or len(lesser_known) != 2 or (famous | lesser_known) != places
+                or places.intersection(place.casefold() for place in failed_places)):
+            raise ValueError("Revised photo options need two referenced places per group in one country and must avoid failed places")
     return previous, hashlib.sha256(raw).hexdigest(), copy
 
 
