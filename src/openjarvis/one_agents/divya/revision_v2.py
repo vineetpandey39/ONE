@@ -354,8 +354,8 @@ def main():
             fade_seconds=min(.65,tail)
             af+=f',afade=t=out:st={duration-fade_seconds}:d={fade_seconds}'
         else:
-            # A6msdeclick edge never adds the next verse as tail.
-            af+=f',afade=t=out:st={max(0,duration-.006)}:d=.006'
+            # A 6 ms declick edge keeps the existing cut. FFmpeg requires a leading zero.
+            af+=f',afade=t=out:st={max(0,duration-.006)}:d=0.006'
         _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(start),'-i',str(root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
         # Keep a clean original-audio social master BEFORE YouTube's subscribe
         # treatment. Meta delivery must never remove/replace the song merely
