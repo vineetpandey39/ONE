@@ -108,6 +108,25 @@ class Revision(Motion):
         self.smallgray=np.zeros((270,480),np.float32)
 
     def camera(self,index,t):
+        short=getattr(self,'active_short',None)
+        if short and getattr(self,'_portrait_follow_active',False):
+            offset=getattr(self._portrait_local,'output_offset',None)
+            if offset is None:offset=t-short['start']
+            if 0<=offset<10:
+                from .devotional_hooks import resolve,binding
+                from .core import artifact,Blocked
+                key=binding(short,self.cues)
+                if key not in self._emotion_hooks:self._emotion_hooks[key]=resolve(self.hook_root,short,self.cues)
+                hook=next(h for h in self._emotion_hooks[key] if h['start_offset']<=offset<h['end_offset'])
+                shot=hook.get('fullbleed_scene')
+                if not shot:raise Blocked('Hook needs approved real-headroom image for full-bleed top type')
+                path=artifact(self.hook_root,shot['image'])
+                if digest(path)!=shot['image_sha256']:raise Blocked('Hook image source changed')
+                image=cv2.imread(str(path));ih,iw=image.shape[:2]
+                # Full-height native image crop: no matte, inset, padding or stretch.
+                wide=cv2.resize(image,(round(iw*1920/ih),1920),interpolation=cv2.INTER_LANCZOS4)
+                left=max(0,min(wide.shape[1]-1080,round(wide.shape[1]*shot.get('center_x',.5)-540)))
+                return cv2.resize(wide[:,left:left+1080],(W,H),interpolation=cv2.INTER_LINEAR)
         selection=self._portrait_visual(t)
         if selection:
             from .portrait_follow import tracked_camera
@@ -275,14 +294,12 @@ class Revision(Motion):
                 if key not in self._emotion_hooks:self._emotion_hooks[key]=resolve(self.hook_root,short,self.cues)
                 hooks=self._emotion_hooks[key]
                 hook=next(h for h in hooks if h['start_offset']<=offset<h['end_offset'])
-                # Reserve a physical top lane: fit the complete artwork beneath it.
-                # This protects every moving crown/face rather than guessing a mask.
-                original=frame.copy()
-                frame=cv2.GaussianBlur(original,(0,0),45)
-                hero=cv2.resize(original,(878,1560),interpolation=cv2.INTER_LANCZOS4)
-                frame[360:1920,101:979]=hero
-                for line_number,line in enumerate(hook['text'].splitlines()):
-                    self.paste_text(frame,line,125+line_number*75,960,1.0)
+                # Transparent, shaped hook artwork only. Never resize/pad the base frame.
+                from .core import Blocked
+                layout=hook.get('scene_layouts',[])
+                row=next((r for r in layout if r['start_offset']<=offset<r['end_offset']),None)
+                if not row:raise Blocked('Full-bleed hook requires reviewed scene-local crown-safe placement')
+                self.paste_text(frame,row['atlas_text'],int(row['y']),int(row['width']),1.0)
         return frame
 
 def frame_sequence(fn,start,count):
