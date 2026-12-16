@@ -59,3 +59,49 @@ def verify(root,cut):
 
 def source_time(offset,edit):
     return inverse(min(max(0,float(offset)),edit['spans'][-1]['output_end']),edit)
+
+def prepare(root,payload):
+    from .render import cards_module
+    from .shorts_policy import validate_pair_sections,validate_cut,validate_retention_hooks
+    from .core import fingerprint
+    from .revision_v2 import Revision
+    import cv2
+    root=Path(root)
+    if payload.get('technical_derivatives_authorized') is not True:raise Blocked('Explicit local derivative technical authorization required')
+    if payload.get('source_sha256')!=digest(selected_music(root)):raise Blocked('Local derivative authorization source changed')
+    hooks=read(root/'review-package/original-ganesh-bhajan/ares-cut-hooks.json')['shorts']
+    names=['antara3-v2','mukhda2-v2'];visuals=[['scene-16.png','scene-18.png','scene-22.png'],['scene-09.png','scene-06.png','scene-13.png']]
+    shorts=[];proofs=[];evidence_rows=[]
+    canonical=read(root/'lyrics-cues.json');beatmap=read(root/'edit/v2/beat-map.json')
+    for n,(name,pictures) in enumerate(zip(names,visuals),1):
+        mp=root/f'audio/short-derivatives/{name}/edit-map.json';e=read(mp)
+        cut={'id':f'short-0{n}','start':e['source_start'],'end':e['source_end'],'audio_edit_map':str(mp.relative_to(root)),'audio_edit_map_sha256':digest(mp),'canonical_input_cues_path':'lineage/captions-before-timing-correction/lyrics-cues.json','phrase_boundary_end':True,'complete_lyrical_sections':True,'hook_overlays':hooks[n-1]['hook_overlays'],'output_duration':e['output_duration'],'pitch_preserving_tempo':e['tempo']}
+        starts=[0,5,10];ends=[5,10,e['output_duration']]
+        cut['portrait_visuals']=[{'image':'images-ganesh-v1/'+file,'image_sha256':digest(root/'images-ganesh-v1'/file),'start_offset':a,'end_offset':b} for file,a,b in zip(pictures,starts,ends)]
+        for row in cut['portrait_visuals']:
+            if row['image'] not in [s['image'] for s in read(root/'mission.json')['scenes']]:raise Blocked('Unapproved portrait source')
+        v=verify(root,cut);validate_cut(cut,canonical,beatmap['beats'],float(read(root/'runtime/music-request.json').get('duration_seconds',223.52)))
+        validate_retention_hooks(cut);cut['audio_opening_gate']={'allowed':True,'status':'SOURCE_BOUND_LOCAL_DERIVATIVE_'+VERSION,'opening':v['opening'],'transport_evidence_sha256':v['transport_evidence_sha256'],'caption_mapping_sha256':v['caption_mapping_sha256'],'raw_source_alone_v3_pass_claimed':False,'new_owner_derivative_listening_claim':False}
+        cut['qa']={'policy':VERSION,'status':'LOCAL_DERIVATIVE_OPENING_ELIGIBLE','human_pronunciation_review':'OWNER_APPROVED_ORIGINAL_ONLY','motion_review':'PENDING_ENCODED_PROOFS','source_audio_changed_for_long':False}
+        shorts.append(cut);evidence_rows.append(cut['audio_opening_gate'])
+    validate_pair_sections(shorts,canonical,read(root/'mission.json')['sections'])
+    write(root/'edit/v2/caption-cues.json',canonical)
+    result={**beatmap,'shorts':shorts,'shorts_policy':VERSION,'cue_sha256':digest(root/'edit/v2/caption-cues.json'),'local_derivative_sources':True,'source_sha256':digest(selected_music(root)),'raw_source_opening_policy_pass_claimed':False}
+    write(root/'edit/v2/vocals-first-plan.json',result)
+    atlas_path=root/'edit/v2/caption-atlas.json';atlas=read(atlas_path);texts={x['text'] for x in atlas}
+    with cards_module(read(root/'config.json')).CardRenderer() as renderer:
+        p=renderer.page;p.set_content('<html lang="hi"><meta charset="utf-8"><style>html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;align-items:center;justify-content:center;font:800 92px/1.7 "Nirmala UI";color:#fff3d6;white-space:nowrap}</style><div id="tile"></div></html>')
+        for hook in [h for c in shorts for h in c['hook_overlays']]:
+            text=hook['text']
+            if text in texts:continue
+            p.locator('#tile').evaluate('(el,text)=>el.textContent=text',text);p.evaluate('document.fonts.ready')
+            if p.locator('#tile').evaluate('(el)=>el.scrollWidth>el.clientWidth'):raise Blocked('Short hook glyphs overflow')
+            tile=root/f'edit/v2/caption-atlas/hi-{len(atlas):03}.png';p.locator('#tile').screenshot(path=str(tile),omit_background=True);atlas.append({'text':text,'file':str(tile.relative_to(root)),'sha256':digest(tile),'renderer':'Chromium complex-script shaping'});texts.add(text)
+    write(atlas_path,atlas)
+    motion=Revision(root,'');out=root/'qa/derived-short-layout-proofs';out.mkdir(exist_ok=True)
+    for cut in shorts:
+        v=verify(root,cut);motion.active_short={**cut,'_render_edit':v['edit']}
+        for offset in (.2,2,7,12.15,cut['output_duration']-.1):
+            p=out/f'{cut["id"]}-{offset:.3f}.jpg';cv2.imwrite(str(p),motion.portrait(source_time(offset,v['edit']),output_offset=offset));proofs.append({'short':cut['id'],'output_offset':offset,'source_time':source_time(offset,v['edit']),'path':str(p),'sha256':digest(p)})
+    receipt={'status':'TWO_SOURCE_BOUND_LOCAL_SHORT_DERIVATIVES_READY','plan_sha256':digest(root/'edit/v2/vocals-first-plan.json'),'cue_sha256':digest(root/'lyrics-cues.json'),'source_sha256':digest(selected_music(root)),'opening_evidence':evidence_rows,'proofs':proofs,'global_policy_unchanged':True,'long_audio_unchanged':True,'owner_derivative_listening_claim':False,'uploaded':False,'published':False}
+    write(root/'qa/derived-short-render-admission.json',receipt);return receipt
