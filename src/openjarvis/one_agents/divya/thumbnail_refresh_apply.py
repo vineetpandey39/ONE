@@ -25,6 +25,9 @@ def candidate(root):
     if digest(image)!=rendered['canonical_upload']['sha256']:raise Blocked('Rendered thumbnail changed')
     art=inside(root,c['art']);brief=inside(root,c['brief_path']);fresh=inside(root,c['freshness_receipt'])
     if digest(art)!=c['art_sha256']:raise Blocked('Revision art changed')
+    freshness=read(fresh)
+    if (digest(fresh)!=c.get('freshness_receipt_sha256') or freshness.get('status')!='DECLARED_FEATURE_FRESHNESS_PASS'
+            or freshness.get('art_sha256')!=c['art_sha256']):raise Blocked('Exact source-bound freshness pass required')
     if (c['previous_canonical_sha256']!=OLD or c['master_sha256']!=MASTER or c['seo_sha256']!=SEO):raise Blocked('Revision candidate source binding mismatch')
     review=read(root/'qa/thumbnail-compassion-v2-review.json')
     if review.get('reviewer')!='Parent Codex technical visual review' or review.get('image_sha256')!=digest(image):raise Blocked('Exact parent visual review required')
@@ -76,6 +79,10 @@ def finalize(root,c,image,brief,module,receipt):
     shutil.copy2(image,root/CANON)
     preview=inside(root,c['rendered']['preview_only']['path']);shutil.copy2(preview,root/PREVIEW)
     manifest=read(root/MANIFEST)
+    manifest.setdefault('short_cover_source_unchanged',{'creative':manifest.get('creative'),'art_path':manifest.get('art_path'),'art_sha256':manifest.get('art_sha256')})
+    manifest.update(creative=read(brief),art_path=str(root/c['art']),art_sha256=c['art_sha256'])
+    for row in manifest.get('outputs',[]):
+        if Path(row['path']).name==Path(CANON).name:row.update(path=str(root/CANON),sha256=digest(image))
     manifest.update(canonical_upload={**c['rendered']['canonical_upload'],'path':str(root/CANON)},
         preview_only={'path':str(root/PREVIEW),'upload_allowed':False},long_only_revision={'id':'compassion-v2','creative':c['rendered'].get('creative'),'art':c['art'],'image_sha256':digest(image)})
     write(root/MANIFEST,manifest)

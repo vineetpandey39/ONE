@@ -37,7 +37,13 @@ BRIEF_DIRECTION = (
     "large action, contrast or spiritual consequence promised by the actual lyrics. The face reads first, the "
     "story moment second and the setting third at 160x90. Keep a clean opposite-side lane for a two-to-four-word "
     "Hindi hook. Never use PART labels, calculators, badges, fake view counts, generic collages or decorative props "
-    "as the story. Preserve correct iconography and anatomy; a deity never performs their own puja."
+    "as the story. Preserve correct iconography and anatomy; a deity never performs their own puja. "
+    "For NEW artwork, author semantic_features (camera, deity_position, story_action, story_prop, copy_zone, palette, layout), "
+    "source-hash-bound semantic_features_evidence and five recent manually reviewed history descriptors. "
+    "A brief labels features_are_proposed; actual candidate artwork requires visual_review_approved. "
+    "Before remote delivery, record reviewer and exact canonical_thumbnail_sha256 in thumbnail-creative-qc.json "
+    "with full_crown, all_faces_clear, large_hook, mobile_readable and distinct_composition checks. "
+    "These are manual semantic review checks, not measured CTR predictions."
 )
 
 IMAGE_DIRECTION = (

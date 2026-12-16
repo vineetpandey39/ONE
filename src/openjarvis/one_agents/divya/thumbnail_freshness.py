@@ -62,6 +62,8 @@ def publication_gate(root):
     chosen=creative if creative.get('semantic_features') else brief
     report=assess(root,chosen,phase='candidate')
     if manifest.get('art_sha256')!=chosen['semantic_features_evidence']['art_sha256']:raise Blocked('Semantic artwork differs from composed canonical cover')
-    canonical=root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg';qc=read(root/'reviews/thumbnail-creative-qc.json')
+    canonical=root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg';qcpath=root/'reviews/thumbnail-creative-qc.json'
+    if not qcpath.exists():raise Blocked('Canonical creative QC review missing')
+    qc=read(qcpath)
     if qc.get('canonical_thumbnail_sha256')!=digest(canonical) or not str(qc.get('reviewer') or '').strip() or any(qc.get(k) is not True for k in ('full_crown','all_faces_clear','large_hook','mobile_readable','distinct_composition')):raise Blocked('Exact canonical semantic thumbnail creative QC required before remote API')
     return {**report,'canonical_thumbnail_sha256':digest(canonical),'creative_qc_sha256':digest(root/'reviews/thumbnail-creative-qc.json')}

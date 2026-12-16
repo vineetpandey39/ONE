@@ -10,7 +10,8 @@ def candidate(root,payload):
     if payload.get('owner_revision_requested') is not True:raise Blocked('Owner creative revision required')
     source=Path(payload['artifact_path']).resolve();allowed=Path('C:/Users/pc/.codex/generated_images').resolve()
     if not source.is_relative_to(allowed) or digest(source)!=payload['artifact_sha256']:raise Blocked('Exact official tool artifact required')
-    brief=read(root/'review-package/thumbnail-compassion-v2-brief.json');target=root/brief['art']
+    brief=read(root/'review-package/thumbnail-compassion-v2-brief.json');target=(root/brief['art']).resolve()
+    if target!=(root/'images-ganesh-v1/thumbnail-compassion-v2.png').resolve():raise Blocked('Staged revision must not overwrite another source or live canonical thumbnail')
     if target.exists() and digest(target)!=digest(source):raise Blocked('Preserve existing candidate; use a new revision')
     shutil.copy2(source,target)
     if digest(target)!=brief['semantic_features_evidence']['art_sha256']:raise Blocked('Reviewed source changed')
