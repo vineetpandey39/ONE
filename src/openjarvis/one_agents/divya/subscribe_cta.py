@@ -237,4 +237,22 @@ def reposition_long(root,payload):
         'correction_scope':f'CTA{index+1} position only; all three original bell schedules preserved'}
     write(out/'subscribe-overlay-report.json',result)
     write(root/'qa/long-cta-crown-correction.json',result)
+    # The corrected final hash must replace the old row only after actual decode
+    # and AV/motion measurements; preserve the prior audit as lineage.
+    from .video_qa import audit
+    from .render import loudness
+    from openjarvis.one_agents.chandan_render import _probe
+    subprocess.run(['ffmpeg','-v','error','-xerror','-i',str(movie),'-f','null','-'],check=True)
+    measured={'sha256':digest(movie),'duration':_probe(movie)['format']['duration'],
+              'loudness':loudness(movie),'full_decode':'PASS','av_motion_qa':audit(movie,portrait=False)}
+    for filename in ('qa.json','long-only-qa.json'):
+        path=out/filename
+        if not path.exists():continue
+        prior_qa=read(path)
+        if prior_qa['outputs'][0]['sha256']!=old['master_sha256']:
+            raise Blocked('Prior Long QA does not bind the reviewed CTA input')
+        write(work/(filename+'.before-correction.json'),prior_qa)
+        prior_qa['outputs'][0].update(measured)
+        prior_qa['long_cta_position_correction_sha256']=digest(root/'qa/long-cta-crown-correction.json')
+        write(path,prior_qa)
     return {'status':f'LONG_CTA{index+1}_CROWN_CLEARANCE_CORRECTED','master_sha256':digest(movie),'new_x':x,'new_y':y,'no_opencv_rerender':True,'no_double_sfx':True}
