@@ -3,7 +3,7 @@ import math, subprocess
 from pathlib import Path
 import numpy as np
 from scipy.io import wavfile
-from .core import Blocked, read, write, digest
+from .core import Blocked, read, write, digest, fingerprint
 
 def plan(lines, words, tempo, *, gap_target=.7, crossfade=.006):
     if not 1<=tempo<=1.18:raise Blocked('Short tempo exceeds owner technical limit')
@@ -42,7 +42,7 @@ def inverse(time,edit):
     if not found:raise Blocked('Output timestamp outside edit map')
     s=found[-1];return s['source_start']+(time-s['output_start'])*edit['tempo']
 
-def create(root,name,indices,tempo,*,measured_line_overrides=None):
+def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7):
     root=Path(root);source=root/'audio/composition.wav';raw=root/'audio/local-transcript.json';cuepath=root/'lyrics-cues.json'
     t=read(raw);assert t['audio_sha256']==digest(source)
     cues=read(cuepath);lines=[dict(cues[i]) for i in indices]
@@ -53,7 +53,7 @@ def create(root,name,indices,tempo,*,measured_line_overrides=None):
                 raise Blocked('Timing correction must equal an existing raw measured endpoint')
             lines[local][key]=value
     if indices!=list(range(indices[0],indices[0]+4)):raise Blocked('Whole contiguous section required')
-    edit=plan(lines,words,tempo);edit['spans']=spans(edit)
+    edit=plan(lines,words,tempo,gap_target=gap_target);edit['spans']=spans(edit)
     work=root/'audio/short-derivatives'/name;work.mkdir(parents=True,exist_ok=True)
     target=work/'audio.wav';receipt=work/'edit-map.json'
     if target.exists() or receipt.exists():raise Blocked('Existing derivative requires explicit reviewed revision')
@@ -76,7 +76,7 @@ def create(root,name,indices,tempo,*,measured_line_overrides=None):
     retained=[w for w in words if w['start']>=lines[0]['start']-1e-6 and w['end']<=lines[-1]['end']+1e-6]
     output_words=[{**w,'start':forward(w['start'],edit),'end':forward(w['end'],edit)} for w in retained]
     edit.update(source_sha256=digest(source),raw_transcript_sha256=digest(raw),canonical_cues_sha256=digest(cuepath),
-        lyrics_sha256=read(root/'runtime/suno-create-request.json')['request_sha256'],
+        lyrics_sha256=fingerprint(read(root/'mission.json')['lyrics']),request_sha256=read(root/'runtime/suno-create-request.json')['request_sha256'],
         output_sha256=digest(target),output_duration=duration,expected_map_duration=edit['spans'][-1]['output_end'],
         authored_line_indices=indices,measured_line_overrides=measured_line_overrides or {},
         transformed_cues=transformed,transformed_measured_words=output_words,
