@@ -23,12 +23,27 @@ def evidence(root,audio,cues):
         if not ep.is_relative_to(root.resolve()) or digest(ep)!=d.get('effective_word_timing_sha256'):
             raise Blocked('Effective measured timing artifact changed or escaped root')
         effective=read(ep)
-        if (effective.get('audio_sha256')!=sha or effective.get('raw_transcript_sha256')!=digest(path)
-            or effective.get('candidate_sha256')!=digest(root/'qa/proposed-long-timing/caption-mapping.json')):
-            raise Blocked('Effective timing source/candidate binding changed')
-        if (effective.get('equivalence_sha256')!=digest(root/'runtime/native-wav-pcm-equivalence.json')
-            or effective.get('conditioned_candidate_sha256')!=digest(root/'qa/script-conditioned-opening/candidate-second.json')):
-            raise Blocked('Effective timing equivalence/conditioned evidence changed')
+        if effective.get('status')=='TECHNICALLY_ADOPTED_RAW_TIMING_NOT_INDEPENDENT_VERIFICATION':
+            cp=root/'qa/caption-timing-candidate.json';candidate=read(cp)
+            archive=root/'lineage/captions-before-timing-correction/lyrics-cues.json'
+            if (effective.get('audio_sha256')!=sha or effective.get('raw_transcript_sha256')!=digest(path)
+                or effective.get('candidate_sha256')!=digest(cp) or candidate.get('canonical_input_cue_sha256')!=digest(archive)):
+                raise Blocked('Raw effective timing source/candidate/archive binding changed')
+            raw_words=[w for seg in t['segments'] for w in seg.get('words',[])]
+            for row,source_row in zip(effective['cues'],candidate['cues']):
+                if row['word_groups']!=source_row['word_groups'] or row['measured_words']!=source_row['measured_words']:
+                    raise Blocked('Effective raw timing groups changed after adoption')
+                for w in row['measured_words']:
+                    j=w['raw_word_index']
+                    if not 0<=j<len(raw_words) or any(w[k]!=raw_words[j][k] for k in ('word','start','end')):
+                        raise Blocked('Effective raw timing no longer matches measured transcript')
+        else:
+            if (effective.get('audio_sha256')!=sha or effective.get('raw_transcript_sha256')!=digest(path)
+                or effective.get('candidate_sha256')!=digest(root/'qa/proposed-long-timing/caption-mapping.json')):
+                raise Blocked('Effective timing source/candidate binding changed')
+            if (effective.get('equivalence_sha256')!=digest(root/'runtime/native-wav-pcm-equivalence.json')
+                or effective.get('conditioned_candidate_sha256')!=digest(root/'qa/script-conditioned-opening/candidate-second.json')):
+                raise Blocked('Effective timing equivalence/conditioned evidence changed')
         t=effective
     occurrences=d.get('occurrences',[])
     if len(occurrences)!=len(cues) or any(norm(o.get('expected'))!=norm(c['text']) for o,c in zip(occurrences,cues)):
@@ -44,7 +59,7 @@ def evidence(root,audio,cues):
     words=[dict(w) for s in t.get('segments',[]) for w in s.get('words',[]) if norm(w.get('word',''))]
     validate_words(words)
     return {'audio_sha256':sha,'transcript_sha256':digest(path),'diagnostic_sha256':digest(diagnostic),
-            'words':words,'occurrences':occurrences,'effective_rows':effective.get('cues') if effective else None,
+            'words':words,'occurrences':occurrences,'effective_rows':[{**row,'timing_provenance':row.get('timing_provenance',row.get('timing_source'))} for row in effective.get('cues',[])] if effective else None,
             'effective_timing_sha256':d.get('effective_word_timing_sha256'),
             'timing_precision':effective.get('status') if effective else 'ASR phrase/group intervals; not verified phoneme boundaries'}
 

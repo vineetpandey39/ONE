@@ -1,5 +1,5 @@
 """Editorial repair: expanded scene bank, shaped Devanagari and musical Shorts."""
-import argparse,json,math,subprocess
+import argparse,json,math,subprocess,threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2,numpy as np
@@ -10,8 +10,27 @@ from .shorts_lyrics import TOP as SHORT_LYRIC_TOP
 from openjarvis.one_agents.chandan_render import _run,_probe,_ffmpeg_env,_timestamp
 
 class Revision(Motion):
+    @property
+    def _portrait_follow_active(self):return getattr(getattr(self,'_portrait_local',None),'active',False)
+
+    @_portrait_follow_active.setter
+    def _portrait_follow_active(self,value):
+        if not hasattr(self,'_portrait_local'):self._portrait_local=threading.local()
+        self._portrait_local.active=value
+
+    def _portrait_visual(self,t):
+        cut=getattr(self,'active_short',None)
+        if not self._portrait_follow_active or not cut or not cut.get('portrait_visuals'):return None
+        if cut.get('_render_edit'):
+            from .short_audio_edit import forward
+            offset=forward(t,cut['_render_edit'])
+        else:offset=t-cut['start']
+        rows=cut['portrait_visuals'];n=max(i for i,row in enumerate(rows) if offset>=row['start_offset']-.000001)
+        return rows,n,offset
+
     def __init__(self,root,brand_label='D I V Y A'):
         self.brand_label=brand_label
+        self._portrait_local=threading.local()
         self.mission=read(root/'mission.json')
         treatments=('petals','rays','mist','stars','flame','rays','petals','mist')
         for index,scene in enumerate(self.mission['scenes']):
@@ -82,6 +101,15 @@ class Revision(Motion):
         self.smallgray=np.zeros((270,480),np.float32)
 
     def camera(self,index,t):
+        selection=self._portrait_visual(t)
+        if selection:
+            from .portrait_follow import tracked_camera
+            rows,n,offset=selection
+            def view(k):
+                row=rows[k];asset=next(i for i,scene in enumerate(self.portrait_scenes) if scene['image']==row['image'])
+                return cv2.resize(tracked_camera(self.images[asset],self.portrait_follow.get(row['image']),row['start_offset'],row['end_offset'],offset,asset),(W,H),interpolation=cv2.INTER_LINEAR)
+            current=view(n);u=(offset-rows[n]['start_offset'])/.55
+            return cv2.addWeighted(view(n-1),1-u,current,u,0) if n and 0<=u<1 else current
         if getattr(self,'_portrait_follow_active',False):
             from .portrait_follow import tracked_camera
             scene=self.portrait_scenes[self.order[index]]
@@ -138,7 +166,11 @@ class Revision(Motion):
     def frame(self,t,caption=True):
         frame=super().frame(t,False)
         idx=min(np.searchsorted(self.bounds,t,side='right')-1,len(self.order)-1)
-        asset=self.order[idx]; energy=float(self.energy[min(int(t*30),len(self.energy)-1)])
+        asset=self.order[idx]
+        selection=self._portrait_visual(t)
+        if selection:
+            rows,n,_=selection;asset=next(i for i,scene in enumerate(self.portrait_scenes) if scene['image']==rows[n]['image'])
+        energy=float(self.energy[min(int(t*30),len(self.energy)-1)])
         treatment=self.portrait_scenes[asset].get('motion_treatment') if self.profile else None
         # Ornaments, petals and restrained light streaks occupy image edges, not the sacred face.
         overlay=np.zeros_like(frame)
@@ -205,7 +237,7 @@ class Revision(Motion):
                 self.paste_text(frame,self.display_title,780,1680,min(1,(t-1),6.4-t))
         return frame
 
-    def portrait(self,t):
+    def portrait(self,t,output_offset=None):
         self._portrait_follow_active=True
         try:
             frame=self.frame(t,False)
@@ -222,7 +254,7 @@ class Revision(Motion):
             cv2.putText(frame,self.brand_label,(55,100),cv2.FONT_HERSHEY_SIMPLEX,.8,(220,225,232),1,cv2.LINE_AA)
         short=getattr(self,'active_short',None)
         if short:
-            offset=t-float(short['start'])
+            offset=t-float(short['start']) if output_offset is None else output_offset
             hook=next((item for item in short.get('hook_overlays',[])
                        if float(item['start_offset'])<=offset<float(item['end_offset'])),None)
             if hook:
@@ -316,10 +348,13 @@ def main():
             raise Blocked('Vocal-first plan is stale')
         from .short_opening import evidence,gate,VERSION
         if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
-        ev=evidence(root,music,motion.cues)
+        ev=None if plan.get('local_derivative_sources') else evidence(root,music,motion.cues)
         validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'))
         for cut in plan['shorts']:
-            if not gate(root,cut,motion.cues,ev)['allowed']:raise Blocked('Short audio opening no longer eligible')
+            if cut.get('audio_edit_map'):
+                from .short_render_source import verify
+                verify(root,cut)
+            elif not gate(root,cut,motion.cues,ev)['allowed']:raise Blocked('Short audio opening no longer eligible')
             validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
             validate_retention_hooks(cut)
         beatmap=plan
@@ -350,12 +385,17 @@ def main():
             continue
         motion.active_short=short
         start=short['start'];end=short['end'];duration=end-start
+        derivative=None
+        if short.get('audio_edit_map'):
+            from .short_render_source import verify,source_time
+            derivative=verify(root,short);short['_render_edit']=derivative['edit'];duration=derivative['edit']['output_duration']
         silent=out/(short['id']+'-silent.mp4');dest=out/(short['id']+'-v2.mp4')
         print(f"Rendering {short['id']} musical excerpt {start:.3f}–{end:.3f}",flush=True)
-        encode_frames(silent,1080,1920,frame_sequence(motion.portrait,start,math.ceil(duration*30)),duration,out/'encode.log')
+        portrait_fn=(lambda offset:motion.portrait(source_time(offset,derivative['edit']),output_offset=offset)) if derivative else motion.portrait
+        encode_frames(silent,1080,1920,frame_sequence(portrait_fn,0 if derivative else start,math.ceil(duration*30)),duration,out/'encode.log')
         # Tiny entrance fade avoids clicks; ending fade starts only after complete vocal release.
-        last_release=max(c['end'] for c in motion.cues if c['start']>=start and c['end']<=end)
-        tail=max(0.0,end-last_release)
+        last_release=(derivative['edit']['transformed_cues'][-1]['end'] if derivative else max(c['end'] for c in motion.cues if c['start']>=start and c['end']<=end))
+        tail=max(0.0,(duration if derivative else end)-last_release)
         af='afade=t=in:d=0.04'
         if tail>.01:
             fade_seconds=min(.65,tail)
@@ -363,7 +403,7 @@ def main():
         else:
             # A 6 ms declick edge keeps the existing cut. FFmpeg requires a leading zero.
             af+=f',afade=t=out:st={max(0,duration-.006)}:d=0.006'
-        _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(start),'-i',str(root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
+        _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(0 if derivative else start),'-i',str(derivative['audio_path'] if derivative else root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
         # Keep a clean original-audio social master BEFORE YouTube's subscribe
         # treatment. Meta delivery must never remove/replace the song merely
         # because a YouTube CTA needs different platform packaging.
@@ -382,6 +422,7 @@ def main():
         from .subscribe_cta import apply_original_short
         apply_original_short(root,dest,seconds=duration)
         write(dest.with_suffix('.edge.json'),{'source_sha256':digest(music),'start':start,'end':end,'duration':duration,'last_measured_release':last_release,'tail':tail,'audio_filter':af,'rendered_sha256':digest(dest),'phonetic_boundary_certified':False,'owner_cadence_exception':short.get('audio_opening_gate',{}).get('status')})
+        short.pop('_render_edit',None)
         outputs.append(dest)
     reports=[]
     for p in outputs:

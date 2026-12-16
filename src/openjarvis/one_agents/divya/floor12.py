@@ -174,7 +174,10 @@ def _run_local(job):
             from .short_layout import proof
             result=proof(root,payload)
         elif action=='adopt_caption_candidate':
-            from .caption_candidate import adopt
+            if payload.get('candidate_type')=='raw_word_unions':
+                from .caption_raw_candidate import adopt
+            else:
+                from .caption_candidate import adopt
             result=adopt(root,payload)
         elif action=='hanuman_production_assets':
             from .hanuman_production import prepare
