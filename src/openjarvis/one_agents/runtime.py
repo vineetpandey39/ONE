@@ -12059,6 +12059,9 @@ def _yatra_capture_semantic_verdict(normalized: str, *, required_any: Any = (),
         # Punctuation is not evidence; the surrounding words are.  Normalize
         # it without weakening the required wording or accepting partial words.
         decomposed = unicodedata.normalize("NFKD", str(value or "")).casefold()
+        # OCR may omit diacritics or read Turkish dotless i as ASCII i.
+        decomposed = "".join(char for char in decomposed if not unicodedata.combining(char))
+        decomposed = decomposed.replace("\u0131", "i")
         return " ".join(re.sub(r"[^\w]+", " ", decomposed, flags=re.UNICODE).split())
 
     normalized = semantic_text(normalized)

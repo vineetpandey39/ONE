@@ -78,7 +78,7 @@ def run(root,payload):
    module._json('https://www.googleapis.com/youtube/v3/videos?part=status',headers=auth,method='PUT',data={'id':vid,'status':mutable})
    item,expected,actual,auth,caption=_inspect(root,module,access,scopes,channel,'public');privacy='public'
   if privacy!='public' or not state.get('publish_intent_utc'):raise Blocked('No verified long-only public publication')
-  state.update(status='PUBLISHED_LONG_PUBLIC',items=[{'id':'long','video_id':vid,'visibility':'public','master_sha256':item['master_sha256'],'channel_id':CHANNEL}],remote_thumbnail_sha256=remote_sha,hindi_caption_serving=True,independent_phonetic_certification=False,checked_at_utc=datetime.now(timezone.utc).isoformat(),url='https://youtu.be/'+vid);write(receipt,state)
+  state.update(status='PUBLISHED_LONG_PUBLIC',published=True,uploaded=True,items=[{'id':'long','video_id':vid,'visibility':'public','master_sha256':item['master_sha256'],'channel_id':CHANNEL}],remote_thumbnail_sha256=remote_sha,hindi_caption_serving=True,independent_phonetic_certification=False,checked_at_utc=datetime.now(timezone.utc).isoformat(),url='https://youtu.be/'+vid);write(receipt,state)
   if phase=='verify_public':
    result=verify(root,expected_privacy='public',output_role='long');write(root/'publishing/long-only-delivery-receipt.json',{**state,'remote_readback_status':result['status'],'shorts_uploaded':False,'shorts_published':False});return result
   return state

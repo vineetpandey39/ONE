@@ -284,7 +284,7 @@ def _run_local(job):
                 if not p.is_relative_to(root) or digest(p)!=item['sha256'] or item['full_decode']!='PASS':
                     raise Blocked('Render missing, changed, outside mission, or QA failed')
             result={'status':'REVIEW_READY','files':[i['path'] for i in qa['outputs']], 'pronunciation_review':qa.get('listening_review'),'qa':str(root/'edit/unbranded/qa.json')}
-        did_publish=bool(result.get('published')) if action=='meta_crosspost_daily' else False
+        did_publish=bool(result.get('published')) if action in {'meta_crosspost_daily','long_publish'} else False
         result.setdefault('cost_usd',0)
         result.setdefault('additional_music_credits',0)
         result.update(agent=agent.upper(),brand=BRAND,channel_id=CHANNEL,published=did_publish)
