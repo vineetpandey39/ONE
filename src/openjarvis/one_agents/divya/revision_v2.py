@@ -21,7 +21,9 @@ class Revision(Motion):
     def _portrait_visual(self,t):
         cut=getattr(self,'active_short',None)
         if not self._portrait_follow_active or not cut or not cut.get('portrait_visuals'):return None
-        if cut.get('_render_edit'):
+        explicit=getattr(self._portrait_local,'output_offset',None)
+        if explicit is not None:offset=explicit
+        elif cut.get('_render_edit'):
             from .short_audio_edit import forward
             offset=forward(t,cut['_render_edit'])
         else:offset=t-cut['start']
@@ -238,11 +240,13 @@ class Revision(Motion):
         return frame
 
     def portrait(self,t,output_offset=None):
+        self._portrait_local.output_offset=output_offset
         self._portrait_follow_active=True
         try:
             frame=self.frame(t,False)
         finally:
             self._portrait_follow_active=False
+            self._portrait_local.output_offset=None
         frame=cv2.resize(frame,(1080,1920),interpolation=cv2.INTER_LANCZOS4)
         # Shaped glyphs float over artwork, above app controls, without a black panel.
         current=next((c for c in self.cues if c['start']<=t<c['end']),None)
@@ -348,6 +352,9 @@ def main():
             raise Blocked('Vocal-first plan is stale')
         from .short_opening import evidence,gate,VERSION
         if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
+        if plan.get('local_derivative_sources'):
+            from .short_render_source import require_admission
+            require_admission(root,plan)
         ev=None if plan.get('local_derivative_sources') else evidence(root,music,motion.cues)
         validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'))
         for cut in plan['shorts']:

@@ -14,6 +14,8 @@ def verify(root,cut):
     if edit['source_sha256']!=digest(source) or edit['raw_transcript_sha256']!=digest(rawpath) or edit['canonical_cues_sha256']!=digest(cuepath) or edit['lyrics_sha256']!=fingerprint(read(root/'mission.json')['lyrics']):raise Blocked('Local Short source evidence changed')
     if edit['output_sha256']!=digest(audio) or cut.get('audio_edit_map_sha256')!=digest(mp):raise Blocked('Local Short derivative changed')
     if not 1<=edit['tempo']<=1.18:raise Blocked('Local Short tempo exceeds technical authorization')
+    for row in cut.get('portrait_visuals',[]):
+        if row.get('image_sha256')!=digest(artifact(root,row['image'])):raise Blocked('Portrait source changed')
     canonical=read(cuepath);indices=edit['authored_line_indices'];sections=read(root/'mission.json')['sections'];boundaries=[];cursor=0
     for section in sections:
         boundaries.append(list(range(cursor,cursor+len(section['lines']))));cursor+=len(section['lines'])
@@ -61,12 +63,14 @@ def source_time(offset,edit):
     return inverse(min(max(0,float(offset)),edit['spans'][-1]['output_end']),edit)
 
 def prepare(root,payload):
-    from .render import cards_module
+    from .render import cards_module,_probe
     from .shorts_policy import validate_pair_sections,validate_cut,validate_retention_hooks
     from .core import fingerprint
     from .revision_v2 import Revision
     import cv2
     root=Path(root)
+    from .release_quality import require_no_hold
+    require_no_hold(root)
     if payload.get('technical_derivatives_authorized') is not True:raise Blocked('Explicit local derivative technical authorization required')
     if payload.get('source_sha256')!=digest(selected_music(root)):raise Blocked('Local derivative authorization source changed')
     hooks=read(root/'review-package/original-ganesh-bhajan/ares-cut-hooks.json')['shorts']
@@ -80,7 +84,7 @@ def prepare(root,payload):
         cut['portrait_visuals']=[{'image':'images-ganesh-v1/'+file,'image_sha256':digest(root/'images-ganesh-v1'/file),'start_offset':a,'end_offset':b} for file,a,b in zip(pictures,starts,ends)]
         for row in cut['portrait_visuals']:
             if row['image'] not in [s['image'] for s in read(root/'mission.json')['scenes']]:raise Blocked('Unapproved portrait source')
-        v=verify(root,cut);validate_cut(cut,canonical,beatmap['beats'],float(read(root/'runtime/music-request.json').get('duration_seconds',223.52)))
+        v=verify(root,cut);validate_cut(cut,canonical,beatmap['beats'],float(_probe(selected_music(root))['format']['duration']))
         validate_retention_hooks(cut);cut['audio_opening_gate']={'allowed':True,'status':'SOURCE_BOUND_LOCAL_DERIVATIVE_'+VERSION,'opening':v['opening'],'transport_evidence_sha256':v['transport_evidence_sha256'],'caption_mapping_sha256':v['caption_mapping_sha256'],'raw_source_alone_v3_pass_claimed':False,'new_owner_derivative_listening_claim':False}
         cut['qa']={'policy':VERSION,'status':'LOCAL_DERIVATIVE_OPENING_ELIGIBLE','human_pronunciation_review':'OWNER_APPROVED_ORIGINAL_ONLY','motion_review':'PENDING_ENCODED_PROOFS','source_audio_changed_for_long':False}
         shorts.append(cut);evidence_rows.append(cut['audio_opening_gate'])
@@ -105,3 +109,10 @@ def prepare(root,payload):
             p=out/f'{cut["id"]}-{offset:.3f}.jpg';cv2.imwrite(str(p),motion.portrait(source_time(offset,v['edit']),output_offset=offset));proofs.append({'short':cut['id'],'output_offset':offset,'source_time':source_time(offset,v['edit']),'path':str(p),'sha256':digest(p)})
     receipt={'status':'TWO_SOURCE_BOUND_LOCAL_SHORT_DERIVATIVES_READY','plan_sha256':digest(root/'edit/v2/vocals-first-plan.json'),'cue_sha256':digest(root/'lyrics-cues.json'),'source_sha256':digest(selected_music(root)),'opening_evidence':evidence_rows,'proofs':proofs,'global_policy_unchanged':True,'long_audio_unchanged':True,'owner_derivative_listening_claim':False,'uploaded':False,'published':False}
     write(root/'qa/derived-short-render-admission.json',receipt);return receipt
+
+
+def require_admission(root,plan):
+    root=Path(root);receipt=read(root/'qa/derived-short-render-admission.json')
+    if receipt.get('plan_sha256')!=digest(root/'edit/v2/vocals-first-plan.json') or receipt.get('source_sha256')!=digest(selected_music(root)):
+        raise Blocked('Local Short visual/source admission is stale')
+    for cut in plan['shorts']:verify(root,cut)
