@@ -121,6 +121,14 @@ def _probe_created_audio(page,root,urls,timeout_seconds=240):
                             playback_durations[url]=ready['duration']
                         write(root/f"runtime/suno-playback-proof-{urlsplit(url).path.rsplit('/',1)[-1]}.json",observation)
                 observation['playable_duration']=playback_durations.get(url)
+                if url not in playback_durations:
+                    from .suno_player_clock import rendered_duration
+                    duration,player_rows=rendered_duration(page,url)
+                    observation['rendered_player_clock']=player_rows
+                    if duration is not None:
+                        playback_durations[url]=duration
+                        observation['playable_duration']=duration
+                        observation['duration_evidence']='exact_song_visible_full_playbar_clock; not decoded media proof'
                 if observation['download_enabled'] and url in playback_durations:
                     ready_takes[url]=playback_durations[url]
             except Exception as exc:
