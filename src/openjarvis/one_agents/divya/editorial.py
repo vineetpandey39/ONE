@@ -108,7 +108,7 @@ def prepare(root, draft=False, long_only=False):
     write(root/'edit/v2/editorial-profile.json',profile)
     write(root/'edit/v2/caption-cues.json',cs)
     result=_short_plan_for_role(root,long_only)
-    hook_texts={hook['text'] for short in result['shorts'] for hook in short['hook_overlays']}
+    hook_texts={line for short in result['shorts'] for hook in short['hook_overlays'] for line in hook['text'].splitlines()}
     atlas=[]
     with cards_module(config).CardRenderer() as r:
         p=r.page

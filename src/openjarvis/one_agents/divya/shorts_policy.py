@@ -49,7 +49,7 @@ def validate_retention_hooks(cut):
         text=str(hook.get('text') or '').strip()
         if (float(hook.get('start_offset',-1)),float(hook.get('end_offset',-1)))!=(start,end):
             raise Blocked('Retention hooks must cover the first ten seconds without a gap')
-        if not 6<=len(text)<=32 or 'PART ' in text.upper():
+        if not 6<=len(text)<=100 or any(len(line)>30 for line in text.splitlines()) or 'PART ' in text.upper():
             raise Blocked('Retention hook copy is missing, too long, or uses a PART label')
     return hooks
 
@@ -252,6 +252,8 @@ def plan(root, *, preview=False):
     else:
         try:shorts=select_cuts(cues,beatmap['beats'],duration,sections=mission.get('sections'),opening_evidence=ev,pcm=pcm,diagnostics=diagnostics)
         except Blocked as exc:return _review(root,beatmap,ev,diagnostics,preview,str(exc))
+    from .devotional_hooks import resolve
+    for cut in shorts:cut['hook_overlays']=resolve(root,cut,cues)
     try:validate_pair_sections(shorts,cues,mission.get('sections'))
     except Blocked as exc:return _review(root,beatmap,ev,diagnostics,preview,str(exc))
     result={**beatmap,'shorts':shorts,'shorts_policy':POLICY,'cue_sha256':digest(root/'edit/v2/caption-cues.json')}

@@ -36,6 +36,8 @@ class Revision(Motion):
     def __init__(self,root,brand_label='D I V Y A'):
         self.brand_label=brand_label
         self._portrait_local=threading.local()
+        self.hook_root=root
+        self._emotion_hooks={}
         self.mission=read(root/'mission.json')
         treatments=('petals','rays','mist','stars','flame','rays','petals','mist')
         for index,scene in enumerate(self.mission['scenes']):
@@ -267,12 +269,20 @@ class Revision(Motion):
             if hook:
                 edge=min(offset-float(hook['start_offset']),float(hook['end_offset'])-offset)
                 opacity=min(1.0,max(0.0,edge*5.0))
-                # A lower-middle glass panel preserves the deity face and keeps
-                # the first ten seconds legible on the Shorts action-button UI.
-                panel=frame[1050:1275,40:1040]
-                panel[:]=(panel*(1-.62*opacity)).astype(np.uint8)
-                cv2.rectangle(frame,(40,1050),(1040,1275),(70,195,246),3,cv2.LINE_AA)
-                self.paste_text(frame,hook['text'],1065,1000,opacity)
+                from .devotional_hooks import resolve
+                from .devotional_hooks import binding
+                key=binding(short,self.cues)
+                if key not in self._emotion_hooks:self._emotion_hooks[key]=resolve(self.hook_root,short,self.cues)
+                hooks=self._emotion_hooks[key]
+                hook=next(h for h in hooks if h['start_offset']<=offset<h['end_offset'])
+                # Reserve a physical top lane: fit the complete artwork beneath it.
+                # This protects every moving crown/face rather than guessing a mask.
+                original=frame.copy()
+                frame=cv2.GaussianBlur(original,(0,0),45)
+                hero=cv2.resize(original,(878,1560),interpolation=cv2.INTER_LANCZOS4)
+                frame[360:1920,101:979]=hero
+                for line_number,line in enumerate(hook['text'].splitlines()):
+                    self.paste_text(frame,line,125+line_number*75,960,1.0)
         return frame
 
 def frame_sequence(fn,start,count):

@@ -84,6 +84,8 @@ def prepare(root,payload):
         cut['portrait_visuals']=[{'image':'images-ganesh-v1/'+file,'image_sha256':digest(root/'images-ganesh-v1'/file),'start_offset':a,'end_offset':b} for file,a,b in zip(pictures,starts,ends)]
         for row in cut['portrait_visuals']:
             if row['image'] not in [s['image'] for s in read(root/'mission.json')['scenes']]:raise Blocked('Unapproved portrait source')
+        from .devotional_hooks import resolve
+        cut['hook_overlays']=resolve(root,cut,canonical)
         v=verify(root,cut);validate_cut(cut,canonical,beatmap['beats'],float(_probe(selected_music(root))['format']['duration']))
         validate_retention_hooks(cut);cut['audio_opening_gate']={'allowed':True,'status':'SOURCE_BOUND_LOCAL_DERIVATIVE_'+VERSION,'opening':v['opening'],'transport_evidence_sha256':v['transport_evidence_sha256'],'caption_mapping_sha256':v['caption_mapping_sha256'],'raw_source_alone_v3_pass_claimed':False,'new_owner_derivative_listening_claim':False}
         cut['qa']={'policy':VERSION,'status':'LOCAL_DERIVATIVE_OPENING_ELIGIBLE','human_pronunciation_review':'OWNER_APPROVED_ORIGINAL_ONLY','motion_review':'PENDING_ENCODED_PROOFS','source_audio_changed_for_long':False}
@@ -95,7 +97,7 @@ def prepare(root,payload):
     atlas_path=root/'edit/v2/caption-atlas.json';atlas=read(atlas_path);texts={x['text'] for x in atlas}
     with cards_module(read(root/'config.json')).CardRenderer() as renderer:
         p=renderer.page;p.set_content('<html lang="hi"><meta charset="utf-8"><style>html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;align-items:center;justify-content:center;font:800 92px/1.7 "Nirmala UI";color:#fff3d6;white-space:nowrap}</style><div id="tile"></div></html>')
-        for hook in [h for c in shorts for h in c['hook_overlays']]:
+        for hook in [{'text':line} for c in shorts for h in c['hook_overlays'] for line in h['text'].splitlines()]:
             text=hook['text']
             if text in texts:continue
             p.locator('#tile').evaluate('(el,text)=>el.textContent=text',text);p.evaluate('document.fonts.ready')

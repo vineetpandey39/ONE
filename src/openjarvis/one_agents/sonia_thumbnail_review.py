@@ -4,14 +4,14 @@ Pixel legibility is not story quality. Review the actual candidate pixels beside
 the approved portrait; never infer visual success from its prompt or filename.
 """
 from __future__ import annotations
-import base64,hashlib,io,json,urllib.request
+import base64,hashlib,io,json,re,urllib.request
 from pathlib import Path
 from PIL import Image,ImageOps
 from openjarvis.one_agents import local_llm
 
-VERSION='sonia-pixel-story-review-v1'
+VERSION='sonia-pixel-story-review-v2-single-candidate'
 SYSTEM='''Review actual YouTube thumbnail pixels, not the intention of the brief.
-Image 1 is Sonia's approved identity reference. Remaining images are candidates in order.
+Image 1 is Sonia's approved identity reference. ONLY the LAST image is the ONE candidate.
 Require a large visible story action, choice or consequence grounded in the brief.
 A neutral host holding a generic map against a tourism postcard is NOT a depicted stay-area choice.
 Do not mistake readable text, saturated colours or a declared gesture for executed storytelling.
@@ -19,7 +19,11 @@ Reject dominant boxed text panels, obviously distorted facial/head-neck-body ana
 Natural reference facial anatomy and full hair must survive; do not demand exaggerated facial distortion.
 Do not invent facts or rate predicted CTR. Return JSON only: {"candidates":[{"id":1,
 "clear_story":true,"generic_postcard":false,"identity_issue":false,"boxed_panel":false,
-"story_score":4,"observed_story":"concrete objects/action actually visible","reason":"short evidence"}]}.
+"story_score":4,"observed_story":"concrete objects/action actually visible",
+"visible_text":"transcribe the prominent hook exactly","choice_options":["actual visible option one","actual visible option two"],
+"generic_map_prop":false,"reason":"short evidence"}]}.
+Use choice_options=[] when there are not two distinct visibly depicted alternatives. Holding a single folded
+map is NOT two hotel choices. A generic map prop is true for an unfolded map without depicted alternative options.
 story_score is 0-5. Missing or uncertain observations must not be marked true as a default.'''
 
 def digest(path):
@@ -47,23 +51,45 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
     rows=[r for r in candidates if r.get('ok') and r.get('source')!='local_fallback' and Path(str(r.get('path') or '')).is_file()]
     if not rows:return {}
     evidence={str(r['path']):{'policy':VERSION,'image_sha256':digest(r['path']),
-              'reference_sha256':digest(reference),'status':'unavailable','eligible':False} for r in rows}
-    payload={'title':title,'approved_visual':visual,'candidates':[{'id':i,'hook':r.get('text'),'requested_visual':r.get('story_visual') or visual} for i,r in enumerate(rows,1)]}
-    try:
-        response,model=(request or ask)(payload,[_image(reference)]+[_image(r['path']) for r in rows])
-        answers=response.get('candidates',[])
-        for i,row in enumerate(rows,1):
-            matches=[answer for answer in answers if answer.get('id')==i]
-            if len(matches)!=1:continue
-            answer=matches[0];score=answer.get('story_score')
+              'reference_sha256':digest(reference),
+              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual')],ensure_ascii=False).encode()).hexdigest(),
+              'status':'unavailable','eligible':False} for r in rows}
+    pending=[]
+    for row in rows:
+        path=Path(row['path']);expected=evidence[str(path)]
+        try:
+            cached=json.loads(path.with_suffix(path.suffix+'.story-review.json').read_text(encoding='utf-8'))
+            if cached.get('status')=='reviewed' and all(cached.get(k)==expected[k] for k in ['policy','image_sha256','reference_sha256','contract_sha256']):
+                evidence[str(path)]=cached;continue
+        except (OSError,ValueError):pass
+        pending.append(row)
+    rows=pending
+    if not rows:return evidence
+    for row in rows:
+        # Isolate candidates. A multi-candidate vision request leaked the new
+        # design's hotel keys into its description of the old postcard image.
+        payload={'title':title,'candidate_id':1,'requires_visible_choice':bool(re.search(r'choose|choice|versus|\bvs\b|two .*options|stay here',visual+' '+str(row.get('text') or ''),re.I)),
+                 'instruction':'Describe only the last image. Transcribe its actual text and objects before judging; do not infer objects from the topic.'}
+        try:
+            response,model=(request or ask)(payload,[_image(reference),_image(row['path'])])
+            answers=response.get('candidates',[])
+            if len(answers)!=1:continue
+            answer=answers[0];score=answer.get('story_score')
             valid=(isinstance(score,(int,float)) and not isinstance(score,bool) and 0<=score<=5
                    and isinstance(answer.get('observed_story'),str) and bool(answer['observed_story'].strip())
                    and all(type(answer.get(key)) is bool for key in ['clear_story','generic_postcard','identity_issue','boxed_panel']))
-            eligible=(valid and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)
+            options=answer.get('choice_options')
+            choice_ok=(not payload['requires_visible_choice'] or
+                isinstance(options,list) and len({str(x).strip().casefold() for x in options if str(x).strip()})>=2
+                and answer.get('generic_map_prop') is False)
+            from openjarvis.one_agents.sonia_thumbnail_bible import hook_matches_story
+            hook_ok=hook_matches_story(str(row.get('text') or ''),str(row.get('story_visual') or ''))
+            eligible=(valid and choice_ok and hook_ok and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)
             evidence[str(row['path'])].update(status='reviewed' if valid else 'incomplete',model=model,
-                eligible=bool(eligible),story_score=score if valid else 0,observations=answer)
-    except Exception as exc:
-        for item in evidence.values():item['error']=f'{type(exc).__name__}: {str(exc)[:240]}'
+                eligible=bool(eligible),story_score=score if valid else 0,observations=answer,
+                choice_contract_passed=bool(choice_ok),hook_contract_passed=bool(hook_ok))
+        except Exception as exc:
+            evidence[str(row['path'])]['error']=f'{type(exc).__name__}: {str(exc)[:240]}'
     # Cached evidence is reusable only for these exact candidate/reference bytes.
     for row in rows:
         path=Path(row['path']);path.with_suffix(path.suffix+'.story-review.json').write_text(json.dumps(evidence[str(path)],ensure_ascii=False,indent=2),encoding='utf-8')
