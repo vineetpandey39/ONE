@@ -51,7 +51,13 @@ def shot_plan(scenes,beats,duration):
         return shots
     return [{'start':a,'end':b,'image':scenes[i%len(scenes)]['image']} for i,(a,b) in enumerate(zip(bounds,bounds[1:]))]
 
-def prepare(root, draft=False):
+def _short_plan_for_role(root,long_only=False):
+    if long_only:return {'shorts':[],'files':[]}
+    from .shorts_policy import plan
+    return plan(root)
+
+
+def prepare(root, draft=False, long_only=False):
     from .release_quality import require_no_hold
     require_no_hold(root)
     from .render import _probe,cards_module
@@ -98,11 +104,10 @@ def prepare(root, draft=False):
     if len(set(images))<minimum:raise Blocked(f'{minimum} distinct image hashes required, not duplicate files')
     profile={'duration':duration,'review_status':'DRAFT_UNREVIEWED' if draft else 'REVIEWED','title':m['display_title'],'shots':shot_plan(m['scenes'],beatmap['beats'],duration),
              'audio_sha256':digest(audio),'image_sha256':images,
-             'camera_modes':[s.get('camera_mode','motion') for s in m['scenes']]}
+             'camera_modes':[s.get('camera_mode','motion') for s in m['scenes']],'output_role':'long_only' if long_only else 'all'}
     write(root/'edit/v2/editorial-profile.json',profile)
     write(root/'edit/v2/caption-cues.json',cs)
-    from .shorts_policy import plan
-    result=plan(root)
+    result=_short_plan_for_role(root,long_only)
     hook_texts={hook['text'] for short in result['shorts'] for hook in short['hook_overlays']}
     atlas=[]
     with cards_module(config).CardRenderer() as r:

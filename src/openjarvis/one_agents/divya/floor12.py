@@ -131,7 +131,7 @@ def _run_local(job):
             result=(visual_package if action=='original_shiva_visual_package' else marker_package)(root,payload)
         elif action=='prepare_production_review':
             from .production_review import prepare
-            result=prepare(root)
+            result=prepare(root,long_only=payload.get('long_only') is True)
         elif action in {'premium_visual_brief','approve_premium_reference','repair_premium_scene','repair_premium_thumbnail','premium_overlay_plan','repair_premium_scene_skin','repair_premium_scene_pose'}:
             from .premium_visuals import prepare,approve_reference,revise_scene_frame,revise_thumbnail_skin,apply_overlay_plan,revise_scene_skin,revise_scene_pose
             result={'premium_visual_brief':prepare,'approve_premium_reference':approve_reference,'repair_premium_scene':revise_scene_frame,'repair_premium_thumbnail':revise_thumbnail_skin,'premium_overlay_plan':apply_overlay_plan,'repair_premium_scene_skin':revise_scene_skin,'repair_premium_scene_pose':revise_scene_pose}[action](root,payload)
@@ -251,6 +251,7 @@ def _run_local(job):
         elif action in {'proof','render','reframe_shorts','render_review'}:
             cmd=[sys.executable,'-m','openjarvis.one_agents.divya.revision_v2','--root',str(root),'--unbranded']
             if action=='proof':cmd.append('--proof')
+            if payload.get('long_only') is True:cmd.append('--long-only')
             if action=='render_review':cmd.append('--review-export')
             if action=='reframe_shorts':cmd.append('--shorts-only')
             if action=='reframe_shorts' and payload.get('short_id') in {'short-01','short-02'}:
@@ -425,7 +426,7 @@ def head_job(job,enqueue):
     from .pilot_stop import owner_pause
     pause=owner_pause(payload['root'],action)
     if pause:return pause
-    if action in {'shorts_plan','prepare_edit','prepare_draft','render','render_review','reframe_shorts','finish_pipeline'}:
+    if action in {'shorts_plan','prepare_edit','prepare_draft','render','render_review','reframe_shorts','finish_pipeline'} and payload.get('long_only') is not True:
         from .shorts_policy import active_review
         hold=active_review(Path(payload['root']))
         if hold:return {**hold,'_blocked':True,'blocked_reason':'Unchanged-source Short opening review hold; owner/source decision required','handed_to':None}

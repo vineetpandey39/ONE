@@ -92,7 +92,7 @@ def prepare_thumbnail_revision(root,payload):
         'complete_lyrical_sections':True})
     return {'status':'READY_FOR_NEW_THUMBNAIL_ART','art':brief['art'],'new_provider_requests':0}
 
-def prepare(root):
+def prepare(root,long_only=False):
     from .editorial import prepare as editorial
     from .scene_overlays import spec,scene_context
     from .suno_music import _probe_utf8
@@ -128,7 +128,7 @@ def prepare(root):
     if not beatpath.is_file() or read(beatpath).get('source_sha256')!=digest(selected_music(root)):
         from .audio_prepare import _analysis_audio,beat_map
         beat_map(root,_analysis_audio(root))
-    result=editorial(root,draft=True)
+    result=editorial(root,draft=True,long_only=long_only)
     return {**result,'overlay_scene_count':len(overlays),'public_release_allowed':False}
 
 

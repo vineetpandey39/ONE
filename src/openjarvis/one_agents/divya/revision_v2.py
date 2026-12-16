@@ -274,7 +274,7 @@ def encode_frames(target,width,height,frames,seconds,log):
 
 def main():
     cv2.setNumThreads(1)
-    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');args=ap.parse_args()
     root=args.root.resolve()
     from .release_quality import require_no_hold
     require_no_hold(root)
@@ -306,19 +306,23 @@ def main():
     from .shorts_policy import validate_cut, validate_retention_hooks, validate_pair_sections
     from .core import Blocked
     plan_path=root/'edit/v2/vocals-first-plan.json'
-    if not plan_path.exists():raise Blocked('RAAG shorts_plan required before rendering')
-    plan=read(plan_path)
-    if plan.get('source_sha256')!=digest(music) or plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
-        raise Blocked('Vocal-first plan is stale')
-    from .short_opening import evidence,gate,VERSION
-    if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
-    ev=evidence(root,music,motion.cues)
-    validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'))
-    for cut in plan['shorts']:
-        if not gate(root,cut,motion.cues,ev)['allowed']:raise Blocked('Short audio opening no longer eligible')
-        validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
-        validate_retention_hooks(cut)
-    beatmap=plan
+    if args.long_only:
+        plan={**beatmap,'shorts':[]}
+        beatmap=plan
+    else:
+        if not plan_path.exists():raise Blocked('RAAG shorts_plan required before rendering')
+        plan=read(plan_path)
+        if plan.get('source_sha256')!=digest(music) or plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
+            raise Blocked('Vocal-first plan is stale')
+        from .short_opening import evidence,gate,VERSION
+        if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
+        ev=evidence(root,music,motion.cues)
+        validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'))
+        for cut in plan['shorts']:
+            if not gate(root,cut,motion.cues,ev)['allowed']:raise Blocked('Short audio opening no longer eligible')
+            validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
+            validate_retention_hooks(cut)
+        beatmap=plan
     signature=fingerprint({'word_marker':motion.word_marker,'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
     chunks=out/'chunks';chunks.mkdir(exist_ok=True);paths=[]
     for start in ([] if args.shorts_only else range(0,math.ceil(motion.duration),15)):
@@ -398,7 +402,7 @@ def main():
     approval_path=root/'reviews/user-pronunciation-approval.json'
     approval=read(approval_path) if approval_path.exists() else {}
     listening_review='USER_APPROVED' if approval.get('approved') and approval.get('audio_sha256')==beatmap.get('source_sha256') else 'PENDING'
-    write(out/'qa.json',{'outputs':reports,'shorts_plan_sha256':digest(plan_path),'short_layout_override_sha256':digest(root/'reviews/short-layout-overrides.json') if (root/'reviews/short-layout-overrides.json').exists() else None,'caption_renderer':'Chromium complex-script shaping','portrait_policy':'deity-follow-v1','distinct_images':len(motion.bank),'shots':len(motion.order),'shorts':beatmap['shorts'],'listening_review':listening_review,'listening_review_receipt':str(approval_path.relative_to(root)) if listening_review=='USER_APPROVED' else None,'review_export':args.review_export,'public_release_allowed':False,'published':False,'additional_music_credits':0})
+    write(out/('long-only-qa.json' if args.long_only else 'qa.json'),{'output_role':'long_only' if args.long_only else 'all','all_three_ready':False if args.long_only else len(reports)==3,'outputs':reports,'shorts_plan_sha256':None if args.long_only else digest(plan_path),'short_layout_override_sha256':digest(root/'reviews/short-layout-overrides.json') if (root/'reviews/short-layout-overrides.json').exists() else None,'caption_renderer':'Chromium complex-script shaping','portrait_policy':'deity-follow-v1','distinct_images':len(motion.bank),'shots':len(motion.order),'shorts':beatmap['shorts'],'listening_review':listening_review,'listening_review_receipt':str(approval_path.relative_to(root)) if listening_review=='USER_APPROVED' else None,'review_export':args.review_export,'public_release_allowed':False,'published':False,'additional_music_credits':0})
     print('V2 exports complete',flush=True)
 
 if __name__=='__main__':main()
