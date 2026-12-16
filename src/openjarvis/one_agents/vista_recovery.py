@@ -6,6 +6,39 @@ from pathlib import Path
 from . import footage_geography, helios_repair_coordination
 
 
+def resume_watchdog_job(job_id: str, spec_sha256: str):
+    """Reserve an exact-task successor for a timed-out, partially acquired Short."""
+    from . import runtime
+
+    previous = runtime.get_job(job_id)
+    if (not previous or previous["agent_id"] != "vista" or previous["mode"] != "execute"
+            or previous["status"] != "failed" or previous["external_job"] != f"vista:{job_id}"
+            or previous["external_kind"] != "vista_checkpoint"
+            or not previous["error"].startswith("Job exceeded watchdog timeout of ")):
+        raise ValueError("Expected a timed-out VISTA checkpoint")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now = datetime.now(ist)
+    if datetime.fromisoformat(previous["created_at"]).astimezone(ist).date() != now.date():
+        raise ValueError("VISTA watchdog recovery requires today's IST job")
+    task = json.loads(previous["task"])
+    if not runtime._job_fired_by_trigger(f"daily-vista-short-{task['slot']}", task["origin_job"]):
+        raise ValueError("VISTA checkpoint has no authentic standing trigger receipt")
+    runner = runtime._load_vista_runner()
+    with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
+        if any(row["status"] in {"queued", "reserved", "running"}
+               for row in runtime.list_agent_jobs("vista", 100)):
+            raise ValueError("VISTA already has an active job")
+        run = runner.partial_acquisition_run(task["production_spec"], now.strftime("%Y%m%d"))
+        if run is None or footage_geography.sha(run / "spec.json") != spec_sha256:
+            raise ValueError("VISTA requires the checked partial acquisition checkpoint")
+        revision = f"watchdog-partial:{spec_sha256}"
+        with helios_repair_coordination.repair_dispatch(previous, revision):
+            return runtime.enqueue_job(
+                "vista", previous["task"], mode="execute", tier=previous["tier"], reserved=True,
+                dedupe_key=f"vista-watchdog-resume:{job_id}:{spec_sha256}",
+            )
+
+
 def resume_exhausted_topic(job_id: str, spec_sha256: str):
     """Recover a failed mixed-provider slot through HELIOS's original trigger."""
     from . import runtime
