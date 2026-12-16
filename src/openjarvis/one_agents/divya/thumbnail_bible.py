@@ -129,6 +129,30 @@ def story_directions(mission: dict[str, Any], brief: dict[str, Any]) -> list[dic
 
 def generation_prompt(mission: dict[str, Any], brief: dict[str, Any]) -> str:
     concepts = story_directions(mission, brief)
+    override=brief.get('composition_override')
+    if override is not None:
+        if not isinstance(override,dict):raise ValueError('Composition override must be an explicit mapping')
+        import math
+        def bounds(key):
+            value=override.get(key)
+            if not isinstance(value,(list,tuple)) or len(value)!=4 or any(not isinstance(x,(int,float)) or not math.isfinite(x) for x in value):raise ValueError('Finite normalized composition bounds required')
+            x0,y0,x1,y1=value
+            if not (0<=x0<x1<=1 and 0<=y0<y1<=1):raise ValueError('Composition bounds outside canvas')
+            return value
+        deity=bounds('deity_bounds');copy=bounds('copy_bounds')
+        if deity[0]<copy[2] and deity[2]>copy[0] and deity[1]<copy[3] and deity[3]>copy[1]:raise ValueError('Copy lane intersects deity bounds')
+        for key in ('palette','camera','story_action','copy_background','layout'):
+            if not str(override.get(key) or '').strip():raise ValueError('Complete explicit composition override required')
+        identity=str(mission.get('visual_consistency_bible') or '')
+        if _deity_key(mission)=='shiva':identity+=' All exposed Shiva skin, palms and fingertips stays cool blue.'
+        direction=IMAGE_DIRECTION.replace('sapphire, saffron and antique-gold',str(override['palette']))
+        return (direction+' CANONICAL IDENTITY: '+identity+' PRIMARY STORY MOMENT: '+concepts[0]['left_usp']+
+                '. EXPLICIT COMPOSITION OVERRIDE (authoritative canvas geometry, normalized x/y): deity-safe bounds '+str(deity)+
+                '; clean typography bounds '+str(copy)+'. Keep the complete face, crown and held attributes clear of that copy rectangle. '+
+                'Camera: '+str(override['camera'])+'. Story action: '+str(override['story_action'])+'. Layout: '+str(override['layout'])+
+                '. Copy background: '+str(override['copy_background'])+'. Palette: '+str(override['palette'])+
+                '. Supporting story action must remain outside the typography rectangle. This direction changes action and camera, not merely mirroring the previous image. '+
+                'Generate artwork only; no lettering, watermark, UI or fake metrics. Actual source anatomy and mobile composition require manual review.')
     if brief.get('composition_family')=='solar_chariot_action':
         if str(mission.get('deity','')).casefold()!='surya':raise ValueError('Solar chariot composition is for Surya only')
         return (IMAGE_DIRECTION+' PRIMARY STORY MOMENT: '+concepts[0]['left_usp']+'. '
