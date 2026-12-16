@@ -41,7 +41,7 @@ def image_prompt(*, title, destination, visual, expression, hook, layout, text_z
         'reference, full hair volume/length/texture and natural neck, shoulders and head-to-body proportions. '
         f'Expression direction: {expression}; do not distort identity to exaggerate emotion. '
         'Put the exaggeration in story scale, perspective and lighting, never her anatomy or factual claims. '
-        'The image must communicate the title\'s specific question at 160x90. No generic tourism postcard. '
+        'The image must communicate the title\'s specific question at 160x90. No generic tourism postcard or boxed title panel. For a stay-area choice, depict distinct stay options; merely holding a generic map is insufficient. '
         f'Reserve only the {text_side} {round(text_zone * 100)} percent for the exact later hook: {hook}. '
         'Keep the story action and Sonia outside that text lane. Do not render any lettering or numbers. '
         'Face lighting must be bright and natural without a halo or skin-tone change. Skin/acne finishing '
@@ -90,7 +90,7 @@ IMAGE_DIRECTION = (
     "colour, high subject-to-background contrast and strong depth. Stage the background first around one "
     "recognisable visual moment from the brief. Integrate the approved Sonia portrait as the single foreground "
     "human hero in the assigned host lane. Match key light, perspective and a clean rim light to the scene. "
-    "Keep her facial anatomy, original pose and expression. Put the exaggeration in visual scale, perspective "
+    "Keep her exact facial anatomy, hair and natural expression; allow the approved story action with natural body proportions. Put the exaggeration in visual scale, perspective "
     "and lighting. Keep the supporting story action large and recognisable at 160 x 90; use the destination "
     "as its setting. Build tension through a depicted action or visual contrast that the video actually covers. "
     "Never add calculators, price stickers, generic receipt overlays, currency montages, or emoji collages. "

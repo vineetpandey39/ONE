@@ -52,5 +52,5 @@ def prompt(value):
             "MrBeast story-first energy stays: one clear visual sentence, bold scale, depth and mobile readability. "
             "Black editorial is optional, never a universal template. Layout variation must obey the assigned "
             "text lane and format safe zones. Preserve Sonia's exact facial anatomy, age, hair volume and "
-            "head-neck-body proportions and the approved reference gesture. Never alter identity for novelty. "
+            "head-neck-body proportions. Use only the approved story gesture with natural hands; never freeze the reference pose when it contradicts that story action. Never alter identity for novelty. "
             "Keep natural acne cleanup and bright facial lighting in the existing finishing step.")

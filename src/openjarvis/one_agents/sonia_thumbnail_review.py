@@ -79,11 +79,17 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
                    and isinstance(answer.get('observed_story'),str) and bool(answer['observed_story'].strip())
                    and all(type(answer.get(key)) is bool for key in ['clear_story','generic_postcard','identity_issue','boxed_panel']))
             options=answer.get('choice_options')
+            caption=str(answer.get('observed_story') or '')
+            stay_choice=payload['requires_visible_choice'] and bool(re.search(r'hotel|stay|accommodation',title+' '+visual+' '+str(row.get('text') or ''),re.I))
+            held_map=(bool(re.search(r'hold\w*\b.{0,50}\bmap\b',caption,re.I))
+                      and not re.search(r'key|card',caption,re.I))
             choice_ok=(not payload['requires_visible_choice'] or
                 isinstance(options,list) and len({str(x).strip().casefold() for x in options if str(x).strip()})>=2
-                and answer.get('generic_map_prop') is False)
+                and answer.get('generic_map_prop') is False and not (stay_choice and held_map))
             from openjarvis.one_agents.sonia_thumbnail_bible import hook_matches_story
-            hook_ok=hook_matches_story(str(row.get('text') or ''),str(row.get('story_visual') or ''))
+            words=lambda value:set(re.findall(r'[^\W_]+',str(value).casefold()))
+            hook_ok=(hook_matches_story(str(row.get('text') or ''),str(row.get('story_visual') or ''))
+                     and bool(words(row.get('text'))) and words(row.get('text'))<=words(answer.get('visible_text') or ''))
             eligible=(valid and choice_ok and hook_ok and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)
             evidence[str(row['path'])].update(status='reviewed' if valid else 'incomplete',model=model,
                 eligible=bool(eligible),story_score=score if valid else 0,observations=answer,

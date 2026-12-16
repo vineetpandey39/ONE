@@ -43,6 +43,9 @@ def build_plan(root: Path, receipt: dict[str, Any], *, visibility: str = "privat
             continue
         if row.get("source") == "local_fallback":
             continue
+        if (receipt.get('creative_bible') == 'sonia-story-first-v3'
+                and (row.get('visual_review') or {}).get('eligible') is not True):
+            continue
         variants.append({
             "name": str(row.get("variant") or path.stem),
             "path": str(path.resolve()),

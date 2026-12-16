@@ -39,22 +39,22 @@ THUMBNAIL_STYLE_ALIASES = {
 
 EXPERIMENT_FORMATS = (
     {"name": "Single hero", "sonia_expression": "preserve the source portrait expression exactly",
-     "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
+     "posture": "natural posture for the approved story action; preserve head-neck-body proportions", "gesture": "only the approved story gesture, with natural anatomically correct hands",
      "composition": "one oversized story object in the protected centre lane; no decorative objects",
      "primary_colour": [255, 255, 255], "accent_colour": [255, 214, 0],
      "typography": "outline", "vertical_anchor": "adaptive"},
     {"name": "Visual contrast", "sonia_expression": "preserve the source portrait expression exactly",
-     "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
+     "posture": "natural posture for the approved story action; preserve head-neck-body proportions", "gesture": "only the approved story gesture, with natural anatomically correct hands",
      "composition": "one simple visual contrast using only truthful story elements; hero remains unobstructed",
      "primary_colour": [255, 255, 255], "accent_colour": [255, 64, 48],
      "typography": "outline", "vertical_anchor": "top"},
     {"name": "Clean curiosity", "sonia_expression": "preserve the source portrait expression exactly",
-     "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
+     "posture": "natural posture for the approved story action; preserve head-neck-body proportions", "gesture": "only the approved story gesture, with natural anatomically correct hands",
      "composition": "one curiosity object at large scale with a clean silhouette and no collage",
      "primary_colour": [255, 255, 255], "accent_colour": [178, 126, 255],
      "typography": "minimal", "vertical_anchor": "middle"},
     {"name": "Structured glow", "sonia_expression": "preserve the source portrait expression exactly",
-     "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
+     "posture": "natural posture for the approved story action; preserve head-neck-body proportions", "gesture": "only the approved story gesture, with natural anatomically correct hands",
      "composition": "one central structured proof with a clear progression; use a route only when the story itself is a route or itinerary",
      "primary_colour": [255, 255, 255], "accent_colour": [255, 214, 0],
      "typography": "outline", "vertical_anchor": "adaptive", "format_key": "structured_glow"},
@@ -698,7 +698,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
         prompt += ("\n\nVARIANT DIRECTION (mandatory): Composition: "
                    + str(variety["direction"])
                    + ". Sonia posture: " + str(variant.get("posture") or "close-up")
-                   + ". Gesture: " + str(variant.get("gesture") or "preserve only the visible source gesture")
+                   + ". Gesture: " + str(variant.get("gesture") or "only the approved story gesture, with natural anatomically correct hands")
                    + ". Creative variation belongs in the story object, depth, lighting, layout and typography."
                    + "\n\nCHATGPT IDENTITY CONTRACT (mandatory): Show Sonia naturally integrated into the destination "
                      "scene with no portrait card, frame, border, arch or split-screen container. Copy her facial "
