@@ -3,7 +3,7 @@
 import re
 
 
-VERSION = "sonia-story-first-v2"
+VERSION = "sonia-story-first-v3"
 BRAND = "sonia_travel_vlogs"
 
 _CALENDAR_OR_FILLER = set(('january february march april may june july august september october november '
@@ -17,9 +17,9 @@ def usable_hook(text: str) -> bool:
 
 def explicit_hook(concept: str) -> str:
     """Read the editor's own hook; never replace a story with its longest word."""
-    match = re.search(r'\b(?:bold\s+)?text:\s*["“]([^"”]{2,60})["”]', concept, re.I)
+    match = re.search(r'\b(?:bold\s+)?(?:text|hook):\s*["“]([^"”]{2,60})["”]', concept, re.I)
     if not match:
-        match = re.search(r'\b(?:bold\s+)?text:\s*([^\n.!?]{2,55}[!?])', concept, re.I)
+        match = re.search(r'\b(?:bold\s+)?(?:text|hook):\s*([^\n.!?]{2,55}[!?])', concept, re.I)
     return match.group(1).strip().upper() if match else ''
 
 
@@ -97,3 +97,13 @@ IMAGE_DIRECTION = (
     "Reserve the opposite-side hook lane for the compositor. No baked lettering, watermark or logo. "
     "At one-inch size the viewer should recognise Sonia and grasp the story moment in a glance."
 )
+
+
+def hook_matches_story(text, concept):
+    """An explicit story hook cannot silently become a topic/date label."""
+    expected=explicit_hook(concept)
+    normal=lambda value: ' '.join(re.findall(r"[^\W_]+",str(value).casefold()))
+    if expected and normal(text)!=normal(expected):return False
+    if re.search(r"\b(?:first\s+(?:trip|time)|travel\s+guide)\b",str(text),re.I):
+        return False
+    return usable_hook(text)

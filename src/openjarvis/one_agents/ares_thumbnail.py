@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from openjarvis.one_agents import sonia_thumbnail_bible, thumbnail_compose, thumbnail_retouch
+from openjarvis.one_agents.sonia_thumbnail_review import review_candidates as review_thumbnail_candidates
 
 PROCESS = "Sonia YATRA - Thumbnail"
 TERMINAL = {"Successful", "Failed", "Stopped", "Cancelled", "Faulted"}
@@ -46,7 +47,7 @@ EXPERIMENT_FORMATS = (
      "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
      "composition": "one simple visual contrast using only truthful story elements; hero remains unobstructed",
      "primary_colour": [255, 255, 255], "accent_colour": [255, 64, 48],
-     "typography": "panel", "vertical_anchor": "top"},
+     "typography": "outline", "vertical_anchor": "top"},
     {"name": "Clean curiosity", "sonia_expression": "preserve the source portrait expression exactly",
      "posture": "preserve the source portrait posture exactly", "gesture": "preserve only the visible source gesture",
      "composition": "one curiosity object at large scale with a clean silhouette and no collage",
@@ -507,7 +508,7 @@ def experiment_variants(thumb: dict[str, Any]) -> list[dict[str, Any]]:
         # meaning; calendar words must never win merely because they fit.
         candidates = [text] + [str(v.get('text') or '').strip() for v in supplied]
         fit = next(((candidate, zone, minimum)
-                    for candidate in candidates if sonia_thumbnail_bible.usable_hook(candidate)
+                    for candidate in candidates if sonia_thumbnail_bible.hook_matches_story(candidate, concept)
                     for zone, minimum in ((0.38, 96), (0.38, 84), (0.44, 96), (0.44, 84), (0.48, 84))
                     if thumbnail_compose.fits(candidate, text_zone=zone, min_font=minimum,
                                               typography=fmt['typography'], max_words=4)), None)
@@ -638,7 +639,8 @@ def score_thumbnail(path: Path, qc: dict[str, Any], variant: dict[str, Any], *, 
             "signals": {"mobile_legibility": round(legibility * 100), "safe_zone": round(safe * 100),
                         "export_quality": round(export * 100), "hook_contrast": round(contrast * 100),
                         "controlled_clutter": round(clutter * 100), "canvas_coverage": round(coverage * 100),
-                        "expression_gesture" if portrait else "visual_direction": round(expression * 100)}}
+                        "brief_expression_direction" if portrait else "visual_direction": round(expression * 100)},
+            "assessment_scope": "Text/export geometry only; not proof of depicted action, facial emotion, anatomy or CTR"}
 
 
 def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Path], variant_index: int = 0,
@@ -872,8 +874,21 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
     approved = valid_editorial_approval(root)
     if approved:
         return approved
+    # Review actual generated pixels; prompt labels and contrast scores do
+    # not establish story execution or preserved natural anatomy.
+    reference = root / 'thumbnail' / 'reference-sheet.jpg'
+    reviews = review_thumbnail_candidates(results, reference=reference,
+        title=pkg['recommended_title'],
+        visual=' '.join(str(v.get('left_usp') or '') for v in variants))
+    for row in results:
+        row['visual_review'] = reviews.get(str(row.get('path') or ''),
+            {'status': 'unavailable', 'eligible': False})
     eligible = [r for r in results if r.get("ok") and r.get("preupload_score")
-                and sonia_thumbnail_bible.usable_hook(str(r.get('text') or ''))]
+                and sonia_thumbnail_bible.hook_matches_story(str(r.get('text') or ''),str(r.get('story_visual') or ''))
+                and r['visual_review'].get('eligible') is True]
+    if eligible:
+        strongest = max(float(r['visual_review']['story_score']) for r in eligible)
+        eligible = [r for r in eligible if float(r['visual_review']['story_score']) == strongest]
     generated = [r for r in eligible if r.get("source") != "local_fallback"]
     # A local fallback is continuity insurance, not a creative winner. Its
     # simple geometry scored well on mechanical legibility while having no
@@ -905,7 +920,8 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
             stale.replace(stale.with_name("final.rejected.png"))
         receipt = {"ok": False, "stage": "experiment", "variants": results,
                    "layout": base_layout, "style": style,
-                   "portrait": str(portrait), "error": "none of the four thumbnail variants passed QC"}
+                   "portrait": str(portrait), "error": "No candidate passed image-based story QC; retain completed video and repair thumbnail only",
+                   "repair_scope": "thumbnail_only", "topic_rejection": False}
     else:
         winner = max(eligible, key=lambda r: r["preupload_score"]["score"])
         approved = valid_editorial_approval(root)
@@ -921,7 +937,8 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
                    "portrait": str(portrait),
                    "winner_score": winner["preupload_score"], "variants": results,
                    "variety": winner.get("variety") or {},
-                   "selection": "fresh recent direction, then highest transparent pre-upload score; actual CTR requires YouTube Test & Compare"}
+                   "visual_review": winner["visual_review"],
+                   "selection": "Actual-pixel story/anatomy review, then strongest story score, recent variety and mechanical legibility; actual CTR requires YouTube Test & Compare"}
         from openjarvis.one_agents import youtube_thumbnail_ab
         receipt["native_ab_test"] = youtube_thumbnail_ab.build_plan(
             root, receipt, visibility="private", content_format=str(pkg.get("content_format") or "long_form"))
