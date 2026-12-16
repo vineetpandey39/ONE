@@ -215,10 +215,14 @@ def reposition_long(root,payload):
     old=read(out/'subscribe-overlay-report.json')
     if payload.get('expected_master_sha256')!=digest(movie) or old['master_sha256']!=digest(movie):raise Blocked('Exact reviewed CTA master changed')
     if old['before_subscribe_sha256']!=digest(clean):raise Blocked('Clean pre-CTA source changed')
-    index=int(payload['placement_index']);y=int(payload['new_y'])
-    if index!=1 or y!=24:raise Blocked('This bounded correction only moves reviewed second CTA to y24')
-    shared=shared_overlay(root);placements=[dict(p) for p in old['placements']];placements[index]['y']=y
-    placements[index]['evidence']='Parent/Codex encoded-frame inspection: crown clearance; second card moved higher only'
+    index=int(payload['placement_index'])
+    if not 0<=index<len(old['placements']):raise Blocked('Invalid reviewed CTA placement')
+    prior=old['placements'][index];x=int(payload.get('new_x',prior['x']));y=int(payload.get('new_y',prior['y']))
+    if not ((index==1 and y==24 and x==prior['x']) or
+            (index==0 and x==60 and y==prior['y'] and old['width']==1920)):
+        raise Blocked('Only reviewed second-card y24 or first-card upper-left correction is allowed')
+    shared=shared_overlay(root);placements=[dict(p) for p in old['placements']];placements[index].update(x=x,y=y)
+    placements[index]['evidence']='Actual encoded-frame crown clearance correction; only this card position changed'
     work=out/'subscribe-cta-v2';work.mkdir(exist_ok=True)
     shutil.copy2(movie,work/'previous-master.mp4');write(work/'previous-report.json',old)
     mixed=_mix_bells(shared,root/'audio/master.wav',placements,work)
@@ -230,7 +234,7 @@ def reposition_long(root,payload):
     output.replace(movie)
     result={**schedule,'master_sha256':digest(movie),'before_subscribe_sha256':digest(clean),
         'previous_master_sha256':old['master_sha256'],'no_double_sfx':True,'source':'clean pre-CTA source plus clean mastered audio',
-        'correction_scope':'Second CTA position only; all three original bell schedules preserved'}
+        'correction_scope':f'CTA{index+1} position only; all three original bell schedules preserved'}
     write(out/'subscribe-overlay-report.json',result)
     write(root/'qa/long-cta-crown-correction.json',result)
-    return {'status':'LONG_CTA2_CROWN_CLEARANCE_CORRECTED','master_sha256':digest(movie),'new_y':y,'no_opencv_rerender':True,'no_double_sfx':True}
+    return {'status':f'LONG_CTA{index+1}_CROWN_CLEARANCE_CORRECTED','master_sha256':digest(movie),'new_x':x,'new_y':y,'no_opencv_rerender':True,'no_double_sfx':True}
