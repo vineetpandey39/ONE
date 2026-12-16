@@ -128,6 +128,11 @@ def story_directions(mission: dict[str, Any], brief: dict[str, Any]) -> list[dic
 
 
 def generation_prompt(mission: dict[str, Any], brief: dict[str, Any]) -> str:
+    # New creative briefs must supply source-bound semantic_features (camera,
+    # deity_position, story_action, story_prop, copy_zone, palette, layout),
+    # semantic_features_evidence and five reviewed history rows before generation.
+    # Candidate artwork needs manual semantic approval; the canonical compositor
+    # output then needs full-crown/all-faces/large-hook/mobile/distinct QC.
     concepts = story_directions(mission, brief)
     override=brief.get('composition_override')
     if override is not None:

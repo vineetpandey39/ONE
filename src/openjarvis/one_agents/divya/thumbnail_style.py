@@ -41,6 +41,8 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     art_path = Path(art_path)
     art = 'data:image/png;base64,' + base64.b64encode(art_path.read_bytes()).decode()
     title = '<br>'.join(escape(s) for s in title_lines)
+    override=(creative or {}).get('composition_override')
+    font_start=126 if override else 146
     # The landscape thumbnail sells the specific curiosity/consequence, while
     # the searchable title remains in YouTube metadata.  This mirrors the
     # YATRA/PLANEXIUM story-first contract and prevents a generic song title
@@ -65,7 +67,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
       background:linear-gradient(90deg,transparent 0%,#031c3a55 42%,#02142caa 100%)}}
     .copy{{position:absolute;left:690px;right:38px;top:160px;text-align:center}}
     .hook-card{{position:relative;padding:0;background:transparent}}
-    .title{{font-size:146px;line-height:1.14;margin:0;letter-spacing:-2px;
+    .title{{font-size:{font_start}px;line-height:1.14;margin:0;letter-spacing:-2px;
       -webkit-text-stroke:5px #06142b;text-shadow:0 7px 0 #091126,0 13px 24px #000c}}
     .hook-a,.hook-b{{display:inline-block;white-space:nowrap}}
     .hook-a{{color:#fff}}.hook-b{{color:#ffd84f}}
@@ -78,10 +80,21 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     <script>
     // Each authored line stays one line; shrink only when a line or the block would overflow.
     const copy=document.querySelector('.copy'),title=document.querySelector('.title');
-    let size=146;title.style.fontSize=size+'px';
+    let size={font_start};title.style.fontSize=size+'px';
     while(size>120&&(title.scrollWidth>copy.clientWidth||copy.getBoundingClientRect().bottom>650)){{
       size-=4;title.style.fontSize=size+'px';}}
     </script></html>'''
+    if override:
+        # Geometry is authored and freshness-reviewed; never force the legacy
+        # right-hand sapphire lane over a fresh story composition.
+        thumbnail_bible.generation_prompt({}, {'composition_override':override})
+        x0,y0,x1,y1=override['copy_bounds']
+        custom=f'''<style>.art{{object-fit:contain}}.shade{{display:none}}
+        html,body{{background:#2b160e}}.copy{{left:{x0*1280}px;right:auto;top:{y0*720}px;width:{(x1-x0)*1280}px;text-align:left}}
+        .title{{line-height:1.0;letter-spacing:-1px;-webkit-text-stroke:4px #27120b}}
+        .sub{{font-size:28px;margin-top:8px;padding:5px 12px}}
+        .brand{{left:30px;right:auto;top:auto;bottom:18px;font-size:17px}}</style>'''
+        html=html.replace('</style><img', '</style>'+custom+'<img',1)
     files=[]
     cards=cards_module(config)
     # A lost CUDA/NVIDIA device can also break Chrome's screenshot compositor.

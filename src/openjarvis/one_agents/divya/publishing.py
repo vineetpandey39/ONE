@@ -155,6 +155,8 @@ def upload_private(root, *, private_upload_authorized=False, output_role='all'):
     _upload_role_items([],output_role) if output_role not in {'all','long'} else None
     if not private_upload_authorized:
         raise Blocked('Explicit private upload authorization is required')
+    from .thumbnail_freshness import publication_gate
+    publication_gate(root)
     from .release_quality import require_no_hold
     require_no_hold(root)
     require_private_review_source(root)
@@ -309,7 +311,10 @@ def analytics(root):
 
 def refresh_thumbnails(root):
     """Reapply exact mission covers to the three existing uploads; never insert."""
-    root=Path(root);receipt=read(root/'publishing/private-upload-receipt.json')
+    root=Path(root)
+    from .thumbnail_freshness import publication_gate
+    publication_gate(root)
+    receipt=read(root/'publishing/private-upload-receipt.json')
     manifest=read(root/'publishing/thumbnails/golden-blue-thumbnail-manifest.json')
     hashes={Path(row['path']).name:row['sha256'] for row in manifest['outputs']}
     module,access,_,_=client(root);rows=[]

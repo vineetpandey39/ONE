@@ -425,6 +425,9 @@ def thumbnail_art(root):
     brief_path=root/'review-package/thumbnail-generation-brief.json'
     write(brief_path,{**b,'creative_bible':thumbnail_bible.VERSION,'generation_prompt':prompt,
                      'reference_sha256':digest(reference),'image_context_url':context})
+    if not target.exists():
+        from .thumbnail_freshness import assess
+        assess(root,b,phase='brief')
     result=providers.generate_image(root,config,scene,reference)
     receipt_path=root/'runtime/thumbnail-art.json'
     receipt={'status':'REVIEW_READY','art':str(target),'sha256':digest(target),
@@ -442,6 +445,8 @@ def thumbnails(root):
     art=artifact(root,b['art'])
     if digest(art)!=read(art.with_suffix('.json'))['sha256']:
         raise Blocked('Thumbnail artwork provenance mismatch')
+    from .thumbnail_freshness import composition_gate
+    composition_gate(root,b,art)
     hooks=[_short_hook(root,read(root/'mission.json'),n) for n in (1,2)]
     mission=read(root/'mission.json')
     b=dict(b)
