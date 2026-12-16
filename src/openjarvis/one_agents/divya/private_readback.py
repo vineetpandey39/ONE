@@ -15,15 +15,18 @@ def verify_snippet(actual,expected,privacy="private"):
         raise Blocked('Remote private video does not match exact ECHO upload SEO')
     return {'channel_verified':True,'privacy_verified':True,'title_verified':True,'description_verified':True,'tags_verified':True}
 
-def verify(root,expected_privacy="private"):
+def verify(root,expected_privacy="private",output_role="all"):
     from .publishing import client
-    root=Path(root);receipt=read(root/'publishing/private-upload-receipt.json')
-    if receipt.get('status')!='UPLOADED_PRIVATE' or len(receipt.get('items',[]))!=3:
-        raise Blocked('Complete private upload receipt required before readback')
+    if output_role not in {'all','long'}:raise Blocked('Unsupported fixed readback role')
+    suffix='-long' if output_role=='long' else ''
+    root=Path(root);receipt=read(root/f'publishing/private-upload{suffix}-receipt.json')
+    expected_ids={'long'} if output_role=='long' else {'long','short-1','short-2'}
+    if receipt.get('status')!='UPLOADED_PRIVATE' or {x.get('id') for x in receipt.get('items',[])}!=expected_ids or len(receipt.get('items',[]))!=len(expected_ids):
+        raise Blocked('Exact role-bound private upload receipt required before readback')
     if expected_privacy not in {'private','public'}:raise Blocked('Unsupported verified visibility')
     if expected_privacy=='public':
-        released=read(root/'publishing/public-release-receipt.json')
-        if released.get('status')!='PUBLISHED_PUBLIC' or {i['video_id'] for i in released['items']}!={i['video_id'] for i in receipt['items']}:
+        released=read(root/f'publishing/public-release{suffix}-receipt.json')
+        if released.get('status')!=('PUBLISHED_LONG_PUBLIC' if output_role=='long' else 'PUBLISHED_PUBLIC') or {i['video_id'] for i in released['items']}!={i['video_id'] for i in receipt['items']}:
             raise Blocked('Exact completed public release receipt required')
     module,access,_,channel=client(root)
     if channel['id']!=CHANNEL:raise Blocked('Private readback account mismatch')
@@ -54,4 +57,5 @@ def verify(root,expected_privacy="private"):
             'thumbnail_visual_review':'PENDING_CODEX_INSPECTION'})
     result={'status':expected_privacy.upper()+'_CHANNEL_SEO_READBACK_VERIFIED','checked_at_utc':datetime.now(timezone.utc).isoformat(),
         'channel_id':CHANNEL,'items':rows,'uploaded':True,'published':expected_privacy=='public','public_release_authorized':expected_privacy=='public'}
-    write(root/f'publishing/{expected_privacy}-upload-readback.json',result);return result
+    if output_role=='long':result['output_role']='long'
+    write(root/f'publishing/{expected_privacy}-upload{suffix}-readback.json',result);return result

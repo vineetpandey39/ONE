@@ -135,7 +135,16 @@ def require_private_review_source(root):
     return {'status':'PRIVATE_REVIEW_ONLY','audio_sha256':digest(audio),'public_release_allowed':False}
 
 
-def upload_private(root, *, private_upload_authorized=False):
+def _upload_role_items(items, output_role):
+    if output_role not in {'all','long'}:raise Blocked('Only all or fixed Long upload role is supported')
+    if output_role=='long':
+        selected=[item for item in items if item.get('id')=='long']
+        if len(selected)!=1:raise Blocked('Exactly one Long upload target required')
+        return selected
+    return items
+
+
+def upload_private(root, *, private_upload_authorized=False, output_role='all'):
     """Upload the long video and two Shorts as PRIVATE, with resumable receipts.
 
     Public release is deliberately impossible here.  The caller must pass an
@@ -143,6 +152,7 @@ def upload_private(root, *, private_upload_authorized=False):
     still be reviewed safely in Studio before any public action.
     """
     root=Path(root)
+    _upload_role_items([],output_role) if output_role not in {'all','long'} else None
     if not private_upload_authorized:
         raise Blocked('Explicit private upload authorization is required')
     from .release_quality import require_no_hold
@@ -173,6 +183,7 @@ def upload_private(root, *, private_upload_authorized=False):
             'thumbnail':root/f'publishing/thumbnails/short-{index}-thumbnail-golden-blue-v2.jpg',
             'caption':None,'title':short['title'],'description':short['description'],
             'tags':short['tags'],'content_format':'short_form'})
+    items=_upload_role_items(items,output_role)
     require_subscribe_cta(items[0]['master'])
     reports=[];long_id=''
     for item in items:
@@ -213,7 +224,8 @@ def upload_private(root, *, private_upload_authorized=False):
     receipt={'status':'UPLOADED_PRIVATE','channel_id':CHANNEL,'items':reports,
              'public_publish_authorized':False,'pronunciation_review':'PENDING',
              'additional_music_credits':0}
-    write(root/'publishing/private-upload-receipt.json',receipt)
+    if output_role=='long':receipt['output_role']='long'
+    write(root/('publishing/private-upload-long-receipt.json' if output_role=='long' else 'publishing/private-upload-receipt.json'),receipt)
     return receipt
 
 
