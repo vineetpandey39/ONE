@@ -43,6 +43,8 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     title = '<br>'.join(escape(s) for s in title_lines)
     override=(creative or {}).get('composition_override')
     font_start=126 if override else 146
+    headline_gap=int((creative or {}).get('headline_gap_px',0))
+    if not 0<=headline_gap<=24:raise ValueError('Headline spacing must remain a gentle0–24px adjustment')
     # The landscape thumbnail sells the specific curiosity/consequence, while
     # the searchable title remains in YouTube metadata.  This mirrors the
     # YATRA/PLANEXIUM story-first contract and prevents a generic song title
@@ -70,7 +72,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     .title{{font-size:{font_start}px;line-height:1.14;margin:0;letter-spacing:-2px;
       -webkit-text-stroke:5px #06142b;text-shadow:0 7px 0 #091126,0 13px 24px #000c}}
     .hook-a,.hook-b{{display:inline-block;white-space:nowrap}}
-    .hook-a{{color:#fff}}.hook-b{{color:#ffd84f}}
+    .hook-a{{color:#fff}}.hook-b{{color:#ffd84f;margin-top:{headline_gap}px}}
     .sub{{display:inline-block;font:900 34px 'Nirmala UI';color:#06111f;margin-top:24px;
       padding:8px 17px;background:#ffd84f;border-radius:8px;box-shadow:0 5px 14px #0008;text-shadow:none}}
     .brand{{position:absolute;right:60px;top:43px}}
