@@ -27,7 +27,10 @@ class Revision(Motion):
             from .short_audio_edit import forward
             offset=forward(t,cut['_render_edit'])
         else:offset=t-cut['start']
-        rows=cut['portrait_visuals'];n=max(i for i,row in enumerate(rows) if offset>=row['start_offset']-.000001)
+        rows=cut['portrait_visuals']
+        if not math.isfinite(offset) or offset<rows[0]['start_offset']-.000001 or offset>rows[-1]['end_offset']+.000001:
+            raise ValueError('Portrait output clock is outside its approved timeline')
+        n=max(i for i,row in enumerate(rows) if offset>=row['start_offset']-.000001)
         return rows,n,offset
 
     def __init__(self,root,brand_label='D I V Y A'):
