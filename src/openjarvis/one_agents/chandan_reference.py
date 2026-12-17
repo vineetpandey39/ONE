@@ -77,6 +77,7 @@ def reference_prompt(manifest, brief):
         'rahul-dravid': ('cricketer', 'bats, balls'),
         'katie-ledecky': ('swimmer', 'sports equipment'),
         'rafael-nadal': ('tennis player', 'rackets, balls'),
+        'roger-federer': ('Swiss men’s tennis player', 'rackets, balls'),
         'yuzuru-hanyu': ('Japanese figure skater', 'skates, blades, medals'),
         'ireen-wust': ('Dutch long-track speed skater', 'skates, blades, medals, running tracks'),
     }
@@ -137,7 +138,7 @@ def record_chat(browser, marker):
         if len(set(matches))!=1:raise RuntimeError('Cannot prove unique episode reference conversation')
         return matches[0]
 
-def run_reference(path, job):
+def run_reference(path, job, *, replacement=None):
     from openjarvis.one_agents.origin_to_ovation import ROOT,read,write,digest
     from openjarvis.one_agents.planexium_adapters import LaoDraft
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
@@ -145,16 +146,19 @@ def run_reference(path, job):
     manifest=read(path/'mission.json');browser=manifest['browser'];brief=read(path/'research/commission-brief.json')
     prompt=reference_prompt(manifest,brief)
     if Path(browser['profile_dir']).resolve()!=(ROOT/'chrome-profile').resolve():raise ValueError('Wrong browser owner')
-    target=Path(manifest.get('character_reference') or path/'production/character-bible/character-reference-v1.png')
+    target=Path(replacement or manifest.get('character_reference') or path/'production/character-bible/character-reference-v1.png')
     if not target.resolve().is_relative_to((path/'production/character-bible').resolve()):raise ValueError('Reference escapes mission')
     target.parent.mkdir(parents=True,exist_ok=True)
-    if target.is_file() and browser.get('chat_url'):
+    if replacement is None and target.is_file() and browser.get('chat_url'):
         return {'status':'reference_ready_for_editorial_review','reference':str(target),'sha256':digest(target),'reused':True}
     # The browser marker is only a machine correlation token.  Never leak a
     # public figure's name through it into an otherwise-neutral art request.
     marker='OTO-REFERENCE-'+digest(path/'research/commission-brief.json')[:12]
+    if replacement is not None:
+        marker += '-' + target.stem
     prompt+=' Request marker: '+marker
-    write(path/'production/character-bible/reference-request.json',{
+    request_path = target.with_suffix('.request.json') if replacement is not None else target.parent/'reference-request.json'
+    write(request_path,{
         'prompt':prompt, 'sources':brief['reference_stages'],
         'visual_policy':'recognisable-hero-v2-no-brand-marks', 'browser_binding_policy':'origin-mission-generic-v4'})
     stages.set_stage('chandan',stages.EXECUTING,f"{manifest['subject']}: sourced age/body/kit reference")
@@ -169,11 +173,18 @@ def run_reference(path, job):
     # Bind provider receipts to the actual request. A corrected policy, subject
     # or reference brief must not inherit an older terminal LAO job merely
     # because the generic receipt filename is the same.
-    request_tag = digest(path/'production/character-bible/reference-request.json')[:12]
+    request_tag = digest(request_path)[:12]
     receipt = provider_receipt(path, request_tag)
     result,pid=provider.run(f"Origin to Ovation - {manifest['subject']} - reference",steps,{},
                             receipt,timeout=1800)
-    shutil.copy2(provider.artifact(result,pid,target.name),target)
-    manifest['browser']['chat_url']=captured_chat(result);manifest['character_reference']=str(target);write(path/'mission.json',manifest)
-    receipt={'status':'reference_ready_for_editorial_review','reference':str(target),'sha256':digest(target),'provider_job':pid,'chat_url':manifest['browser']['chat_url'],'upload_authorized':False}
-    write(path/'runtime/reference-result.json',receipt);return receipt
+    artifact = provider.artifact(result,pid,target.name)
+    if replacement is not None and digest(artifact) == digest(Path(manifest['character_reference'])):
+        raise RuntimeError('Provider returned the rejected reference again')
+    chat_url = captured_chat(result)
+    if replacement is not None and chat_url == browser.get('chat_url'):
+        raise RuntimeError('Replacement reference must come from a fresh conversation')
+    shutil.copy2(artifact,target)
+    manifest['browser']['chat_url']=chat_url;manifest['character_reference']=str(target);write(path/'mission.json',manifest)
+    receipt={'status':'reference_ready_for_editorial_review','reference':str(target),'sha256':digest(target),'provider_job':pid,'chat_url':chat_url,'upload_authorized':False}
+    result_path = path/'runtime/reference-result.json' if replacement is None else path/'runtime'/f'{target.stem}-result.json'
+    write(result_path,receipt);return receipt
