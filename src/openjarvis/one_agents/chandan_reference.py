@@ -85,7 +85,11 @@ def reference_prompt(manifest, brief):
         sport, excluded_gear = reviewed_profiles[subject_id]
         layout = (
             "Fill the canvas edge to edge with a 3-by-3 grid of visibly rendered CGI portraits. "
-            "Give the CGI skin and hair a subtle stylized treatment. The era details guide the art only. "
+            "Use visibly sculpted 3D forms, textured matte skin and sculpted hair clumps throughout. "
+            "Top row (2003): show a youthful face and longer hair tied back. Middle row (2008): "
+            "show a mid-career adult face and loose medium-length hair. Bottom row (2017): "
+            "show a mature face with subtle age lines and distinctly shorter swept-back hair. "
+            "Use these differences consistently in all three views of each row. The era details guide the art only. "
             "Do not print names, ages, years, labels or captions. No title column or text area. "
             if subject_id == 'roger-federer' else ""
         )
