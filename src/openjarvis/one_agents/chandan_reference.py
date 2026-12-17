@@ -86,6 +86,8 @@ def reference_prompt(manifest, brief):
         layout = (
             "Fill the canvas edge to edge with a 3-by-3 grid of visibly rendered CGI portraits. "
             "Use visibly sculpted 3D forms, textured matte skin and sculpted hair clumps throughout. "
+            "Use a neutral studio backdrop across all nine panels, with cinematic rim lighting and visible material shading. "
+            "Exclude stadium backgrounds, crowds and broadcast depth of field. "
             "Top row (2003): show a youthful face and longer hair tied back. Middle row (2008): "
             "show a mid-career adult face and loose medium-length hair. Bottom row (2017): "
             "show a mature face with subtle age lines and distinctly shorter swept-back hair. "
@@ -148,13 +150,15 @@ def record_chat(browser, marker):
         if len(set(matches))!=1:raise RuntimeError('Cannot prove unique episode reference conversation')
         return matches[0]
 
-def run_reference(path, job, *, replacement=None):
+def run_reference(path, job, *, replacement=None, rejection_reason=''):
     from openjarvis.one_agents.origin_to_ovation import ROOT,read,write,digest
     from openjarvis.one_agents.planexium_adapters import LaoDraft
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     from openjarvis.one_agents import stages
     manifest=read(path/'mission.json');browser=manifest['browser'];brief=read(path/'research/commission-brief.json')
     prompt=reference_prompt(manifest,brief)
+    if rejection_reason:
+        prompt += " Apply this editorial feedback to the new sheet: " + rejection_reason
     if Path(browser['profile_dir']).resolve()!=(ROOT/'chrome-profile').resolve():raise ValueError('Wrong browser owner')
     target=Path(replacement or manifest.get('character_reference') or path/'production/character-bible/character-reference-v1.png')
     if not target.resolve().is_relative_to((path/'production/character-bible').resolve()):raise ValueError('Reference escapes mission')
