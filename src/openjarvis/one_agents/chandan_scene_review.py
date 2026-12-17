@@ -14,6 +14,10 @@ CHECKS = ("identity_consistent", "dignified_framing", "anatomy", "historical_acc
 VERSION = "scene-review-v1"
 
 
+class ReviewCoverageError(ValueError):
+    """The response cannot be matched to the submitted scene pixels."""
+
+
 def prepare_render_plan(path):
     """Replace legacy filler/schematic layers with the board's own sourced hook."""
     target = path / "production/master-v1/shot-plan.json"
@@ -90,15 +94,44 @@ def _review_batch(reference, shots):
               "equipment inserts need no face. These are illustrative reconstructions, not archival photographs; "
               "do not demand logos or exact venue branding. Reject clearly wrong sport, impossible anatomy, "
               "wrong age, garbled text, or contradictory action. Do not claim exact skating jump mechanics from "
-              "a stationary pose. Uncertainty must not pass. Return only JSON {\"shots\":[{\"shot_id\":\"P01\","
+              "a stationary pose. Uncertainty must not pass. Copy each submitted shot_id exactly once. "
+              "Return only JSON {\"shots\":[{\"shot_id\":\"<submitted ID>\","
               "\"verdict\":\"passed|rejected|uncertain\",\"observations\":\"specific visible evidence\","
               + ",".join(f'\"{key}\":true' for key in CHECKS) + "}]}. Shots: " + json.dumps(brief))
+    row = {"type": "object", "properties": {
+        "shot_id": {"type": "string", "enum": [s["shot_id"] for s in shots]},
+        "verdict": {"type": "string", "enum": ["passed", "rejected", "uncertain"]},
+        "observations": {"type": "string"},
+        **{key: {"type": "boolean"} for key in CHECKS},
+    }, "required": ["shot_id", "verdict", "observations", *CHECKS]}
+    schema = {"type": "object", "properties": {"shots": {"type": "array", "items": row,
+              "minItems": len(shots), "maxItems": len(shots)}}, "required": ["shots"]}
     response = httpx.post("http://127.0.0.1:11434/api/chat", json={"model": "qwen3.5:9b",
-        "stream": False, "think": False, "format": "json", "messages": [{"role": "user",
+        "stream": False, "think": False, "format": schema, "messages": [{"role": "user",
         "content": prompt, "images": [_jpeg(reference, (960, 720))] + [_jpeg(s["image"]) for s in shots]}],
         "options": {"temperature": 0, "num_predict": 2400, "num_ctx": 16384}}, timeout=600)
     response.raise_for_status()
-    return json.loads(response.json()["message"]["content"])["shots"]
+    try:
+        return json.loads(response.json()["message"]["content"])["shots"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ReviewCoverageError("Visual reviewer returned malformed scene results") from exc
+
+
+def _review_groups(reference, batch, reviewer, *, split):
+    try:
+        rows = reviewer(reference, batch)
+        if (not isinstance(rows, list) or len(rows) != len(batch)
+                or not all(isinstance(row, dict) and isinstance(row.get("shot_id"), str) for row in rows)
+                or {row["shot_id"] for row in rows} != {shot["shot_id"] for shot in batch}):
+            raise ReviewCoverageError("Visual reviewer returned missing or duplicate shot IDs")
+    except ReviewCoverageError:
+        if not split or len(batch) == 1:
+            raise
+        midpoint = len(batch) // 2
+        yield from _review_groups(reference, batch[:midpoint], reviewer, split=True)
+        yield from _review_groups(reference, batch[midpoint:], reviewer, split=True)
+    else:
+        yield batch, rows
 
 
 def validate(path):
@@ -142,11 +175,10 @@ def review(path, *, reviewer=None):
         if (gate.get("image_sha256") != p.digest(image) or gate.get("direction_sha256") != direction_hash(shot)
                 or gate.get("editorial_status") != "passed"):
             pending.append(shot)
-    for offset in range(0, len(pending), 5):
-        batch = pending[offset:offset + 5]
-        rows = (reviewer or _review_batch)(reference, batch)
-        if len(rows) != len(batch) or {r["shot_id"] for r in rows} != {s["shot_id"] for s in batch}:
-            raise ValueError("Visual reviewer returned missing or duplicate shot IDs")
+    groups = (group for offset in range(0, len(pending), 5)
+              for group in _review_groups(reference, pending[offset:offset + 5],
+                                          reviewer or _review_batch, split=reviewer is None))
+    for batch, rows in groups:
         by_id = {r["shot_id"]: r for r in rows}
         for shot in batch:
             row = by_id[shot["shot_id"]]
