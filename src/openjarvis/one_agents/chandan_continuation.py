@@ -146,6 +146,43 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
     return runtime.enqueue_job('chandan', json.dumps(task), mode='execute', reserved=True)
 
 
+def resume_held_scene_review(previous_job_id, *, runtime=None):
+    """Resume only local pixel QC on the original evidence after a reviewer revision."""
+    from . import chandan_scene_review as review
+    from .helios_repair_coordination import external_repair_guard
+    from .helios_self_heal import _active_for_agent, _launch_fresh_code_job
+    if runtime is None:
+        from . import runtime
+    previous = runtime.get_job(previous_job_id)
+    packet = json.loads(previous['task'])
+    result = json.loads(previous.get('result') or '{}')
+    if (previous['agent_id'] != 'chandan' or previous['status'] != 'blocked'
+            or packet.get('brand') != pipeline.BRAND or packet.get('checkpoint') != review.QC
+            or result.get('status') != 'scene_visual_review_required'
+            or result.get('mission_id') != packet.get('mission_id')):
+        raise ValueError('A held CHANDAN pixel review is required')
+    path = pipeline.mission_path(packet)
+    owned_manifest(path)
+    runtime_db = runtime._connect
+    with external_repair_guard(runtime_db, previous):
+        if _active_for_agent(runtime_db, 'chandan', previous_job_id):
+            raise ValueError('CHANDAN already has active work')
+        pipeline.verify_packet(packet, path, 'chandan')
+        saved = pipeline.read(path / 'runtime/scene-visual-qa.json')
+        if (saved.get('status') != 'review_required' or not saved.get('rejected')
+                or saved['rejected'] != result.get('rejected')
+                or saved.get('review_version') != review.VERSION):
+            raise ValueError('Saved hold must match the previous reviewer revision')
+        task = {**packet, 'continuation_of': previous_job_id, 'retry_of': previous_job_id,
+                'review_revision': review.PIXEL_REVIEW_VERSION}
+        dedupe = f'{pipeline.BRAND}:{path.name}:{review.QC}:{review.PIXEL_REVIEW_VERSION}'
+        job = runtime.enqueue_job('chandan', json.dumps(task), mode='execute', reserved=True,
+                                  dedupe_key=dedupe)
+        if job.get('status') == 'reserved':
+            _launch_fresh_code_job(job['id'])
+        return job
+
+
 def run_checkpoint(path, job, payload):
     """Called inside the governed worker, before any image batch or phase advancement."""
     manifest = owned_manifest(path)
