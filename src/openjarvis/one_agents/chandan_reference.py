@@ -83,6 +83,12 @@ def reference_prompt(manifest, brief):
     }
     if subject_id in reviewed_profiles:
         sport, excluded_gear = reviewed_profiles[subject_id]
+        layout = (
+            "Fill the canvas edge to edge with a 3-by-3 grid of visibly rendered CGI portraits. "
+            "Give the CGI skin and hair a subtle stylized treatment. The era details guide the art only. "
+            "Do not print names, ages, years, labels or captions. No title column or text area. "
+            if subject_id == 'roger-federer' else ""
+        )
         era_rows = ' '.join(
             f"Age {int(stage['age'])}, year {stage['year']}: "
             f"{'use recognisable sourced period portrait features' if subject_id == 'yuzuru-hanyu' else stage['appearance']}; "
@@ -93,7 +99,7 @@ def reference_prompt(manifest, brief):
             f"Generate one cinematic CGI editorial character-design sheet for the {sport} {manifest['subject']}. "
             "Show a recognisable, age-appropriate editorial interpretation, clearly CGI artwork rather than "
             "a photograph or archival record. Use one row per sourced adult era, each with front, "
-            "three-quarter and true side-profile head-and-shoulders views of the same subject. "
+            "three-quarter and true side-profile head-and-shoulders views of the same subject. " + layout +
             f"Portrait grid only: exactly three columns per era row. No action panels, {excluded_gear}, "
             "hands or full-body poses. Treat equipment as period context, not a request for action. "
             "Preserve each era's sourced hair, headwear and facial-hair differences; do not repeat "
