@@ -27,6 +27,8 @@ def _run_local(job):
     from .pilot_stop import owner_pause
     pause=owner_pause(root,action)
     if pause:return pause
+    from .shorts_delivery import require_main_song_operation
+    require_main_song_operation(root,action,payload)
     allowed={'naad':{'status','audit','shorts_qa'},'raag':{'status','scripture','audio_audit','shorts_plan'},'alankaar':{'status','render','proof','short_labels'}}
     allowed['alankaar'].add('reposition_long_cta')
     allowed['alankaar'].add('prepare_short_derivatives')
@@ -37,6 +39,7 @@ def _run_local(job):
     allowed['alankaar'].add('thumbnails')
     allowed['alankaar'].add('thumbnail_freshness_candidate')
     allowed['alankaar'].add('thumbnail_spacing_candidate')
+    allowed['alankaar'].add('shorts_encoded_covers')
     allowed['alankaar'].add('thumbnail_art')
     allowed['alankaar'].add('prepare_edit')
     allowed['alankaar'].add('prepare_draft')
@@ -57,6 +60,8 @@ def _run_local(job):
     allowed['echo'].update({'mobile_status','mobile_control','mobile_push','mobile_music_select'})
     allowed['echo'].add('library_seo_verify')
     allowed['echo'].add('shorts_release_schedule')
+    allowed['echo'].update({'shorts_delivery','shorts_delivery_preview'})
+    for seat in allowed:allowed[seat].add('shorts_strategy_selftest')
     allowed['echo'].add('long_publish')
     allowed['echo'].add('thumbnail_freshness_apply')
     allowed['echo'].update({'verify_private_uploads','verify_public_uploads','apply_long_thumbnail_anatomy'})
@@ -72,7 +77,10 @@ def _run_local(job):
         raise ValueError('Action not assigned to this seat; music spending and publishing require separate approval')
     journal=Journal(root)
     with mission_lock(root):
-        if action=='status':
+        if action=='shorts_strategy_selftest':
+            from .shorts_delivery import selftest
+            result=selftest(root,payload)
+        elif action=='status':
             from .release_quality import remote_status
             hold=read(root/'reviews/release-hold.json') if (root/'reviews/release-hold.json').exists() else None
             result={'status':'BLOCKED' if hold and hold.get('active') is not False else 'READY',
@@ -93,6 +101,9 @@ def _run_local(job):
                 if not video.is_relative_to(root):
                     raise ValueError('Mobile media must belong to this mission')
                 result=mobile_bridge.push_short(video,endpoint)
+        elif action=='shorts_encoded_covers':
+            from .short_v4_package import covers
+            result=covers(root,payload)
         elif action=='thumbnail_spacing_candidate':
             from .thumbnail_refresh import spacing_candidate
             result=spacing_candidate(root,payload)
@@ -111,17 +122,22 @@ def _run_local(job):
         elif action=='long_publish':
             from .long_publish import run
             result=run(root,payload)
+        elif action in {'shorts_delivery','shorts_delivery_preview'}:
+            from .shorts_delivery import delivery,preview
+            result=(delivery if action=='shorts_delivery' else preview)(root,payload)
         elif action=='shorts_release_schedule':
             from .shorts_release_schedule import run
             result=run(root,payload)
         elif action=='verify_private_uploads':
             from .private_readback import verify
-            result=verify(root)
+            result=verify(root,output_role=payload.get('output_role','all'))
         elif action in {'publisher_preflight','private_upload','public_release','refresh_thumbnails','analytics'}:
             from .publishing import preflight,upload_private,release_public,refresh_thumbnails,analytics
             if action=='publisher_preflight':result=preflight(root)
-            elif action=='private_upload':result=upload_private(root,private_upload_authorized=payload.get('private_upload_authorized') is True)
-            elif action=='public_release':result=release_public(root,public_release_authorized=payload.get('public_release_authorized') is True)
+            elif action=='private_upload':result=upload_private(root,private_upload_authorized=payload.get('private_upload_authorized') is True,output_role=payload.get('output_role','all'))
+            elif action=='public_release':
+                from .shorts_delivery import is_enrolled,delivery
+                result=(delivery(root,payload) if is_enrolled(root) else release_public(root,public_release_authorized=payload.get('public_release_authorized') is True))
             elif action=='refresh_thumbnails':result=refresh_thumbnails(root)
             else:result=analytics(root)
         elif action in {'prepare_edit','prepare_draft'}:
@@ -215,21 +231,8 @@ def _run_local(job):
             from .shorts_policy import plan
             result=plan(root)
         elif action=='shorts_qa':
-            from .shorts_policy import validate_cut,validate_pair_sections
-            from .render import _probe
-            from .core import selected_music
-            beatmap=read(root/'edit/v2/vocals-first-plan.json')
-            cues=read(root/'edit/v2/caption-cues.json')
-            music=selected_music(root)
-            if beatmap.get('source_sha256')!=digest(music) or beatmap.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):
-                raise Blocked('Shorts plan is stale')
-            duration=float(_probe(music)['format']['duration'])
-            from .short_opening import evidence,gate,VERSION
-            if beatmap.get('shorts_policy')!=VERSION:raise Blocked('Current Short opening policy required')
-            ev=evidence(root,music,cues)
-            validate_pair_sections(beatmap['shorts'],cues,read(root/'mission.json').get('sections'))
-            if any(not gate(root,c,cues,ev)['allowed'] for c in beatmap['shorts']):raise Blocked('Short opening review required')
-            result={'status':'PASS','cuts':[validate_cut(c,cues,beatmap['beats'],duration) for c in beatmap['shorts']]}
+            from .short_render_source import validate_plan
+            result=validate_plan(root)
         elif action=='scripture':
             from .worker import scripture, lyrics_binding
             mission=read(root/'mission.json')
@@ -296,7 +299,12 @@ def _run_local(job):
                 if not p.is_relative_to(root) or digest(p)!=item['sha256'] or item['full_decode']!='PASS':
                     raise Blocked('Render missing, changed, outside mission, or QA failed')
             result={'status':'REVIEW_READY','files':[i['path'] for i in qa['outputs']], 'pronunciation_review':qa.get('listening_review'),'qa':str(root/'edit/unbranded/qa.json')}
-        did_publish=bool(result.get('published')) if action in {'meta_crosspost_daily','long_publish'} else False
+        if action=='audit' and agent=='naad':
+            from .shorts_delivery import is_enrolled
+            if is_enrolled(root):
+                from .hook_creative_provider import review_encoded
+                result['encoded_visual_review']=review_encoded(root)
+        did_publish=bool(result.get('published')) if action in {'meta_crosspost_daily','long_publish','shorts_release_schedule','shorts_delivery','public_release'} else False
         result.setdefault('cost_usd',0)
         result.setdefault('additional_music_credits',0)
         result.update(agent=agent.upper(),brand=BRAND,channel_id=CHANNEL,published=did_publish)
@@ -373,7 +381,11 @@ def run_job(job):
     pipeline=action=='verify_pipeline'
     packaging_pipeline=action=='package_pipeline'
     finish_pipeline=action=='finish_pipeline'
-    if pipeline:
+    shorts_delivery_pipeline=action=='shorts_delivery_pipeline'
+    if shorts_delivery_pipeline:
+        payload={**payload,'action':{'naad':'audit','echo':'shorts_delivery'}[agent]}
+        local_job={**job,'task':json.dumps(payload)}
+    elif pipeline:
         # This is a real no-spend audit chain, not simulated music production.
         payload={**payload,'action':{'naad':'audit','raag':'audio_audit','alankaar':'audit'}[agent]}
         if agent=='alankaar':
@@ -412,8 +424,30 @@ def run_job(job):
             seat={'raag':'alankaar','alankaar':'ares','ares':'lyra'}[agent]
             follow=handoff(job,{**payload,'action':'finish_pipeline'},seat,runtime.enqueue_job)
             result['handed_to']={'agent':seat.upper(),'job_id':follow['id']};handed=True
+        from .shorts_delivery import is_enrolled
+        if finish_pipeline and agent=='lyra' and is_enrolled(payload['root']):
+            follow=handoff(job,{**payload,'action':'shorts_delivery_pipeline'},'naad',runtime.enqueue_job)
+            result['handed_to']={'agent':'NAAD','job_id':follow['id']};handed=True
+        if shorts_delivery_pipeline and agent=='naad':
+            follow=handoff(job,{**payload,'action':'shorts_delivery_pipeline'},'echo',runtime.enqueue_job)
+            result['handed_to']={'agent':'ECHO','job_id':follow['id']};handed=True
+        if action=='audit' and agent=='naad' and not pipeline and not shorts_delivery_pipeline and is_enrolled(payload['root']):
+            follow=handoff(job,{**payload,'action':'shorts_delivery'},'echo',runtime.enqueue_job)
+            result['handed_to']={'agent':'ECHO','job_id':follow['id']};handed=True
         return result
     except Blocked as exc:
+        from .shorts_delivery import is_enrolled as enrolled
+        if getattr(exc,'provider_pending',False):
+            return {'status':'WAITING_PROVIDER','_blocked':True,'provider_pending':True,
+                    'provider_job_id':getattr(exc,'provider_job_id',None),
+                    'retry_after_seconds':getattr(exc,'retry_after_seconds',120),
+                    'retry_unchanged':False,'automatic_retry':False,'blocked_reason':str(exc),'handed_to':None}
+        if (getattr(exc,'automatic_retry',None) is False or action in {'shorts_delivery','shorts_delivery_pipeline'}
+                or action in {'public_release','shorts_release_schedule'} and enrolled(payload['root'])):
+            hold={'status':'SHORTS_STRATEGY_REVIEW_REQUIRED','_blocked':True,'blocked_reason':str(exc),
+                  'automatic_retry':False,'retry_unchanged':False,'handed_to':None,'new_provider_requests':0,'published':False}
+            write(Path(payload['root'])/'runtime/shorts-delivery-block.json',hold)
+            return hold
         from .shorts_policy import active_review
         hold=active_review(Path(payload['root']))
         if hold:
@@ -454,12 +488,17 @@ def head_job(job,enqueue):
         hold=active_review(Path(payload['root']))
         if hold:return {**hold,'_blocked':True,'blocked_reason':'Unchanged-source Short opening review hold; owner/source decision required','handed_to':None}
     seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
-    seat=seat or {'thumbnail_spacing_candidate':'alankaar','thumbnail_freshness_candidate':'alankaar','thumbnail_freshness_apply':'echo','long_publish':'echo','prepare_short_derivatives':'alankaar','shorts_release_schedule':'echo','reposition_long_cta':'alankaar','short_layout_proof':'alankaar','adopt_caption_candidate':'alankaar','hanuman_production_assets':'alankaar','hanuman_reference_intake':'alankaar','hanuman_visual_preproduction':'alankaar','preview_short_openings':'alankaar','verify_public_uploads':'echo','thumbnail_anatomy_intake':'alankaar','apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
+    seat=seat or {'shorts_encoded_covers':'alankaar','thumbnail_spacing_candidate':'alankaar','thumbnail_freshness_candidate':'alankaar','thumbnail_freshness_apply':'echo','long_publish':'echo','prepare_short_derivatives':'alankaar','shorts_release_schedule':'echo','reposition_long_cta':'alankaar','short_layout_proof':'alankaar','adopt_caption_candidate':'alankaar','hanuman_production_assets':'alankaar','hanuman_reference_intake':'alankaar','hanuman_visual_preproduction':'alankaar','preview_short_openings':'alankaar','verify_public_uploads':'echo','thumbnail_anatomy_intake':'alankaar','apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',
                   'prepare_edit':'alankaar','prepare_draft':'alankaar','render_review':'alankaar','reframe_shorts':'alankaar','library_short_render':'alankaar','library_image_intake':'alankaar',
                   'finish_pipeline':'raag','thumbnail_art':'alankaar','thumbnails':'alankaar','metadata':'ares','assemble':'lyra',
                   'package_pipeline':'alankaar'}.get(action)
+    if action in {'shorts_delivery','shorts_delivery_preview'}:seat='echo'
+    if action=='shorts_delivery_pipeline':seat='naad'
+    if action=='shorts_strategy_selftest':
+        seat=payload.get('target_seat','naad')
+        if seat not in ROLES:raise ValueError('Unknown Shorts strategy selftest seat')
     if not seat:raise ValueError('Unknown devotional action')
     follow=handoff(job,payload,seat,enqueue)
     return {'agent':'HELIOS','brand':BRAND,'mission_id':payload['mission_id'],'handed_to':{'agent':seat.upper(),'job_id':follow['id']},'published':False}

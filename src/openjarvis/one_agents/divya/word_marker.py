@@ -3,6 +3,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from html import escape
 from .core import read,write,digest,Blocked
+from .shorts_lyrics import BASE_GLYPH_CSS,ACTIVE_GLYPH_CSS,LYRIC_STYLE_VERSION
 
 def norm(s):return ''.join(c for c in unicodedata.normalize('NFC',s) if unicodedata.category(c)[0] in 'LMN')
 
@@ -28,9 +29,10 @@ def align_groups(text,observed):
         answer=max(choices,key=lambda item:item[0]) if choices else (-10,[]);memo[i,j]=answer;return answer
     return solve(0,0)[1]
 
-def marker_markup(text,indices):
+def marker_markup(text,indices,*,role="long"):
+    if role not in ("long","short"):raise ValueError("Unknown lyric tile role")
     spans=' '.join('<span class="word '+('active' if i in indices else '')+'">'+escape(w)+'</span>' for i,w in enumerate(text.split()))
-    return '<html lang="hi"><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;gap:8px;align-items:center;justify-content:center;font:800 88px/1.4 "Nirmala UI";color:#fff6db;white-space:nowrap;text-shadow:0 3px 5px #071627,0 0 3px #071627}.word{display:inline-block;padding:0 9px;border-radius:12px}.active{background:#f7ce64;color:#14233b;text-shadow:none;box-shadow:0 0 0 2px #ffe4a599}</style><div id="tile">'+spans+'</div></html>'
+    return ('<html lang="hi"><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;gap:8px;align-items:center;justify-content:center;font:900 99px/1.4 "Nirmala UI";color:#fff6db;white-space:nowrap;BASE_GLYPH_CSS}.word{display:inline-block;padding:0 9px;border-radius:12px}.active{background:#f7ce64;color:#08121f;ACTIVE_GLYPH_CSSbox-shadow:0 0 0 2px #ffe4a599}</style><div id="tile">'+spans+'</div></html>').replace('font:900 99px','font:900 99px' if role=='short' else 'font:800 88px').replace('color:#08121f','color:#08121f' if role=='short' else 'color:#14233b').replace('BASE_GLYPH_CSS',BASE_GLYPH_CSS if role=='short' else 'text-shadow:0 3px 5px #071627,0 0 3px #071627;').replace('ACTIVE_GLYPH_CSS',ACTIVE_GLYPH_CSS if role=='short' else 'text-shadow:none;')
 
 def prepare(root,payload=None):
     from .render import cards_module
@@ -58,15 +60,18 @@ def prepare(root,payload=None):
     with cards_module(read(root/'config.json')).CardRenderer() as renderer:
         p=renderer.page
         for number,(key,(text,indices)) in enumerate(variants.items()):
-            p.set_content(marker_markup(text,indices));p.evaluate('document.fonts.ready')
-            if p.locator('#tile').evaluate('(e)=>e.scrollWidth>e.clientWidth'):raise Blocked('Gold marker line overflows; use measured phrase layout')
-            path=root/f'edit/v2/word-marker-atlas/{number:03}.png';path.parent.mkdir(parents=True,exist_ok=True)
-            p.locator('#tile').screenshot(path=str(path),omit_background=True)
-            tiles.append({'key':key,'file':str(path.relative_to(root)),'sha256':digest(path)})
+            entry={'key':key}
+            for role,suffix in (('long',''),('short','-short')):
+                p.set_content(marker_markup(text,indices,role=role));p.evaluate('document.fonts.ready')
+                if p.locator('#tile').evaluate('(e)=>e.scrollWidth>e.clientWidth'):raise Blocked('Gold marker line overflows; use measured phrase layout')
+                path=root/f'edit/v2/word-marker-atlas/{number:03}{suffix}.png';path.parent.mkdir(parents=True,exist_ok=True)
+                p.locator('#tile').screenshot(path=str(path),omit_background=True)
+                entry.update({'file' if role=='long' else 'short_file':str(path.relative_to(root)), 'sha256' if role=='long' else 'short_sha256':digest(path)})
+            tiles.append(entry)
     result={'status':'MEASURED_WORD_MARKER_READY','audio_sha256':source['audio_sha256'],'master_sha256':digest(root/'audio/master.wav'),
         'transcript_sha256':digest(root/'audio/local-transcript.json'),'cue_sha256':digest(root/'lyrics-cues.json'),
         'timing_source':read(diag)['status'] if effective else 'actual local ASR word/group boundaries, no proportional interpolation','pronunciation_certification':False,
         'unresolved_policy':'Group merged ASR tokens together; unmatched authored words retain base text without fabricated marker times',
-        'cues':rows,'tiles':tiles,'transparent_background':True,'gold_marker':True,'black_panel':False}
+        'short_lyric_style_version':LYRIC_STYLE_VERSION,'cues':rows,'tiles':tiles,'transparent_background':True,'gold_marker':True,'black_panel':False}
     write(root/'edit/v2/word-marker-atlas.json',result);return {'status':result['status'],'lines':len(rows),'tiles':len(tiles),
         'unmatched_words':sum(len(r['unresolved_authored_indices']) for r in rows),'new_provider_requests':0}

@@ -96,13 +96,8 @@ def prepare(root,payload):
     write(root/'edit/v2/vocals-first-plan.json',result)
     atlas_path=root/'edit/v2/caption-atlas.json';atlas=read(atlas_path);texts={x['text'] for x in atlas}
     with cards_module(read(root/'config.json')).CardRenderer() as renderer:
-        p=renderer.page;p.set_content('<html lang="hi"><meta charset="utf-8"><style>html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;align-items:center;justify-content:center;font:800 92px/1.7 "Nirmala UI";color:#fff3d6;white-space:nowrap}</style><div id="tile"></div></html>')
-        for hook in [{'text':line} for c in shorts for h in c['hook_overlays'] for line in h['text'].splitlines()]:
-            text=hook['text']
-            if text in texts:continue
-            p.locator('#tile').evaluate('(el,text)=>el.textContent=text',text);p.evaluate('document.fonts.ready')
-            if p.locator('#tile').evaluate('(el)=>el.scrollWidth>el.clientWidth'):raise Blocked('Short hook glyphs overflow')
-            tile=root/f'edit/v2/caption-atlas/hi-{len(atlas):03}.png';p.locator('#tile').screenshot(path=str(tile),omit_background=True);atlas.append({'text':text,'file':str(tile.relative_to(root)),'sha256':digest(tile),'renderer':'Chromium complex-script shaping'});texts.add(text)
+        from .devotional_hooks import build_atlas
+        build_atlas(root,shorts,renderer.page,atlas)
     write(atlas_path,atlas)
     motion=Revision(root,'');out=root/'qa/derived-short-layout-proofs';out.mkdir(exist_ok=True)
     for cut in shorts:
@@ -118,3 +113,27 @@ def require_admission(root,plan):
     if receipt.get('plan_sha256')!=digest(root/'edit/v2/vocals-first-plan.json') or receipt.get('source_sha256')!=digest(selected_music(root)):
         raise Blocked('Local Short visual/source admission is stale')
     for cut in plan['shorts']:verify(root,cut)
+
+
+def validate_plan(root):
+    """Normal QA checks the actual selected source clock, never inventing an opening pass."""
+    from .shorts_policy import validate_pair_sections,validate_cut
+    root=Path(root);plan=read(root/'edit/v2/vocals-first-plan.json');audio=selected_music(root)
+    if plan.get('source_sha256')!=digest(audio):raise Blocked('Current source-bound Short plan required')
+    cues=read(root/'edit/v2/caption-cues.json')
+    if plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):raise Blocked('Short caption plan changed')
+    validate_pair_sections(plan['shorts'],cues,read(root/'mission.json')['sections'])
+    rows=[]
+    if plan.get('local_derivative_sources') is True:
+        require_admission(root,plan)
+        for cut in plan['shorts']:
+            result=verify(root,cut);rows.append({'id':cut['id'],'opening':result['opening'],'audio_sha256':digest(result['audio_path']),'complete_section':True})
+    else:
+        from .short_opening import evidence,opening
+        from .render import _probe
+        ev=evidence(root,audio,cues);duration=float(_probe(audio)['format']['duration'])
+        for cut in plan['shorts']:
+            qa=validate_cut(cut,cues,plan['beats'],duration);decision=opening(cut,cues,ev)
+            if not decision['eligible']:raise Blocked('Raw Short fails strict unchanged opening policy')
+            rows.append({'id':cut['id'],'opening':decision,'audio_sha256':digest(audio),'complete_section':True,'qa':qa})
+    return {'status':'PASS','policy':VERSION,'local_derivative_sources':plan.get('local_derivative_sources') is True,'long_audio_unchanged':True,'cuts':rows,'independent_phonetic_certification':False}

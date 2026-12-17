@@ -5,9 +5,12 @@ and the right action rail; preserve shaped Devanagari and transparent artwork.
 """
 import html
 
-VERSION = 'shloka-short-lyrics-safe-v1'
+VERSION = 'shloka-short-lyrics-safe-v2-contrast'
+LYRIC_STYLE_VERSION='measured-gold-glyph-contrast-v2'
+BASE_GLYPH_CSS='-webkit-text-stroke:2.6px #020711;paint-order:stroke fill;text-shadow:3px 0 #020711,-3px 0 #020711,0 3px #020711,0 -3px #020711,2px 2px #020711,-2px 2px #020711,2px -2px #020711,-2px -2px #020711,0 4px 2px #020711;'
+ACTIVE_GLYPH_CSS='-webkit-text-stroke:1px #020711;paint-order:stroke fill;text-shadow:0 1px 0 #020711;'
 TOP = 1280
-FONT_SIZE = 68
+FONT_SIZE = 76
 LEFT = 60
 RIGHT = 180
 BOTTOM = 1400
@@ -29,9 +32,9 @@ def marker_html(words, active_index, *, hook='', brand='SHLOKA BY SHLOKA'):
     .hook{{position:absolute;top:{HOOK_TOP}px;left:{LEFT}px;right:{RIGHT}px;text-align:center;
     font-size:38px;font-weight:900;color:#ffdb68;text-shadow:0 3px 7px #001}}
     .lyrics{{position:absolute;top:{TOP}px;left:{LEFT}px;right:{RIGHT}px;text-align:center;
-    font-size:{FONT_SIZE}px;font-weight:800;line-height:1.4;text-shadow:0 3px 8px #001,0 0 3px #001}}
+    font-size:{FONT_SIZE}px;font-weight:900;line-height:1.4;{BASE_GLYPH_CSS}}}
     .word{{display:inline-block;padding:0 12px;border-radius:14px}}
-    .current{{background:#f7ce64;color:#14233b;text-shadow:none;box-shadow:0 0 0 3px #ffe4a599}}
+    .current{{background:#f7ce64;color:#08121f;{ACTIVE_GLYPH_CSS}box-shadow:0 0 0 3px #ffe4a599}}
     </style><div class="brand">{html.escape(brand)}</div>
     <div class="hook">{html.escape(hook)}</div><div class="lyrics">{spans}</div></html>'''
 

@@ -32,21 +32,26 @@ def camera_bounds(bounds, width, height, start, end, time, shot, preserve=False)
             x1*width*zoom+tx,y1*height*zoom+ty)
 
 
-def follow(frame, bounds=None, output=(608,1080)):
+def follow(frame, bounds=None, output=(608,1080), *, fullbleed=False):
     """Track a head without cutting its sides; wide heads get a contain layout."""
     height,width = frame.shape[:2]
     ow,oh = output
     if bounds is None:
+        if fullbleed:raise ValueError('Full-bleed Short requires source-bound deity head annotation; no matte fallback')
         left,right = 0,width
     else:
         x0,_,x1,_ = bounds
         # Crown/ears have breathing room; a horizontal pan follows the same
         # analytic camera motion rather than a noisy per-frame face detector.
         span = min(width,max(height*ow/oh,(x1-x0)*1.28))
+        if fullbleed and span>height*ow/oh+1:
+            raise ValueError('Deity head cannot fit full-bleed crop; choose another approved scene instead of matte')
         center = (x0+x1)/2
         left = int(round(max(0,min(width-span,center-span/2))))
         right = min(width,int(math.ceil(left+span)))
     crop = frame[:,left:right]
+    if fullbleed:
+        return cv2.resize(crop,output,interpolation=cv2.INTER_LANCZOS4)
     scale = min(ow/crop.shape[1],oh/height)
     cw,ch = max(1,round(crop.shape[1]*scale)),max(1,round(height*scale))
     if cw == ow and ch == oh:
@@ -60,11 +65,11 @@ def follow(frame, bounds=None, output=(608,1080)):
     return background
 
 
-def tracked_camera(frame,bounds,start,end,time,shot,preserve=False):
+def tracked_camera(frame,bounds,start,end,time,shot,preserve=False, *, fullbleed=False):
     height,width=frame.shape[:2]
     if bounds is None or preserve:
         pixels=camera_bounds(bounds,width,height,start,end,time,shot,preserve=True)
-        return follow(frame,pixels)
+        return follow(frame,pixels,fullbleed=fullbleed)
     pixels=camera_bounds(bounds,width,height,start,end,time,shot)
     original=camera_bounds(bounds,width,height,start,end,time,shot,preserve=True)
     zoom=(pixels[2]-pixels[0])/(original[2]-original[0])
@@ -79,7 +84,7 @@ def tracked_camera(frame,bounds,start,end,time,shot,preserve=False):
     moved=cv2.warpAffine(frame,matrix,(width,height),borderMode=cv2.BORDER_REFLECT_101)
     moved_bounds=(original[0]*zoom+tx,original[1]*zoom+ty,
                   original[2]*zoom+tx,original[3]*zoom+ty)
-    return follow(moved,moved_bounds)
+    return follow(moved,moved_bounds,fullbleed=fullbleed)
 
 
 def landscape_camera(frame,bounds,start,end,time,shot):

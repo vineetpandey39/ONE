@@ -136,12 +136,25 @@ def require_private_review_source(root):
 
 
 def _upload_role_items(items, output_role):
-    if output_role not in {'all','long'}:raise Blocked('Only all or fixed Long upload role is supported')
+    if output_role not in {'all','long','shorts'}:raise Blocked('Unsupported fixed upload role')
     if output_role=='long':
         selected=[item for item in items if item.get('id')=='long']
         if len(selected)!=1:raise Blocked('Exactly one Long upload target required')
         return selected
+    if output_role=='shorts':
+        selected=[item for item in items if item.get('id') in {'short-1','short-2'}]
+        if len(selected)!=2 or {x['id'] for x in selected}!={'short-1','short-2'}:raise Blocked('Exactly two distinct Short upload targets required')
+        return selected
     return items
+
+def require_short_subscribe_cta(movie):
+    movie=Path(movie);receipt=movie.with_suffix('.subscribe.json')
+    if not receipt.is_file():raise Blocked('Short upload needs its exact subscribe CTA receipt')
+    report=read(receipt)
+    if (report.get('master_sha256')!=digest(movie) or report.get('policy')!='shloka-short-bell-click-v1'
+            or any(report.get(k) is not True for k in ('mouse_hover_click','bell_sound','source_audio_preserved'))):
+        raise Blocked('Short CTA source, mouse/click/bell or original audio preservation is unverified')
+    return report
 
 
 def upload_private(root, *, private_upload_authorized=False, output_role='all'):
@@ -152,7 +165,7 @@ def upload_private(root, *, private_upload_authorized=False, output_role='all'):
     still be reviewed safely in Studio before any public action.
     """
     root=Path(root)
-    _upload_role_items([],output_role) if output_role not in {'all','long'} else None
+    _upload_role_items([],output_role) if output_role not in {'all','long','shorts'} else None
     if not private_upload_authorized:
         raise Blocked('Explicit private upload authorization is required')
     from .thumbnail_freshness import publication_gate
@@ -186,7 +199,9 @@ def upload_private(root, *, private_upload_authorized=False, output_role='all'):
             'caption':None,'title':short['title'],'description':short['description'],
             'tags':short['tags'],'content_format':'short_form'})
     items=_upload_role_items(items,output_role)
-    require_subscribe_cta(items[0]['master'])
+    if output_role=='shorts':
+        for item in items:require_short_subscribe_cta(item['master'])
+    else:require_subscribe_cta(items[0]['master'])
     reports=[];long_id=''
     for item in items:
         if long_id:
@@ -200,6 +215,10 @@ def upload_private(root, *, private_upload_authorized=False, output_role='all'):
              'contains_synthetic_media':True,'public_publish_authorized':False}
         pkg_path=root/f'publishing/upload-{item["id"]}.json';write(pkg_path,pkg)
         sha=module.file_sha256(item['master']);prior=module.ledger_load().get(sha) or {}
+        if output_role=='shorts' and prior.get('video_id'):
+            prior_remote=module._own_video(module.refresh_access(module.load_credentials())[0],prior['video_id'])
+            if prior_remote.get('snippet',{}).get('channelId')!=CHANNEL or prior_remote.get('status',{}).get('privacyStatus')!='private' or prior_remote.get('status',{}).get('publishAt'):
+                raise Blocked('Short resume must already be private and unscheduled; public videos will not be changed')
         # This isolated client instance serves only this bound mission. Shorts
         # have no chapters; retain every other shared uploader validation.
         chapter_validator=module.validate_chapters
@@ -214,7 +233,8 @@ def upload_private(root, *, private_upload_authorized=False, output_role='all'):
         video_id=report.get('video_id') or prior.get('video_id')
         actual=module._own_video(module.refresh_access(module.load_credentials())[0],video_id)
         if (actual.get('snippet',{}).get('channelId')!=CHANNEL or
-                actual.get('status',{}).get('privacyStatus')!='private'):
+                actual.get('status',{}).get('privacyStatus')!='private' or
+                (output_role=='shorts' and actual.get('status',{}).get('publishAt'))):
             raise Blocked('Remote private/channel verification failed')
         safe={'id':item['id'],'video_id':video_id,'studio_url':f'https://studio.youtube.com/video/{video_id}/edit',
               'visibility':'private','channel_id':CHANNEL,'master_sha256':digest(item['master']),
@@ -226,8 +246,9 @@ def upload_private(root, *, private_upload_authorized=False, output_role='all'):
     receipt={'status':'UPLOADED_PRIVATE','channel_id':CHANNEL,'items':reports,
              'public_publish_authorized':False,'pronunciation_review':'PENDING',
              'additional_music_credits':0}
-    if output_role=='long':receipt['output_role']='long'
-    write(root/('publishing/private-upload-long-receipt.json' if output_role=='long' else 'publishing/private-upload-receipt.json'),receipt)
+    if output_role!='all':receipt['output_role']=output_role
+    suffix='-'+output_role if output_role!='all' else ''
+    write(root/f'publishing/private-upload{suffix}-receipt.json',receipt)
     return receipt
 
 

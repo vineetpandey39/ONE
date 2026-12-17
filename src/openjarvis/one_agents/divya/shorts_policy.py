@@ -62,8 +62,8 @@ def validate_cut(cut, cues, beats, duration):
     selected=[c for c in cues if c['end']>start and c['start']<end]
     if not selected or any(c['start']<start-0.001 or c['end']>end+0.001 for c in selected):
         raise Blocked('Short cuts through a sung caption/phrase')
-    if selected[0]['start']-start>1:
-        raise Blocked('Vocals and caption must begin within one second')
+    if selected[0]['start']-start>.5:
+        raise Blocked('Vocals and caption must begin within half a second')
     if end-selected[-1]['end']>1:
         raise Blocked('Instrumental tail exceeds one second')
     if not selected[-1]['text'].rstrip().endswith(('।','॥','.','!','?')):
@@ -89,6 +89,29 @@ def _same_lyrics(first, second):
     # Also reject a chorus padded with a small amount of new material.
     return not first or not second or len(first & second)/min(len(first),len(second))>=0.8
 
+
+def _section_role(section):
+    name=str(section.get('name') or section.get('label') or '').casefold()
+    if any(x in name for x in ('अंतरा','antara','verse')):return 'antara'
+    if any(x in name for x in ('मुखड़ा','मुखड़ा','mukhda','chorus')):return 'mukhda'
+    return None
+
+def _has_pair_roles(sections):return {'antara','mukhda'}<={_section_role(s) for s in sections or []}
+
+def _cut_role(cut,cues,sections):
+    indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']];cursor=0
+    for section in sections or []:
+        end=cursor+len(section.get('lines',[]))
+        if indices==list(range(cursor,end)):return _section_role(section)
+        cursor=end
+    return None
+
+def _pair_roles(cuts,cues,sections,raise_error=True):
+    # Keep traditional/non-bhajan section layouts intact. Named original bhajans
+    # must contain exactly one whole Antara and one whole returning Mukhda.
+    ok=not _has_pair_roles(sections) or sorted([_cut_role(c,cues,sections) or '' for c in cuts])==['antara','mukhda']
+    if not ok and raise_error:raise Blocked('Original bhajan Shorts require one complete Antara and one complete Mukhda, not two verses or combined sections')
+    return ok
 
 def select_cuts(cues, beats, duration, count=2, sections=None, *, opening_evidence=None, opening_gate=True, pcm=None, diagnostics=None):
     if not cues or not beats:
@@ -151,7 +174,9 @@ def select_cuts(cues, beats, duration, count=2, sections=None, *, opening_eviden
     candidates.sort(key=lambda x:(x[0],x[1]))
 
     def choose(offset, selected):
-        if len(selected)==count:return selected
+        if len(selected)==count:
+            if count==2 and sections and not _pair_roles([x[2] for x in selected],cues,sections,raise_error=False):return None
+            return selected
         for index in range(offset,len(candidates)):
             candidate=candidates[index]
             cut,words=candidate[2:]
@@ -163,10 +188,10 @@ def select_cuts(cues, beats, duration, count=2, sections=None, *, opening_eviden
 
     selected=choose(0,[])
     if selected is None:
-        raise Blocked('Not enough lyrically diverse, complete audio-opening-v3 eligible sections; review source before a separately approved85–90BPM Short pilot. No automatic generation or time stretching')
+        raise Blocked('Not enough lyrically diverse, complete Antara and Mukhda sections in the approved recording; review measured same-source rest trimming or modest pitch-preserving Short-only tempo. New Short music generation is prohibited')
     chosen=[candidate[2] for candidate in selected]
     result=[]
-    for i,cut in enumerate(sorted(chosen,key=lambda c:c['start']),1):
+    for i,cut in enumerate(sorted(chosen,key=lambda c:(_cut_role(c,cues,sections)!='antara',c['start']) if _has_pair_roles(sections) else (c['start'],)),1):
         item=dict(cut,id=f'short-{i:02}',
                   rationale=('Distinct whole sections, source-bound compact audio opening, safe pre-word lead' if sections else
                              'Distinct complete sentences and measured phrase boundary'))
@@ -192,6 +217,8 @@ def validate_pair_sections(cuts,cues,sections):
     a,b=cuts
     if ((a['start']<b['end'] and b['start']<a['end']) or _same_lyrics(_lyric_words(a,cues),_lyric_words(b,cues))):
         raise Blocked('Short pair overlaps or repeats the same lyrics')
+    _pair_roles(cuts,cues,sections)
+    if _has_pair_roles(sections) and [_cut_role(c,cues,sections) for c in cuts]!=['antara','mukhda']:raise Blocked('Short1 must be the complete Antara; Short2 must be the complete Mukhda')
     return True
 
 
@@ -270,7 +297,7 @@ def _review(root,beatmap,ev,diagnostics,preview,reason):
             'cue_sha256':digest(root/'edit/v2/caption-cues.json'),
             'opening_policy_code_sha256':digest(__import__('pathlib').Path(__file__).with_name('short_opening.py')),
             'candidates':diagnostics,'retry_unchanged_source':False,
-            'recommendation':'Review compact whole lyrical sections first; if fewer than two diverse eligible sections remain, consider a separately approved85–90BPM Short-specific pilot. Never autoCreate or accelerate the approved long song.',
+            'recommendation':'Use the same approved continuous Suno recording: one complete Antara then one complete Mukhda. Review only measured instrumental rest trimming and modest pitch-preserving Short-only tempo if required; no new Short music or BPM pilot, and never alter the Long song.',
             'automatic_generation_authorized':False,'long_form_unchanged':True}
     write(root/('qa/short-opening-preview.json' if preview else 'qa/short-opening-review.json'),result)
     if not preview:raise Blocked('Short opening v3 requires source review; unchanged-source retries forbidden. See qa/short-opening-review.json')

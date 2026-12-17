@@ -1,0 +1,13 @@
+{
+  "schema": "one.shloka-shorts-standing-delivery/v1",
+  "version": "shorts-native-stagger-v1",
+  "activated_at_utc": "2026-12-16T16:49:14Z",
+  "brand": "shloka_by_shloka",
+  "channel_id": "UCBT4mvZShb768lDFc6NcUvw",
+  "owner_authorization": "Owner instructed locking the approved Shorts strategy for every NEW future run, including public Shorts with a10–15minute gap; default15minutes. Existing episodes are excluded from automatic enrollment.",
+  "enabled": true,
+  "default_gap_minutes": 15,
+  "minimum_gap_minutes": 10,
+  "maximum_gap_minutes": 15,
+  "long_mutation_authorized": false
+}

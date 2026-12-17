@@ -55,12 +55,13 @@ class Revision(Motion):
             self.atlas[item['text']]=tile
         super().__init__(root,self.mission,read(root/'edit/v2/caption-cues.json'))
         self.portrait_scenes=self.mission['scenes']
-        self.word_marker=None;self.marker_tiles={}
+        self.word_marker=None;self.marker_tiles={};self._short_marker_tiles={}
         if self.mission.get('word_highlighter_required'):
             self.word_marker=read(root/'edit/v2/word-marker-atlas.json')
             if self.word_marker['master_sha256']!=digest(root/'audio/master.wav') or self.word_marker['cue_sha256']!=digest(root/'lyrics-cues.json'):
                 raise ValueError('Measured word marker is stale')
             self.marker_tiles={row['key']:cv2.imread(str(root/row['file']),cv2.IMREAD_UNCHANGED) for row in self.word_marker['tiles']}
+            self._short_marker_tiles={row['key']:cv2.imread(str(root/row.get('short_file',row['file'])),cv2.IMREAD_UNCHANGED) for row in self.word_marker['tiles']}
         from .scene_overlays import scene_context
         self.overlay_scenes=[scene_context(s,self.mission) for s in self.portrait_scenes]
         self.portrait_follow={}
@@ -120,20 +121,25 @@ class Revision(Motion):
                 hook=next(h for h in self._emotion_hooks[key] if h['start_offset']<=offset<h['end_offset'])
                 shot=hook.get('fullbleed_scene')
                 if not shot:raise Blocked('Hook needs approved real-headroom image for full-bleed top type')
-                path=artifact(self.hook_root,shot['image'])
-                if digest(path)!=shot['image_sha256']:raise Blocked('Hook image source changed')
-                image=cv2.imread(str(path));ih,iw=image.shape[:2]
-                # Full-height native image crop: no matte, inset, padding or stretch.
-                wide=cv2.resize(image,(round(iw*1920/ih),1920),interpolation=cv2.INTER_LANCZOS4)
-                left=max(0,min(wide.shape[1]-1080,round(wide.shape[1]*shot.get('center_x',.5)-540)))
-                return cv2.resize(wide[:,left:left+1080],(W,H),interpolation=cv2.INTER_LINEAR)
+                cache=getattr(self,'_hook_scene_cache',None)
+                if cache is None:self._hook_scene_cache=cache={}
+                scene_key=(shot['image'],shot['image_sha256'],shot.get('center_x',.5))
+                if scene_key not in cache:
+                    path=artifact(self.hook_root,shot['image'])
+                    if digest(path)!=shot['image_sha256']:raise Blocked('Hook image source changed')
+                    image=cv2.imread(str(path));ih,iw=image.shape[:2]
+                    # Immutable source-bound crop admitted once per render job.
+                    wide=cv2.resize(image,(round(iw*1920/ih),1920),interpolation=cv2.INTER_LANCZOS4)
+                    left=max(0,min(wide.shape[1]-1080,round(wide.shape[1]*shot.get('center_x',.5)-540)))
+                    cache[scene_key]=cv2.resize(wide[:,left:left+1080],(W,H),interpolation=cv2.INTER_LINEAR)
+                return cache[scene_key].copy()
         selection=self._portrait_visual(t)
         if selection:
             from .portrait_follow import tracked_camera
             rows,n,offset=selection
             def view(k):
                 row=rows[k];asset=next(i for i,scene in enumerate(self.portrait_scenes) if scene['image']==row['image'])
-                return cv2.resize(tracked_camera(self.images[asset],self.portrait_follow.get(row['image']),row['start_offset'],row['end_offset'],offset,asset),(W,H),interpolation=cv2.INTER_LINEAR)
+                return cv2.resize(tracked_camera(self.images[asset],self.portrait_follow.get(row['image']),row['start_offset'],row['end_offset'],offset,asset,fullbleed=True),(W,H),interpolation=cv2.INTER_LINEAR)
             current=view(n);u=(offset-rows[n]['start_offset'])/.55
             return cv2.addWeighted(view(n-1),1-u,current,u,0) if n and 0<=u<1 else current
         if getattr(self,'_portrait_follow_active',False):
@@ -145,12 +151,13 @@ class Revision(Motion):
             if short and self.short_layout and short['id'] in self.short_layout['short_ids'] and scene['image'] in self.short_layout['follow_images']:preserve=False
             if preserve:
                 from .portrait_follow import follow
+                if short:raise ValueError('Short full-bleed scene requires deity annotation; preserve_full_frame matte is forbidden')
                 return cv2.resize(follow(self.images[self.order[index]],None),(W,H),interpolation=cv2.INTER_LINEAR)
             bounds=self.portrait_follow.get(scene['image'])
             if short and self.short_layout and short['id'] in self.short_layout['short_ids']:
                 bounds=self.short_layout.get('head_bounds_overrides',{}).get(scene['image'],bounds)
             source=tracked_camera(self.images[self.order[index]],bounds,
-                                  *self.bounds[index:index+2],t,index,preserve=preserve)
+                                  *self.bounds[index:index+2],t,index,preserve=preserve,fullbleed=bool(short))
             # Both sides of a dissolve are independently centered. Interpolating
             # landscape crop centers between shots clips both faces mid-change.
             return cv2.resize(source,(W,H),interpolation=cv2.INTER_LINEAR)
@@ -180,11 +187,12 @@ class Revision(Motion):
         alpha=tile[:,:,3:4].astype(np.float32)/255*opacity
         roi=frame[y:y+th,x:x+tw];roi[:]=np.clip(roi*(1-alpha)+tile[:,:,:3]*alpha,0,255).astype(np.uint8)
 
-    def paste_marker(self,frame,t,y,width=1440,opacity=1):
+    def paste_marker(self,frame,t,y,width=1440,opacity=1,*,shorts=False):
         cue=next((c for c in self.word_marker['cues'] if c['start']<=t<c['end']),None)
         if cue is None:return
         group=next((g for g in cue['groups'] if g['start']<=t<g['end']),None)
-        tile=self.marker_tiles[group['key'] if group else cue['base_key']]
+        bank=getattr(self,'_short_marker_tiles',self.marker_tiles) if shorts else self.marker_tiles
+        tile=bank[group['key'] if group else cue['base_key']]
         height=round(tile.shape[0]*width/tile.shape[1]);tile=cv2.resize(tile,(width,height),interpolation=cv2.INTER_LANCZOS4)
         x=(frame.shape[1]-width)//2;alpha=tile[:,:,3:4].astype(np.float32)/255*opacity
         roi=frame[y:y+height,x:x+width];roi[:]=np.clip(roi*(1-alpha)+tile[:,:,:3]*alpha,0,255).astype(np.uint8)
@@ -275,7 +283,7 @@ class Revision(Motion):
         # Shaped glyphs float over artwork, above app controls, without a black panel.
         current=next((c for c in self.cues if c['start']<=t<c['end']),None)
         if current:
-            if self.word_marker:self.paste_marker(frame,t,SHORT_LYRIC_TOP,840)
+            if self.word_marker:self.paste_marker(frame,t,SHORT_LYRIC_TOP,840,shorts=True)
             else:self.paste_text(frame,current['text'],SHORT_LYRIC_TOP,720)
         if t<6.4 and not current:self.paste_text(frame,self.display_title,SHORT_LYRIC_TOP,720)
         if self.brand_label:
@@ -395,7 +403,7 @@ def main():
             validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
             validate_retention_hooks(cut)
         beatmap=plan
-    signature=fingerprint({'word_marker':motion.word_marker,'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
+    signature=fingerprint({'word_marker':motion.word_marker,'hook_code':digest(Path(__file__).with_name('devotional_hooks.py')),'framing_code':digest(Path(__file__).with_name('portrait_follow.py')),'hook_package':read(root/'review-package/devotional-emotion-hooks.json') if beatmap.get('shorts') else None,'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})
     chunks=out/'chunks';chunks.mkdir(exist_ok=True);paths=[]
     for start in ([] if args.shorts_only else range(0,math.ceil(motion.duration),15)):
         seconds=min(15,motion.duration-start)

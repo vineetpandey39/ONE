@@ -13,6 +13,7 @@ from .floor12 import BRAND, CHANNEL
 from .providers import music_payload
 from .songwriting import commission_fields
 from .worker import lyrics_binding
+from .shorts_delivery import enroll_on_create
 
 
 FRIDAY_LAKSHMI_LYRICS = [
@@ -366,6 +367,7 @@ RAVI_PRADOSH_SHIVA_SCENES = [
 ]
 
 
+@enroll_on_create
 def create_tulsi_vivah_mission(root: Path, *, day: date) -> dict:
     """Prepare an original, no-spend Tulsi Vivah production commission."""
     title = "तुलसी मैया संग शालिग्राम | Tulsi Vivah Bhajan 2026 | Shloka By Shloka"
@@ -473,6 +475,7 @@ def create_tulsi_vivah_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "paid_attempts_authorized": 0}
 
 
+@enroll_on_create
 def create_ravi_pradosh_shiva_mission(root: Path, *, day: date) -> dict:
     """Prepare today's original Kashi Vishwanath / Ravi Pradosh Shiva package."""
     root = Path(root).resolve()
@@ -605,6 +608,7 @@ def create_ravi_pradosh_shiva_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7200, "paid_attempts_authorized": 0}
 
 
+@enroll_on_create
 def create_kartik_purnima_vishnu_mission(root: Path, *, day: date) -> dict:
     """Prepare a no-spend public-domain Vishnu Aarti for Kartik Purnima search demand."""
     root = Path(root).resolve()
@@ -755,6 +759,7 @@ def create_kartik_purnima_vishnu_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
 
 
+@enroll_on_create
 def create_wednesday_ganesh_mission(root: Path, *, day: date) -> dict:
     """Prepare a strict original Wednesday Ganesh bhajan without provider side effects."""
     root = Path(root).resolve()
@@ -874,6 +879,7 @@ def create_wednesday_ganesh_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
 
 
+@enroll_on_create
 def create_saturday_hanuman_mission(root: Path, *, day: date) -> dict:
     """Prepare a strict original Saturday Hanuman bhajan without provider side effects."""
     root = Path(root).resolve()
@@ -1061,6 +1067,7 @@ def create_saturday_hanuman_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
 
 
+@enroll_on_create
 def create_thursday_vishnu_mission(root: Path, *, day: date) -> dict:
     """Prepare a generic Thursday Shri Hari bhajan with one continuous music identity."""
     root = Path(root).resolve()
@@ -1198,6 +1205,7 @@ def create_thursday_vishnu_mission(root: Path, *, day: date) -> dict:
             "duration_seconds": 480, "estimated_music_credits": 7198, "paid_attempts_authorized": 0}
 
 
+@enroll_on_create
 def create_daily_mission(root: Path, *, day: date, deity: str = "Lakshmi") -> dict:
     """Create today's review package without provider or publishing side effects."""
     root = Path(root).resolve()

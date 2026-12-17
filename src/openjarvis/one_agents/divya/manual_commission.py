@@ -256,5 +256,7 @@ def prepare(payload, *, policy_path=None, today=None):
     for name in STAGES[1:]:
         journal.data['stages'].setdefault(name,{'status':'PENDING','attempts':0,'cost_usd':0})
     journal.save()
+    from .shorts_delivery import enroll_created
+    enroll_created(root,existed_before=False)
     return {'status':'LYRICS_REVIEW_PENDING','root':str(root),'mission_id':m['mission_id'],'cost_credits':0,
             'lyrics':str(root/'review-package/lyrics-preview.txt'),'new_provider_requests':0}

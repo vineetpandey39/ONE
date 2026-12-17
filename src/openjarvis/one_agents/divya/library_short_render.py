@@ -10,12 +10,27 @@ from .shorts_lyrics import marker_html, validate_bounds, VERSION
 from .portrait_vfx import shot_plan, camera_filter, render_overlay, DEFAULT_PROTECTED
 
 
+def require_v4_library_admission(root,mission,timing_sha256):
+    """Do not export the legacy title-box renderer as compliant future v4 output.
+
+    Official mobile-library audio remains native and unembedded. The original
+    Suno hook adapter cannot truthfully certify this different sound clock.
+    """
+    from .shorts_delivery import enrollment
+    if not enrollment(root):return {'status':'LEGACY_UNENROLLED_LIBRARY_RENDER','v4_compliance_claimed':False}
+    path=Path(root)/'qa/library-v4-admission.json'
+    value={'status':'REVIEW_REQUIRED_LIBRARY_V4_RENDERER_ADAPTATION','music_source':'youtube_shorts_library','word_marker_timing_sha256':timing_sha256,'mission_id':mission.get('mission_id'),'required':['two source-bound devotional emotional hooks at0–5 and5–10s','electric-yellow-black-outline-v4 atlas','scene-local fullbleed top geometry with actual crown/face clearance','official library sound and measured timing binding, not selected Suno source clock'], 'reason':'Current library renderer burns legacy display-title hook into per-word states; v4 source-clock/geometry integration is not implemented. No generic title-box fallback for enrolled future Shorts.','retry_unchanged_source':False,'v4_compliance_claimed':False,'official_library_music_embedded':False,'new_music_generation_authorized':False}
+    write(path,value)
+    raise Blocked('Enrolled official-library Short requires actual v4 hook/source-clock renderer adaptation before export; no legacy generic fallback')
+
+
 def render_inputs(root):
     m = read(root/'mission.json')
     raw = (root/'word-marker-timing.json').read_bytes()
     timing = json.loads(raw.decode('utf-8'))
     if m.get('music_source')!='youtube_shorts_library':
         raise Blocked('Official-library render requires an explicit library mission')
+    require_v4_library_admission(root,m,hashlib.sha256(raw).hexdigest())
     try:
         duration = float(timing['duration'])
     except (KeyError, TypeError, ValueError) as exc:

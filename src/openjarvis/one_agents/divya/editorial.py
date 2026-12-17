@@ -108,7 +108,7 @@ def prepare(root, draft=False, long_only=False):
     write(root/'edit/v2/editorial-profile.json',profile)
     write(root/'edit/v2/caption-cues.json',cs)
     result=_short_plan_for_role(root,long_only)
-    hook_texts={line for short in result['shorts'] for hook in short['hook_overlays'] for line in hook['text'].splitlines()}
+    hook_texts=set() # Emotional hooks are shaped as complete styled tiles below.
     atlas=[]
     with cards_module(config).CardRenderer() as r:
         p=r.page
@@ -122,5 +122,7 @@ def prepare(root, draft=False, long_only=False):
             path=root/f'edit/v2/caption-atlas/hi-{n:03}.png';path.parent.mkdir(parents=True,exist_ok=True)
             p.locator('#tile').screenshot(path=str(path),omit_background=True)
             atlas.append({'text':text,'file':str(path.relative_to(root)),'sha256':digest(path),'renderer':'Chromium complex-script shaping'})
+        from .devotional_hooks import build_atlas
+        build_atlas(root,result['shorts'],p,atlas)
     write(root/'edit/v2/caption-atlas.json',atlas)
     return {'status':'REVIEW_READY','files':[str(root/'edit/v2/editorial-profile.json'),str(root/'edit/v2/caption-atlas.json')]+result['files']}

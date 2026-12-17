@@ -17,10 +17,11 @@ def verify_snippet(actual,expected,privacy="private"):
 
 def verify(root,expected_privacy="private",output_role="all"):
     from .publishing import client
-    if output_role not in {'all','long'}:raise Blocked('Unsupported fixed readback role')
-    suffix='-long' if output_role=='long' else ''
+    if output_role not in {'all','long','shorts'}:raise Blocked('Unsupported fixed readback role')
+    if output_role=='shorts' and expected_privacy!='private':raise Blocked('Shorts-only readback is private-only; no public authorization')
+    suffix='-'+output_role if output_role!='all' else ''
     root=Path(root);receipt=read(root/f'publishing/private-upload{suffix}-receipt.json')
-    expected_ids={'long'} if output_role=='long' else {'long','short-1','short-2'}
+    expected_ids={'long'} if output_role=='long' else ({'short-1','short-2'} if output_role=='shorts' else {'long','short-1','short-2'})
     if receipt.get('status')!='UPLOADED_PRIVATE' or {x.get('id') for x in receipt.get('items',[])}!=expected_ids or len(receipt.get('items',[]))!=len(expected_ids):
         raise Blocked('Exact role-bound private upload receipt required before readback')
     if expected_privacy not in {'private','public'}:raise Blocked('Unsupported verified visibility')
@@ -33,11 +34,16 @@ def verify(root,expected_privacy="private",output_role="all"):
     ledger=module.ledger_load();rows=[]
     for item in receipt['items']:
         expected=read(root/f'publishing/upload-{item["id"]}.json');media=Path(expected['master'])
+        if output_role=='shorts':
+            expected_path=(root/f'edit/unbranded/part-{1 if item["id"]=="short-1" else 2}.mp4').resolve()
+            if media.resolve()!=expected_path or expected.get('content_format')!='short_form' or expected.get('upload',{}).get('privacyStatus')!='private' or expected.get('upload',{}).get('publishAt'):
+                raise Blocked('Short readback package target must be private unscheduled role-bound media')
         sha=digest(media);prior=ledger.get(sha) or {}
         if prior.get('video_id')!=item['video_id'] or sha!=item['master_sha256']:
             raise Blocked('Private upload source/ledger binding changed')
         if prior.get('thumbnail_set') is not True:raise Blocked('Custom thumbnail upload was not acknowledged as saved')
         actual=module._own_video(access,item['video_id']);checks=verify_snippet(actual,expected,expected_privacy)
+        if output_role=='shorts' and actual.get('status',{}).get('publishAt'):raise Blocked('Private Short is unexpectedly scheduled')
         thumbnails=actual['snippet'].get('thumbnails') or {}
         if not thumbnails:raise Blocked('Remote thumbnail metadata missing')
         selected=max(thumbnails.values(),key=lambda t:int(t.get('width',0))*int(t.get('height',0)))
@@ -57,5 +63,5 @@ def verify(root,expected_privacy="private",output_role="all"):
             'thumbnail_visual_review':'PENDING_CODEX_INSPECTION'})
     result={'status':expected_privacy.upper()+'_CHANNEL_SEO_READBACK_VERIFIED','checked_at_utc':datetime.now(timezone.utc).isoformat(),
         'channel_id':CHANNEL,'items':rows,'uploaded':True,'published':expected_privacy=='public','public_release_authorized':expected_privacy=='public'}
-    if output_role=='long':result['output_role']='long'
+    if output_role!='all':result['output_role']=output_role
     write(root/f'publishing/{expected_privacy}-upload{suffix}-readback.json',result);return result
