@@ -288,7 +288,7 @@ def image_provider(path, shot):
     return receipt
 
 
-def image_batch_provider(path, shots, *, reference_already_attached=True):
+def image_batch_provider(path, shots, *, reference_already_attached=True, checkpoint_dir=None):
     """Generate all missing episode frames in one persistent ChatGPT chat."""
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     from openjarvis.one_agents.planexium_adapters import LaoDraft
@@ -308,7 +308,10 @@ def image_batch_provider(path, shots, *, reference_already_attached=True):
     if not missing:
         return {"status": "reused", "count": len(shots)}
     output_root = Path(missing[0]["image"]).parent
-    batch_plan = path / "runtime" / "chatgpt-image-batch-plan.json"
+    checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else path / "runtime"
+    if not checkpoint_dir.resolve().is_relative_to((path / "runtime").resolve()):
+        raise ValueError("Batch checkpoint escapes mission runtime")
+    batch_plan = checkpoint_dir / "chatgpt-image-batch-plan.json"
     # A small number of biography shots can be refused repeatedly when a prompt
     # combines a named public figure, multiple ages, awards, or a close portrait.
     # Preserve the editorial beat while switching only those failed frames to
@@ -381,7 +384,7 @@ def image_batch_provider(path, shots, *, reference_already_attached=True):
     plan_tag = digest(batch_plan)[:12]
     result, provider_job = provider.run(
         f"Origin to Ovation - {manifest['subject']} - {missing[0]['shot_id']}-{missing[-1]['shot_id']} single chat",
-        steps, {}, path / "runtime" / "providers" / f"remaining-images-single-chat-{plan_tag}.json",
+        steps, {}, checkpoint_dir / "providers" / f"remaining-images-single-chat-{plan_tag}.json",
         timeout=21600)
     absent = [shot["shot_id"] for shot in missing if not (Path(shot["image"]).is_file()
               and Path(shot["image"]).stat().st_size > 10000)]
@@ -389,7 +392,7 @@ def image_batch_provider(path, shots, *, reference_already_attached=True):
         raise RuntimeError(f"Single-chat batch left frames missing: {', '.join(absent)}")
     for shot in missing:
         output = Path(shot["image"])
-        write(path / "runtime" / "images" / f"{shot['shot_id']}.json", {
+        write(checkpoint_dir / "images" / f"{shot['shot_id']}.json", {
             "status": "generated", "provider": "ChatGPT via LAO single-chat batch",
             "provider_job": provider_job, "sha256": digest(output),
             "editorial_review": "pending"})

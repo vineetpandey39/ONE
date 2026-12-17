@@ -38,12 +38,16 @@ def run(path, payload):
     groups = {}
     for shot in shots:
         groups.setdefault(shot["reference"], []).append(shot)
-    for group in groups.values():
-        p.image_batch_provider(path, group, reference_already_attached=False)
+    provider_results = []
+    for index, group in enumerate(groups.values()):
+        options = {}
+        if audit.get("staging_name"):
+            options["checkpoint_dir"] = path / "runtime" / "visual-repair" / bound / str(index)
+        provider_results.append(p.image_batch_provider(path, group, reference_already_attached=False, **options))
     receipt = {"status": "visual_review_required", "reference_sha256": p.digest(identity_reference),
                "candidates": [{"shot_id": s["shot_id"], "image": s["image"],
                                "sha256": p.digest(Path(s["image"]))} for s in shots],
-               "originals_preserved": True, "upload_authorized": False}
+               "provider_results": provider_results, "originals_preserved": True, "upload_authorized": False}
     p.write(path / "runtime/visual-repair-result.json", receipt)
     return {"_blocked": True, **receipt,
             "blocked_reason": "Corrected candidates require visual QC before replacement and final render"}
