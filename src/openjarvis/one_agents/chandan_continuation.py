@@ -183,6 +183,67 @@ def resume_held_scene_review(previous_job_id, *, runtime=None):
         return job
 
 
+def resume_visual_repair(previous_job_id, revision, *, runtime=None):
+    """Launch a hash-bound repair revision without replacing prior evidence."""
+    from datetime import datetime, timedelta, timezone
+    from .chandan_visual_repair import request_file
+    from .helios_repair_coordination import external_repair_guard
+    from .helios_self_heal import _active_for_agent, _launch_fresh_code_job
+    if runtime is None:
+        from . import runtime
+    previous = runtime.get_job(previous_job_id)
+    packet = json.loads(previous["task"])
+    result = json.loads(previous.get("result") or "{}")
+    if (previous["agent_id"] != "chandan" or previous["status"] != "blocked"
+            or packet.get("checkpoint") != VISUAL_REPAIR
+            or result.get("status") != "visual_review_required"):
+        raise ValueError("Held visual repair lineage required")
+    path = pipeline.mission_path(packet)
+    manifest = owned_manifest(path)
+    reference = reference_file(path, manifest)
+    task = {**packet, "repair_revision": revision, "continuation_of": previous_job_id,
+            "retry_of": previous_job_id}
+    request = request_file(path, task)
+    audit = pipeline.read(request)
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    if (audit.get("source_job") != previous_job_id or audit.get("business_date") != today
+            or audit.get("reference_sha256") != pipeline.digest(reference)):
+        raise ValueError("Revised request must bind today's hold and reference")
+    allowed = {item["shot_id"] for item in result["candidates"]}
+    selected = [item["shot_id"] for item in audit["rejected"]]
+    if not selected or len(set(selected)) != len(selected) or not set(selected) <= allowed:
+        raise ValueError("Revised repair must target only held candidates")
+    evidence = {str(request): pipeline.digest(request), str(reference): pipeline.digest(reference)}
+    older_request = request_file(path, packet)
+    older_audit = pipeline.read(older_request)
+    inputs = {item["shot_id"]: item for item in older_audit["rejected"]}
+    for item in audit["rejected"]:
+        original = inputs[item["shot_id"]]
+        source = Path(item["original"]).resolve()
+        conditioning = Path(item["conditioning_reference"]).resolve()
+        if (str(source) != str(Path(original["original"]).resolve())
+                or pipeline.digest(source) != original["original_sha256"]
+                or item["original_sha256"] != original["original_sha256"]
+                or not item["repair_prompt"].strip()
+                or not conditioning.is_relative_to(path.resolve())
+                or pipeline.digest(conditioning) != item["conditioning_reference_sha256"]):
+            raise ValueError("Revised frame inputs are missing, changed, or unscoped")
+        evidence[str(source)] = item["original_sha256"]
+        evidence[str(conditioning)] = item["conditioning_reference_sha256"]
+    task["evidence"] = evidence
+    task.pop("shot_ids", None)
+    pipeline.verify_packet(task, path, "chandan")
+    with external_repair_guard(runtime._connect, previous):
+        if _active_for_agent(runtime._connect, "chandan", previous_job_id):
+            raise ValueError("CHANDAN already has active work")
+        dedupe = f"{pipeline.BRAND}:{path.name}:{VISUAL_REPAIR}:{revision}"
+        job = runtime.enqueue_job("chandan", json.dumps(task), mode="execute", reserved=True,
+                                  dedupe_key=dedupe)
+        if job.get("status") == "reserved":
+            _launch_fresh_code_job(job["id"])
+        return job
+
+
 def run_checkpoint(path, job, payload):
     """Called inside the governed worker, before any image batch or phase advancement."""
     manifest = owned_manifest(path)

@@ -4,13 +4,24 @@ import shutil
 from . import origin_to_ovation as p
 
 
+def request_file(path, payload):
+    from re import fullmatch
+    revision = payload.get("repair_revision")
+    if revision is None:
+        return path / "runtime/visual-repair-request.json"
+    if not fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", revision):
+        raise ValueError("Invalid visual repair revision")
+    return path / "runtime/visual-repair" / revision / "request.json"
+
+
 def run(path, payload):
-    audit_path = path / "runtime/visual-repair-request.json"
+    audit_path = request_file(path, payload)
     bound = next((sha for name, sha in payload.get("evidence", {}).items()
                   if Path(name).resolve() == audit_path.resolve()), None)
     if bound != p.digest(audit_path):
         raise ValueError("Visual repair requires a hash-bound request")
     audit = p.read(audit_path)
+    revised = payload.get("repair_revision") is not None
     manifest = p.read(path / "mission.json")
     identity_reference = Path(manifest["character_reference"])
     if p.digest(identity_reference) != audit["reference_sha256"]:
@@ -18,11 +29,11 @@ def run(path, payload):
     reference = Path(audit.get("conditioning_reference") or identity_reference)
     if not reference.resolve().is_relative_to(path.resolve()) or not reference.is_file():
         raise ValueError("Repair conditioning must be mission-scoped")
-    staging = path / "production" / audit.get("staging_name", "visual-repair-v1")
+    staging_name = ("visual-repair-" + payload["repair_revision"] if revised
+                    else audit.get("staging_name", "visual-repair-v1"))
+    staging = path / "production" / staging_name
     if not staging.resolve().is_relative_to((path / "production").resolve()):
         raise ValueError("Repair staging escapes mission")
-    staging.mkdir(exist_ok=True)
-    plan = {s["shot_id"]: s for s in p.read(path / "production/master-v1/shot-plan.json")}
     shots = []
     for item in audit["rejected"]:
         if payload.get("shot_ids") and item["shot_id"] not in payload["shot_ids"]:
@@ -30,7 +41,11 @@ def run(path, payload):
         original = Path(item["original"])
         if p.digest(original) != item["original_sha256"]:
             raise ValueError("Rejected source changed before review")
-        shots.append({"shot_id": item["shot_id"], "reference": item.get("conditioning_reference", str(reference)),
+        conditioning = Path(item.get("conditioning_reference", str(reference))).resolve()
+        if revised and (not conditioning.is_relative_to(path.resolve()) or not conditioning.is_file()
+                        or payload["evidence"].get(str(conditioning)) != p.digest(conditioning)):
+            raise ValueError("Revised repair conditioning requires bound mission evidence")
+        shots.append({"shot_id": item["shot_id"], "reference": str(conditioning),
                       "image": str(staging / (item["shot_id"] + ".png")),
                       "prompt": item["repair_prompt"]})
     # Reattach conditioning when changing between identity portraits and action
@@ -38,17 +53,21 @@ def run(path, payload):
     groups = {}
     for shot in shots:
         groups.setdefault(shot["reference"], []).append(shot)
+    if not shots:
+        raise ValueError("Visual repair has no scoped shots")
+    staging.mkdir(exist_ok=True)
     provider_results = []
     for index, group in enumerate(groups.values()):
         options = {}
-        if audit.get("staging_name"):
+        if revised or audit.get("staging_name"):
             options["checkpoint_dir"] = path / "runtime" / "visual-repair" / bound / str(index)
         provider_results.append(p.image_batch_provider(path, group, reference_already_attached=False, **options))
     receipt = {"status": "visual_review_required", "reference_sha256": p.digest(identity_reference),
                "candidates": [{"shot_id": s["shot_id"], "image": s["image"],
                                "sha256": p.digest(Path(s["image"]))} for s in shots],
                "provider_results": provider_results, "originals_preserved": True, "upload_authorized": False}
-    p.write(path / "runtime/visual-repair-result.json", receipt)
+    target = audit_path.with_name("result.json") if revised else path / "runtime/visual-repair-result.json"
+    p.write(target, receipt)
     return {"_blocked": True, **receipt,
             "blocked_reason": "Corrected candidates require visual QC before replacement and final render"}
 
