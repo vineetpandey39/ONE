@@ -260,6 +260,11 @@ def set_short_thumbnail(video_id: str, thumbnail: Path, *, receipt_path: Path | 
             # The preview button is a hover overlay and is normally hidden
             # after reload.  Verify its persisted image data instead of
             # treating overlay visibility as upload state.
+            # Reload resets the viewport. The thumbnail editor is lazy-loaded,
+            # so bring the section back into view before waiting for persisted data.
+            section = page.get_by_text(THUMBNAIL_SECTION_TEXT, exact=True).first
+            section.wait_for(state="visible", timeout=45_000)
+            section.scroll_into_view_if_needed(timeout=30_000)
             evidence = _wait_for_uploaded_thumbnail_evidence(page, video_id)
             proof = receipt_path.with_suffix(".png")
             editor = page.locator(THUMBNAIL_EDITOR_SELECTOR).first
