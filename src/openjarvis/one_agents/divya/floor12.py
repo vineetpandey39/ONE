@@ -241,7 +241,10 @@ def _run_local(job):
             from .lyric_audit import audit
             result=audit(root)
         elif action=='approve_lyric_expansion':
-            from .manual_commission import approve_expansion
+            if payload.get('extension_draft_path'):
+                from .lakshmi_lyric_extension import approve as approve_expansion
+            else:
+                from .manual_commission import approve_expansion
             result=approve_expansion(root,payload)
         elif action=='songwriting_audit':
             from .songwriting import audit
