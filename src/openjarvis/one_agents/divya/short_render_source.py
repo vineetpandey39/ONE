@@ -13,13 +13,23 @@ def verify(root,cut):
     cuepath=artifact(root,cut.get('canonical_input_cues_path','lyrics-cues.json'))
     if edit['source_sha256']!=digest(source) or edit['raw_transcript_sha256']!=digest(rawpath) or edit['canonical_cues_sha256']!=digest(cuepath) or edit['lyrics_sha256']!=fingerprint(read(root/'mission.json')['lyrics']):raise Blocked('Local Short source evidence changed')
     if edit['output_sha256']!=digest(audio) or cut.get('audio_edit_map_sha256')!=digest(mp):raise Blocked('Local Short derivative changed')
-    if not 1<=edit['tempo']<=1.18:raise Blocked('Local Short tempo exceeds technical authorization')
+    technical_recipe=None
+    indices=edit['authored_line_indices']
+    if edit.get('episode_technical_review_sha256'):
+        from .short_audio_edit import episode_recipe
+        technical_recipe,reviewpath=episode_recipe(root,mp.parent.name,indices,edit['tempo'])
+        if digest(reviewpath)!=edit['episode_technical_review_sha256'] or technical_recipe!=edit.get('technical_recipe'):
+            raise Blocked('Current-episode technical Short recipe changed')
+    elif not 1<=edit['tempo']<=1.18:
+        raise Blocked('Local Short tempo exceeds technical authorization')
     for row in cut.get('portrait_visuals',[]):
         if row.get('image_sha256')!=digest(artifact(root,row['image'])):raise Blocked('Portrait source changed')
     canonical=read(cuepath);indices=edit['authored_line_indices'];sections=read(root/'mission.json')['sections'];boundaries=[];cursor=0
     for section in sections:
         boundaries.append(list(range(cursor,cursor+len(section['lines']))));cursor+=len(section['lines'])
-    if indices not in boundaries or len(indices)!=4:raise Blocked('Local Short must preserve one complete four-line section')
+    final_resolution=bool(technical_recipe and len(indices)==6 and indices==boundaries[-2]+boundaries[-1])
+    if not final_resolution and (indices not in boundaries or len(indices)!=4):
+        raise Blocked('Local Short must preserve one complete four-line section or exact reviewed final resolution')
     if abs(cut['start']-edit['source_start'])>.00001 or abs(cut['end']-edit['source_end'])>.00001:raise Blocked('Local Short source cut changed')
     raw=read(rawpath);words=[w for s in raw['segments'] for w in s.get('words',[])]
     for c in edit['cuts']:
@@ -54,9 +64,12 @@ def verify(root,cut):
     if not decision['eligible']:raise Blocked('Edited Short still fails unchanged opening policy: '+str(decision['reasons']))
     transport=read(root/'qa/short-tempo-transport-measurements.json');records=[x for x in transport['records'] if x['output_sha256']==digest(audio) and x['edit_map_sha256']==digest(mp)]
     if len(records)!=1:raise Blocked('Actual post-tempo transport evidence missing')
-    marks=records[0]['measurements'];pair=min(marks,key=lambda x:abs(x['nominal_output_time']-transformed[1]['end']))
-    if abs(pair['nominal_output_time']-transformed[1]['end'])>.001 or pair['estimated_output_time']+pair['conservative_local_window_uncertainty_seconds']>8.5:raise Blocked('Actual transformed two-line payoff exceeds opening limit')
-    return {'audio_path':audio,'edit':edit,'opening':decision,'technical_caption_mappings':mapped,'transport_evidence_sha256':digest(root/'qa/short-tempo-transport-measurements.json'),'caption_mapping_sha256':digest(mappingpath),'source_cues':lines}
+    marks=records[0]['measurements']
+    for cue_index,limit in ((0,4.5),(1,8.5)):
+        measured=min(marks,key=lambda x:abs(x['nominal_output_time']-transformed[cue_index]['end']))
+        if abs(measured['nominal_output_time']-transformed[cue_index]['end'])>.001 or measured['estimated_output_time']+measured['conservative_local_window_uncertainty_seconds']>limit:
+            raise Blocked('Actual transformed phrase payoff exceeds opening limit')
+    return {'audio_path':audio,'edit':edit,'opening':decision,'technical_caption_mappings':mapped,'transport_evidence_sha256':digest(root/'qa/short-tempo-transport-measurements.json'),'caption_mapping_sha256':digest(mappingpath),'source_cues':lines,'allow_final_resolution':final_resolution}
 
 
 def source_time(offset,edit):
@@ -73,24 +86,38 @@ def prepare(root,payload):
     require_no_hold(root)
     if payload.get('technical_derivatives_authorized') is not True:raise Blocked('Explicit local derivative technical authorization required')
     if payload.get('source_sha256')!=digest(selected_music(root)):raise Blocked('Local derivative authorization source changed')
-    hooks=read(root/'review-package/original-ganesh-bhajan/ares-cut-hooks.json')['shorts']
-    names=['antara3-v2','mukhda2-v2'];visuals=[['scene-16.png','scene-18.png','scene-22.png'],['scene-09.png','scene-06.png','scene-13.png']]
-    shorts=[];proofs=[];evidence_rows=[]
+    specifications=payload.get('derivatives')
+    if specifications is None:
+        # Preserve the already reviewed legacy Ganesh recipe; new missions pass
+        # exact source-bound derivatives and approved portrait images explicitly.
+        hooks=read(root/'review-package/original-ganesh-bhajan/ares-cut-hooks.json')['shorts']
+        pictures=[['scene-16.png','scene-18.png','scene-22.png'],['scene-09.png','scene-06.png','scene-13.png']]
+        specifications=[{'name':name,'canonical_input_cues_path':'lineage/captions-before-timing-correction/lyrics-cues.json','hook_overlays':hooks[n]['hook_overlays'],'portrait_images':['images-ganesh-v1/'+file for file in pictures[n]]} for n,name in enumerate(['antara3-v2','mukhda2-v2'])]
+    if not isinstance(specifications,list) or len(specifications)!=2:
+        raise Blocked('Exactly two explicit derivative source recipes required')
+    shorts=[];proofs=[];evidence_rows=[];verified=[]
     canonical=read(root/'lyrics-cues.json');beatmap=read(root/'edit/v2/beat-map.json')
-    for n,(name,pictures) in enumerate(zip(names,visuals),1):
-        mp=root/f'audio/short-derivatives/{name}/edit-map.json';e=read(mp)
-        cut={'id':f'short-0{n}','start':e['source_start'],'end':e['source_end'],'audio_edit_map':str(mp.relative_to(root)),'audio_edit_map_sha256':digest(mp),'canonical_input_cues_path':'lineage/captions-before-timing-correction/lyrics-cues.json','phrase_boundary_end':True,'complete_lyrical_sections':True,'hook_overlays':hooks[n-1]['hook_overlays'],'output_duration':e['output_duration'],'pitch_preserving_tempo':e['tempo']}
-        starts=[0,5,10];ends=[5,10,e['output_duration']]
-        cut['portrait_visuals']=[{'image':'images-ganesh-v1/'+file,'image_sha256':digest(root/'images-ganesh-v1'/file),'start_offset':a,'end_offset':b} for file,a,b in zip(pictures,starts,ends)]
+    for n,spec in enumerate(specifications,1):
+        name=str(spec.get('name',''))
+        if not name or Path(name).name!=name or name in ('.','..'):
+            raise Blocked('Derivative name must be one owned directory component')
+        mp=artifact(root,f'audio/short-derivatives/{name}/edit-map.json');e=read(mp)
+        cut={'id':f'short-0{n}','start':e['source_start'],'end':e['source_end'],'audio_edit_map':str(mp.relative_to(root)),'audio_edit_map_sha256':digest(mp),'canonical_input_cues_path':spec.get('canonical_input_cues_path','lyrics-cues.json'),'phrase_boundary_end':True,'complete_lyrical_sections':True,'hook_overlays':spec.get('hook_overlays',[]),'output_duration':e['output_duration'],'pitch_preserving_tempo':e['tempo']}
+        if spec.get('portrait_visuals'):
+            cut['portrait_visuals']=[{**row,'image_sha256':digest(artifact(root,row['image']))} for row in spec['portrait_visuals']]
+        else:
+            starts=[0,5,10];ends=[5,10,e['output_duration']]
+            cut['portrait_visuals']=[{'image':file,'image_sha256':digest(artifact(root,file)),'start_offset':a,'end_offset':b} for file,a,b in zip(spec['portrait_images'],starts,ends)]
         for row in cut['portrait_visuals']:
             if row['image'] not in [s['image'] for s in read(root/'mission.json')['scenes']]:raise Blocked('Unapproved portrait source')
+        v=verify(root,cut);verified.append(v)
         from .devotional_hooks import resolve
         cut['hook_overlays']=resolve(root,cut,canonical)
-        v=verify(root,cut);validate_cut(cut,canonical,beatmap['beats'],float(_probe(selected_music(root))['format']['duration']))
+        validate_cut(cut,canonical,beatmap['beats'],float(_probe(selected_music(root))['format']['duration']))
         validate_retention_hooks(cut);cut['audio_opening_gate']={'allowed':True,'status':'SOURCE_BOUND_LOCAL_DERIVATIVE_'+VERSION,'opening':v['opening'],'transport_evidence_sha256':v['transport_evidence_sha256'],'caption_mapping_sha256':v['caption_mapping_sha256'],'raw_source_alone_v3_pass_claimed':False,'new_owner_derivative_listening_claim':False}
         cut['qa']={'policy':VERSION,'status':'LOCAL_DERIVATIVE_OPENING_ELIGIBLE','human_pronunciation_review':'OWNER_APPROVED_ORIGINAL_ONLY','motion_review':'PENDING_ENCODED_PROOFS','source_audio_changed_for_long':False}
         shorts.append(cut);evidence_rows.append(cut['audio_opening_gate'])
-    validate_pair_sections(shorts,canonical,read(root/'mission.json')['sections'])
+    validate_pair_sections(shorts,canonical,read(root/'mission.json')['sections'],allow_final_resolution=any(v['allow_final_resolution'] for v in verified))
     write(root/'edit/v2/caption-cues.json',canonical)
     result={**beatmap,'shorts':shorts,'shorts_policy':VERSION,'cue_sha256':digest(root/'edit/v2/caption-cues.json'),'local_derivative_sources':True,'source_sha256':digest(selected_music(root)),'raw_source_opening_policy_pass_claimed':False}
     write(root/'edit/v2/vocals-first-plan.json',result)
@@ -112,7 +139,8 @@ def require_admission(root,plan):
     root=Path(root);receipt=read(root/'qa/derived-short-render-admission.json')
     if receipt.get('plan_sha256')!=digest(root/'edit/v2/vocals-first-plan.json') or receipt.get('source_sha256')!=digest(selected_music(root)):
         raise Blocked('Local Short visual/source admission is stale')
-    for cut in plan['shorts']:verify(root,cut)
+    verified=[verify(root,cut) for cut in plan['shorts']]
+    return {'allow_final_resolution':any(v['allow_final_resolution'] for v in verified)}
 
 
 def validate_plan(root):
@@ -122,10 +150,10 @@ def validate_plan(root):
     if plan.get('source_sha256')!=digest(audio):raise Blocked('Current source-bound Short plan required')
     cues=read(root/'edit/v2/caption-cues.json')
     if plan.get('cue_sha256')!=digest(root/'edit/v2/caption-cues.json'):raise Blocked('Short caption plan changed')
-    validate_pair_sections(plan['shorts'],cues,read(root/'mission.json')['sections'])
+    admission=require_admission(root,plan) if plan.get('local_derivative_sources') is True else {}
+    validate_pair_sections(plan['shorts'],cues,read(root/'mission.json')['sections'],allow_final_resolution=admission.get('allow_final_resolution',False))
     rows=[]
     if plan.get('local_derivative_sources') is True:
-        require_admission(root,plan)
         for cut in plan['shorts']:
             result=verify(root,cut);rows.append({'id':cut['id'],'opening':result['opening'],'audio_sha256':digest(result['audio_path']),'complete_section':True})
     else:

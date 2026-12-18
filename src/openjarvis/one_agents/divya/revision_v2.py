@@ -398,11 +398,12 @@ def main():
             raise Blocked('Vocal-first plan is stale')
         from .short_opening import evidence,gate,VERSION
         if plan.get('shorts_policy')!=VERSION:raise Blocked('Current Short audio-opening policy plan required')
+        admission={}
         if plan.get('local_derivative_sources'):
             from .short_render_source import require_admission
-            require_admission(root,plan)
+            admission=require_admission(root,plan)
         ev=None if plan.get('local_derivative_sources') else evidence(root,music,motion.cues)
-        validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'))
+        validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'),allow_final_resolution=admission.get('allow_final_resolution',False))
         for cut in plan['shorts']:
             if cut.get('audio_edit_map'):
                 from .short_render_source import verify
