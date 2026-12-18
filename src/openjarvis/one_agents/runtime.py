@@ -2329,7 +2329,7 @@ SONIA_LANGUAGES: dict[str, dict[str, Any]] = {
 }
 
 
-_BARE_CUE = re.compile(r"(?m)^[ \t]*\[?[ \t]*(\d{1,2}):(\d{2})[ \t]*[–—-][ \t]*(\d{1,2}):(\d{2})[ \t]*\]?[ \t]*$")
+_BARE_CUE = re.compile(r"(?m)^[ \t]*\[?[ \t]*(?:00:)?(\d{1,2}):(\d{2})[ \t]*[–—-][ \t]*(?:00:)?(\d{1,2}):(\d{2})[ \t]*\]?[ \t]*$")
 
 
 def normalize_script_cues(script: str) -> str:
