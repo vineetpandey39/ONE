@@ -117,6 +117,28 @@ def require_reference(root,mission):
         raise Blocked('Corrected premium canonical reference needs visual inspection before remaining images')
 
 
+def focused_edit_scene(root,payload):
+    """One exact-source correction, returned for visual review before adoption."""
+    from .core import artifact
+    from .providers import generate_image
+    root=Path(root);m=read(root/'mission.json');n=int(payload['scene_number'])
+    if n<2 or n>len(m['scenes']) or payload.get('technical_repair_authorized') is not True:
+        raise Blocked('Authorized noncanonical exact-source scene correction required')
+    old=m['scenes'][n-1];source=artifact(root,old['image'])
+    if digest(source)!=payload.get('source_sha256') or not payload.get('edit_instruction') or not payload.get('rejection_reason'):
+        raise Blocked('Inspected source hash, concrete defect and focused edit instruction required')
+    target=artifact(root,payload['candidate_image'])
+    if target==source:raise Blocked('Focused repair must preserve original image')
+    corrected={**old,'image':str(target.relative_to(root)),'reference_image':old['image'],
+               'prompt':payload['edit_instruction'],'focused_edit_source_sha256':digest(source)}
+    result=generate_image(root,read(root/'config.json'),corrected,source)
+    receipt={'status':'FOCUSED_SCENE_EDIT_REVIEW_PENDING','original_scene':old,'source_sha256':digest(source),
+             'rejection_reason':payload['rejection_reason'],'candidate_scene':corrected,'candidate_sha256':digest(target),
+             'actual_provider_edit':True,'mission_adopted':False,'files':result['files']}
+    write(root/f'reviews/focused-scene-{n:02d}-edit.json',receipt)
+    return receipt
+
+
 def revise_scene_frame(root,payload):
     """Preserve a rejected source crop and commission a wider source revision."""
     root=Path(root);m=read(root/'mission.json');number=int(payload.get('scene_number') or 0)

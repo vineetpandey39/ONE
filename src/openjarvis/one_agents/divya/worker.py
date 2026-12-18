@@ -80,7 +80,8 @@ def images(root, config, mission, limit=None):
     reference=None
     for position,scene in enumerate(scenes):
         try:
-            result=generate_image(root,config,scene,None if scene.get('reference_mode')=='none' else reference)
+            explicit_reference=artifact(root,scene['reference_image']) if scene.get('reference_image') else None
+            result=generate_image(root,config,scene,explicit_reference or (None if scene.get('reference_mode')=='none' else reference))
         except Exception as exc:
             from .providers import is_chat_limit_failure, generate_images_batch_fallback
             if not is_chat_limit_failure(getattr(exc,'reason',None) or str(exc)):

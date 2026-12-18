@@ -167,7 +167,11 @@ def _run_local(job):
             result=prepare(root,long_only=payload.get('long_only') is True)
         elif action in {'premium_visual_brief','approve_premium_reference','repair_premium_scene','repair_premium_thumbnail','premium_overlay_plan','repair_premium_scene_skin','repair_premium_scene_pose'}:
             from .premium_visuals import prepare,approve_reference,revise_scene_frame,revise_thumbnail_skin,apply_overlay_plan,revise_scene_skin,revise_scene_pose
-            result={'premium_visual_brief':prepare,'approve_premium_reference':approve_reference,'repair_premium_scene':revise_scene_frame,'repair_premium_thumbnail':revise_thumbnail_skin,'premium_overlay_plan':apply_overlay_plan,'repair_premium_scene_skin':revise_scene_skin,'repair_premium_scene_pose':revise_scene_pose}[action](root,payload)
+            if action=='repair_premium_scene' and payload.get('focused_edit') is True:
+                from .premium_visuals import focused_edit_scene
+                result=focused_edit_scene(root,payload)
+            else:
+                result={'premium_visual_brief':prepare,'approve_premium_reference':approve_reference,'repair_premium_scene':revise_scene_frame,'repair_premium_thumbnail':revise_thumbnail_skin,'premium_overlay_plan':apply_overlay_plan,'repair_premium_scene_skin':revise_scene_skin,'repair_premium_scene_pose':revise_scene_pose}[action](root,payload)
         elif action=='surya_visual_brief':
             from .manual_commission import visual_brief
             result=visual_brief(root,payload)
