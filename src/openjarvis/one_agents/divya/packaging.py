@@ -416,10 +416,17 @@ def thumbnail_art(root):
         raise Blocked('Canonical thumbnail reference and provenance are missing')
     if digest(reference)!=read(reference.with_suffix('.json')).get('sha256'):
         raise Blocked('Canonical thumbnail reference provenance mismatch')
+    if b.get('reference_image'):
+        reference=artifact(root,b['reference_image'])
+        if (b.get('fresh_reference_context') is not True or not b.get('focused_art_edit_instruction')
+                or not reference.is_file() or not reference.with_suffix('.json').is_file()
+                or b.get('reference_image_sha256')!=digest(reference)
+                or read(reference.with_suffix('.json')).get('sha256')!=digest(reference)):
+            raise Blocked('Focused thumbnail layout edit needs an exact preserved source and fresh reference attachment')
     target=artifact(root,b['art'])
     if target==reference:
         raise Blocked('Thumbnail artwork must not replace the canonical deity reference')
-    prompt=thumbnail_bible.generation_prompt(m,b)
+    prompt=b.get('focused_art_edit_instruction') or thumbnail_bible.generation_prompt(m,b)
     scene={'id':'thumbnail-art-'+fingerprint({'art':b['art'],'prompt':prompt})[:12],
            'image':b['art'],'prompt':prompt,'reference_mode':'canonical',
            'force_reference_image':b.get('fresh_reference_context') is True}

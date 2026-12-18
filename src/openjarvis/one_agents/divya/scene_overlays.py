@@ -3,7 +3,22 @@ import math
 import cv2
 import numpy as np
 
-VERSION='devotional-scene-rich-v1'
+VERSION='devotional-scene-rich-v2'
+
+SUPPORTED_LAYERS=frozenset({'golden_rays','cloud_drift','sun_pollen','low_mist',
+    'water_glints','incense_ribbons','rising_embers','flower_petals','diya_bloom','floating_chaff'})
+# Technical scene directions must not fall through the prose keyword matcher.
+CONTEXT_LAYERS={
+    'golden_rays':('golden_rays','flower_petals','sun_pollen'),
+    'cloud_drift':('cloud_drift','sun_pollen','golden_rays'),
+    'water_glints':('water_glints','low_mist','golden_rays'),
+    'flower_petals':('flower_petals','sun_pollen','golden_rays'),
+    'incense_ribbons':('incense_ribbons','golden_rays','rising_embers'),
+    'floating_chaff':('floating_chaff','sun_pollen','golden_rays'),
+    'diya_bloom':('diya_bloom','rising_embers','flower_petals'),
+    'star_drift':('diya_bloom','rising_embers','low_mist'),
+}
+
 
 def scene_context(scene,mission):
     item=dict(scene)
@@ -13,12 +28,13 @@ def scene_context(scene,mission):
 def direction(scene):
     explicit=scene.get('overlay_layers')
     if explicit is not None:
-        allowed={'golden_rays','cloud_drift','sun_pollen','low_mist','water_glints','incense_ribbons',
-                 'rising_embers','flower_petals','diya_bloom','floating_chaff'}
         if (not isinstance(explicit,(list,tuple)) or not 2<=len(explicit)<=3
-                or len(set(explicit))!=len(explicit) or any(item not in allowed for item in explicit)):
+                or len(set(explicit))!=len(explicit) or any(item not in SUPPORTED_LAYERS for item in explicit)):
             raise ValueError('Explicit devotional overlay plan must contain two or three distinct supported layers')
         return tuple(explicit)
+    context=str(scene.get('overlay_context') or scene.get('prompt') or '').strip().casefold()
+    if context in CONTEXT_LAYERS:
+        return CONTEXT_LAYERS[context]
     text=scene.get('prompt','').casefold()
     if any(x in text for x in ('diya','lamp','evening','dusk')):
         return ('diya_bloom','rising_embers','flower_petals')
@@ -38,11 +54,23 @@ def spec(scene):
         'source':'deterministic animated graphics; no stock footage claimed'}
 
 def protection(scene):
-    bounds=scene.get('overlay_face_region',(.18,.02,.82,.67))
-    if len(bounds)!=4 or not all(math.isfinite(float(v)) for v in bounds):raise ValueError('Invalid overlay face region')
-    a,b,c,d=map(float,bounds)
-    if not (0<=a<c<=1 and 0<=b<d<=1):raise ValueError('Overlay face region must be normalized')
-    return [(a,b,c,d),(0,.78,1,1)]
+    regions=scene.get('overlay_face_regions')
+    if regions is None:
+        regions=[scene.get('overlay_face_region',(.18,.02,.82,.67))]
+    if not isinstance(regions,(list,tuple)) or not 1<=len(regions)<=8:
+        raise ValueError('One to eight reviewed face regions required')
+    validated=[]
+    for bounds in regions:
+        if (not isinstance(bounds,(list,tuple)) or len(bounds)!=4
+                or not all(math.isfinite(float(v)) for v in bounds)):
+            raise ValueError('Invalid overlay face region')
+        a,b,c,d=map(float,bounds)
+        if not (0<=a<c<=1 and 0<=b<d<=1):
+            raise ValueError('Overlay face region must be normalized')
+        validated.append((a,b,c,d))
+    # Separate masks protect every reviewed face without blanking the entire
+    # space between an off-centre deity and foreground human faces.
+    return [*validated,(0,.78,1,1)]
 
 def rgba(t,scene,size=(480,270),envelope=1.0):
     w,h=size;yy,xx=np.mgrid[:h,:w].astype(np.float32);x=xx/w;y=yy/h
