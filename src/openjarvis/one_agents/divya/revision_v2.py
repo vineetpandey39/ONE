@@ -109,6 +109,14 @@ class Revision(Motion):
         self.smallgray=np.zeros((270,480),np.float32)
 
     def camera(self,index,t):
+        # Landscape source safety is independent of portrait camera defaults.
+        # Tight native crown margins cannot be restored after a zoom crop.
+        if not self._portrait_follow_active:
+            source_index=self.order[index]
+            scene=self.portrait_scenes[source_index]
+            if (scene.get('landscape_preserve_full_frame') is True
+                    or scene.get('landscape_max_zoom')==1.0):
+                return self.images[source_index].copy()
         short=getattr(self,'active_short',None)
         if short and getattr(self,'_portrait_follow_active',False):
             offset=getattr(self._portrait_local,'output_offset',None)

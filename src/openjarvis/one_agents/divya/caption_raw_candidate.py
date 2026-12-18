@@ -14,12 +14,12 @@ def adopt(root,payload):
   if prior['candidate_sha256']==digest(path) and prior['cue_sha256']==digest(canonical) and digest(archive)==c['canonical_input_cue_sha256']:return prior
   raise Blocked('Existing caption adoption differs; review required')
  if digest(canonical)!=c['canonical_input_cue_sha256']:raise Blocked('Canonical input cues changed')
- old=read(canonical)
- if len(old)!=30 or [x['text'] for x in old]!=m['lyrics'] or c['lyrics']!=m['lyrics']:raise Blocked('Authored lyrics/order changed')
+ old=read(canonical);expected_count=len(m.get('lyrics') or [])
+ if not expected_count or len(old)!=expected_count or [x['text'] for x in old]!=m['lyrics'] or c['lyrics']!=m['lyrics']:raise Blocked('Authored lyrics/order changed')
  raw=read(rawpath);words=[w for s in raw['segments'] for w in s.get('words',[])];duration=float(json.loads(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','json',str(audio)],capture_output=True,check=True).stdout)['format']['duration'])
  if not math.isfinite(duration) or duration<=0:raise Blocked('Invalid audio duration')
  rows=c['cues'];out=[];prior_end=0.;prior_index=-1
- if len(rows)!=30:raise Blocked('Complete30cue candidate required')
+ if len(rows)!=expected_count:raise Blocked('Complete mission-length cue candidate required')
  for i,row in enumerate(rows):
   if row['occurrence']!=i+1 or row['text']!=m['lyrics'][i]:raise Blocked('Caption occurrence changed')
   start,end=float(row['start']),float(row['end']);measured=row['measured_words'];indices=[w['raw_word_index'] for w in measured]
@@ -45,4 +45,4 @@ def adopt(root,payload):
  effective=root/'qa/effective-word-timing.json';write(effective,{'status':'TECHNICALLY_ADOPTED_RAW_TIMING_NOT_INDEPENDENT_VERIFICATION','audio_sha256':digest(audio),'raw_transcript_sha256':digest(rawpath),'candidate_sha256':digest(path),'canonical_input_cues_path':'lineage/captions-before-timing-correction/lyrics-cues.json','canonical_input_cue_sha256':digest(archive),'authorization_reference':payload['authorization_reference'],'human_listening_claim':False,'new_asr_performed':False,'cues':out,'segments':[{'start':x['start'],'end':x['end'],'text':x['text'],'words':x['measured_words'],'timing_provenance':'UNCONDITIONED_LOCAL_ASR_RAW_WORD_UNIONS'} for x in out]})
  write(canonical,[{k:x[k] for k in ('start','end','text','timing_source','word_groups')} for x in out])
  write(root/'qa/caption-alignment-diagnostic.json',{'status':'TECHNICALLY_ADOPTED_RAW_TIMING_NOT_INDEPENDENT_VERIFICATION','audio_sha256':digest(audio),'transcript_sha256':digest(rawpath),'raw_transcript_sha256':digest(rawpath),'effective_word_timing_path':'qa/effective-word-timing.json','effective_word_timing_sha256':digest(effective),'candidate_sha256':digest(path),'human_listening_claim':False,'independent_pronunciation_verification':False,'occurrences':[{'occurrence':x['occurrence'],'expected':x['text'],'start':x['start'],'end':x['end'],'observed_asr':' '.join(w['word'] for w in x['measured_words']),'character_similarity':x['similarity'],'status':'TECHNICAL_TIMING_ADOPTED_UNCERTAINTY_RETAINED'} for x in out]})
- result={'status':'RAW_CAPTION_TIMING_TECHNICALLY_ADOPTED','candidate_sha256':digest(path),'cue_sha256':digest(canonical),'audio_sha256':digest(audio),'raw_transcript_sha256':digest(rawpath),'archived_input_cue_sha256':digest(archive),'lines':30,'groups':sum(len(x['word_groups']) for x in out),'independent_phonetic_pass':False};write(receipt,result);return result
+ result={'status':'RAW_CAPTION_TIMING_TECHNICALLY_ADOPTED','candidate_sha256':digest(path),'cue_sha256':digest(canonical),'audio_sha256':digest(audio),'raw_transcript_sha256':digest(rawpath),'archived_input_cue_sha256':digest(archive),'lines':expected_count,'groups':sum(len(x['word_groups']) for x in out),'independent_phonetic_pass':False};write(receipt,result);return result
