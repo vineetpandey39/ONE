@@ -431,14 +431,17 @@ def run_job(job):
             seat={'raag':'alankaar','alankaar':'ares','ares':'lyra'}[agent]
             follow=handoff(job,{**payload,'action':'finish_pipeline'},seat,runtime.enqueue_job)
             result['handed_to']={'agent':seat.upper(),'job_id':follow['id']};handed=True
-        from .shorts_delivery import is_enrolled
-        if finish_pipeline and agent=='lyra' and is_enrolled(payload['root']):
+        from .shorts_delivery import is_enrolled,dispatch_allowed
+        delivery_scope=(finish_pipeline and agent=='lyra') or (shorts_delivery_pipeline and agent=='naad') or (action=='audit' and agent=='naad' and not pipeline and not shorts_delivery_pipeline)
+        if delivery_scope and is_enrolled(payload['root']) and not dispatch_allowed(payload['root']):
+            result['delivery_disposition']='CURRENT_EPISODE_DELIVERY_HELD_LOCAL_REVIEW_READY'
+        if finish_pipeline and agent=='lyra' and is_enrolled(payload['root']) and dispatch_allowed(payload['root']):
             follow=handoff(job,{**payload,'action':'shorts_delivery_pipeline'},'naad',runtime.enqueue_job)
             result['handed_to']={'agent':'NAAD','job_id':follow['id']};handed=True
-        if shorts_delivery_pipeline and agent=='naad':
+        if shorts_delivery_pipeline and agent=='naad' and dispatch_allowed(payload['root']):
             follow=handoff(job,{**payload,'action':'shorts_delivery_pipeline'},'echo',runtime.enqueue_job)
             result['handed_to']={'agent':'ECHO','job_id':follow['id']};handed=True
-        if action=='audit' and agent=='naad' and not pipeline and not shorts_delivery_pipeline and is_enrolled(payload['root']):
+        if action=='audit' and agent=='naad' and not pipeline and not shorts_delivery_pipeline and is_enrolled(payload['root']) and dispatch_allowed(payload['root']):
             follow=handoff(job,{**payload,'action':'shorts_delivery'},'echo',runtime.enqueue_job)
             result['handed_to']={'agent':'ECHO','job_id':follow['id']};handed=True
         return result

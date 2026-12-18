@@ -421,10 +421,12 @@ def thumbnail_art(root):
         raise Blocked('Thumbnail artwork must not replace the canonical deity reference')
     prompt=thumbnail_bible.generation_prompt(m,b)
     scene={'id':'thumbnail-art-'+fingerprint({'art':b['art'],'prompt':prompt})[:12],
-           'image':b['art'],'prompt':prompt,'reference_mode':'canonical'}
+           'image':b['art'],'prompt':prompt,'reference_mode':'canonical',
+           'force_reference_image':b.get('fresh_reference_context') is True}
     brief_path=root/'review-package/thumbnail-generation-brief.json'
     write(brief_path,{**b,'creative_bible':thumbnail_bible.VERSION,'generation_prompt':prompt,
-                     'reference_sha256':digest(reference),'image_context_url':context})
+                     'reference_sha256':digest(reference),'image_context_url':None if scene['force_reference_image'] else context,
+                     'fresh_reference_context':scene['force_reference_image']})
     if not target.exists():
         from .thumbnail_freshness import assess
         assess(root,b,phase='brief')
@@ -432,7 +434,8 @@ def thumbnail_art(root):
     receipt_path=root/'runtime/thumbnail-art.json'
     receipt={'status':'REVIEW_READY','art':str(target),'sha256':digest(target),
              'composition_family':b.get('composition_family','legacy_portrait'),
-             'reference_sha256':digest(reference),'image_context_url':context,
+             'reference_sha256':digest(reference),'image_context_url':None if scene['force_reference_image'] else context,
+             'fresh_reference_context':scene['force_reference_image'],'actual_chat_url':result.get('chat_url'),
              'creative_bible':thumbnail_bible.VERSION,'visual_review':'PENDING',
              'reused':bool(result.get('reused')),'additional_music_credits':0}
     write(receipt_path,receipt)

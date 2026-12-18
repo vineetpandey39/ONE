@@ -93,6 +93,13 @@ def require_no_stop(root):
             raise Blocked('Owner stop is active; no autonomous Shorts delivery')
 
 
+def dispatch_allowed(root):
+    """Quality/build may finish while an existing episode delivery stop is active."""
+    try:require_no_stop(root)
+    except Blocked:return False
+    return True
+
+
 def require_main_song_operation(root,action,payload):
     """Block a separately commissioned Shorts song before any provider call."""
     if not is_enrolled(root):return
