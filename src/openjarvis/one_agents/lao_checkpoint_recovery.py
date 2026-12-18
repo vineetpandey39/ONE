@@ -344,8 +344,12 @@ def resume_failed(connect, previous, *, reviewed_conversation_url="", resume_use
     parent = api.get(f"/jobs/{external}")
     if reviewed_final_scene and (reviewed_conversation_url or resume_user_stopped or retry_browser_open
                                  or previous.get("agent_id") != "fabula" or previous.get("status") != "failed"
-                                 or payload.get("brand") != "sonia_travel_vlogs" or not payload.get("rewrite_of")):
-        raise RuntimeError("Reviewed final scene requires the original failed FABULA rewrite")
+                                 or payload.get("brand") != "sonia_travel_vlogs"):
+        raise RuntimeError("Reviewed final scene requires the original failed FABULA preproduction")
+    if reviewed_final_scene:
+        process = api.get(f"/processes/{parent['process_id']}")
+        if process.get("name") != "Sonia YATRA - Preproduction" or not process.get("enabled"):
+            raise RuntimeError("Reviewed final scene requires the enabled YATRA preproduction process")
     if retry_browser_open:
         if reviewed_conversation_url or resume_user_stopped:
             raise RuntimeError("Browser-open retry requires the original failed job and inputs")
