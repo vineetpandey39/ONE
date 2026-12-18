@@ -260,6 +260,11 @@ class Revision(Motion):
         asset,overlay_scene,overlay_time,overlay_duration=self._scene_overlay_context(asset,idx,t,selection)
         energy=float(self.energy[min(int(t*30),len(self.energy)-1)])
         treatment=self.portrait_scenes[asset].get('motion_treatment') if self.profile else None
+        # Rich portrait layers already protect projected face/crown regions.
+        # Do not add a second, unmasked legacy particle pass underneath them.
+        if (self._portrait_follow_active and self.profile
+                and self.mission.get('devotional_overlay_policy')=='scene-rich-v1'):
+            treatment='protected_scene_layers_only'
         # Ornaments, petals and restrained light streaks occupy image edges, not the sacred face.
         overlay=np.zeros_like(frame)
         gold=(100,183,229)
