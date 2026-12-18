@@ -51,6 +51,7 @@ def direction(scene):
 def spec(scene):
     return {'version':VERSION,'layers':list(direction(scene)),'strength':'visible',
         'face_protected':True,'lyrics_protected':True,'transition_seconds':.55,
+        'protected_regions':[list(bounds) for bounds in protection(scene)],
         'source':'deterministic animated graphics; no stock footage claimed'}
 
 def protection(scene):
