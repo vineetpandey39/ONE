@@ -130,7 +130,8 @@ def focused_edit_scene(root,payload):
     target=artifact(root,payload['candidate_image'])
     if target==source:raise Blocked('Focused repair must preserve original image')
     corrected={**old,'image':str(target.relative_to(root)),'reference_image':old['image'],
-               'prompt':payload['edit_instruction'],'focused_edit_source_sha256':digest(source)}
+               'prompt':payload['edit_instruction'],'focused_edit_source_sha256':digest(source),
+               'force_reference_image':True}
     result=generate_image(root,read(root/'config.json'),corrected,source)
     receipt={'status':'FOCUSED_SCENE_EDIT_REVIEW_PENDING','original_scene':old,'source_sha256':digest(source),
              'rejection_reason':payload['rejection_reason'],'candidate_scene':corrected,'candidate_sha256':digest(target),

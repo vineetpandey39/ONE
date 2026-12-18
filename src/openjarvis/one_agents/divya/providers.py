@@ -88,7 +88,7 @@ def image_steps(prompt, filename, marker, reference=None, reuse_session=False, c
             {'action':'switch_tab','args':{'name':'divya_scene','as':'episode_chat_url'}}]
 
 def configured_image_steps(config, scene, filename, marker, reference):
-    context = config.get('image_context_url')
+    context = None if scene.get('force_reference_image') else config.get('image_context_url')
     reuse = config.get('reuse_logged_in_image_session', False)
     # The canonical image is already present in a bound production conversation.
     return image_steps(scene['prompt'], filename, marker, None if context and reuse else reference,
@@ -103,7 +103,7 @@ def generate_image(root, config, scene, reference=None):
     root = Path(root)
     target = artifact(root, scene['image'])
     request = {'prompt':scene['prompt'],'reference_sha256':digest(reference) if reference else None}
-    context_url=config.get('image_context_url')
+    context_url=None if scene.get('force_reference_image') else config.get('image_context_url')
     if context_url:
         from urllib.parse import urlsplit
         parsed=urlsplit(context_url)
