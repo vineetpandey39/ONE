@@ -310,6 +310,8 @@ def _download_versions(page,root,*,reconcile=False):
         'new_provider_requests':0,'create_clicked':False}
 
 def fill_and_verify(page,payload,account_handle):
+    from .suno_cookie_preflight import reject_optional_cookies
+    reject_optional_cookies(page)
     if not page.url.startswith('https://suno.com/create'):
         raise Blocked('SUNO_ACCOUNT_REQUIRED: sign in to the persistent Suno create session')
     _account(page,account_handle).wait_for(state='visible',timeout=45000)
@@ -473,6 +475,8 @@ def run(engine,args):
     receipt=root/'runtime/suno-create-request.json'
     if receipt.exists():raise Blocked('Suno Create already has a receipt; reconcile without another Create')
     before=set(page.locator('a[href*="/song/"]').evaluate_all('(els)=>els.map(e=>e.href)'))
+    from .suno_cookie_preflight import reject_optional_cookies
+    write(root/'runtime/suno-cookie-preflight.json',reject_optional_cookies(page))
     write(receipt,{'status':'SUBMITTING','request_sha256':fingerprint(payload),'create_click_count':1,
         'maximum_credits':10,'estimated_credits':10,'actual_credits':None,'existing_song_urls':sorted(before),
         'automatic_paid_retry':False,'settings_readback':settings,'created_under_paid_plan':True})
