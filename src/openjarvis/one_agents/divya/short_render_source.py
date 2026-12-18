@@ -27,7 +27,7 @@ def verify(root,cut):
     canonical=read(cuepath);indices=edit['authored_line_indices'];sections=read(root/'mission.json')['sections'];boundaries=[];cursor=0
     for section in sections:
         boundaries.append(list(range(cursor,cursor+len(section['lines']))));cursor+=len(section['lines'])
-    final_resolution=bool(technical_recipe and len(indices)==6 and indices==boundaries[-2]+boundaries[-1])
+    final_resolution=bool(technical_recipe and len(indices)==6 and len(boundaries)>=2 and indices==boundaries[-2]+boundaries[-1])
     if not final_resolution and (indices not in boundaries or len(indices)!=4):
         raise Blocked('Local Short must preserve one complete four-line section or exact reviewed final resolution')
     if abs(cut['start']-edit['source_start'])>.00001 or abs(cut['end']-edit['source_end'])>.00001:raise Blocked('Local Short source cut changed')
@@ -108,8 +108,15 @@ def prepare(root,payload):
         else:
             starts=[0,5,10];ends=[5,10,e['output_duration']]
             cut['portrait_visuals']=[{'image':file,'image_sha256':digest(artifact(root,file)),'start_offset':a,'end_offset':b} for file,a,b in zip(spec['portrait_images'],starts,ends)]
+        previous=0.
+        if not cut['portrait_visuals']:raise Blocked('Complete portrait timeline required')
         for row in cut['portrait_visuals']:
             if row['image'] not in [s['image'] for s in read(root/'mission.json')['scenes']]:raise Blocked('Unapproved portrait source')
+            a,b=float(row['start_offset']),float(row['end_offset'])
+            if not all(math.isfinite(x) for x in (a,b)) or abs(a-previous)>.000001 or not a<b<=e['output_duration']+.000001:
+                raise Blocked('Portrait timeline must be contiguous on the derivative output clock')
+            previous=b
+        if abs(previous-e['output_duration'])>.000001:raise Blocked('Portrait timeline must cover the complete derivative')
         v=verify(root,cut);verified.append(v)
         from .devotional_hooks import resolve
         cut['hook_overlays']=resolve(root,cut,canonical)
