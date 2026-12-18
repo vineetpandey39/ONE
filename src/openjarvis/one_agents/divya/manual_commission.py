@@ -172,7 +172,7 @@ def validate_scope(payload, *, policy_path=None, today=None):
     day = date.fromisoformat(payload['production_date'])
     if day != (today or datetime.now(ZoneInfo('Asia/Kolkata')).date()):
         raise Blocked('Manual daily draft must belong to the current IST date')
-    if payload.get('deity') != 'Surya' or day.weekday() != 6:
+    if not payload.get('draft_path') and (payload.get('deity') != 'Surya' or day.weekday() != 6):
         raise Blocked('This draft commission is the Sunday Surya collection')
     root = Path(payload['root']).resolve()
     expected = Path(policy['output_root']).resolve() / ('shloka-daily-' + day.isoformat())
@@ -182,6 +182,9 @@ def validate_scope(payload, *, policy_path=None, today=None):
 
 
 def prepare(payload, *, policy_path=None, today=None):
+    if payload.get('draft_path'):
+        from .original_daily_intake import prepare as original
+        return original(payload,policy_path=policy_path,today=today)
     policy, day, root = validate_scope(payload, policy_path=policy_path, today=today)
     if (root/'mission.json').exists():
         m = read(root/'mission.json')
