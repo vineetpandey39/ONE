@@ -59,6 +59,8 @@ def episode_recipe(root,name,indices,tempo):
     recipe=next((v for v in r.get('recipes',[]) if v.get('name')==name),None)
     if not recipe or recipe.get('indices')!=indices or recipe.get('tempo')!=tempo:raise Blocked('Unreviewed Short edit recipe')
     if not ((indices==[44,45,46,47] and tempo==1.20) or (indices==[48,49,50,51,52,53] and tempo==1.10)):raise Blocked('Technical exception cannot apply to another section')
+    bounds=(240.66,260.74) if len(indices)==4 else (263.8225,292.0)
+    if any(abs(float(recipe.get(k,-1))-value)>1e-6 for k,value in zip(('source_start','source_end'),bounds)):raise Blocked('Technical exception source window changed')
     return recipe,path
 
 def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7,episode_technical_review=False):

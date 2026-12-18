@@ -201,7 +201,7 @@ def select_cuts(cues, beats, duration, count=2, sections=None, *, opening_eviden
         result.append(item)
     return result
 
-def validate_pair_sections(cuts,cues,sections):
+def validate_pair_sections(cuts,cues,sections,*,allow_final_resolution=False):
     """Derive whole-section and pair invariants again at render time."""
     if len(cuts)!=2 or not sections or [line for s in sections for line in s.get('lines',[])]!=[c['text'] for c in cues]:
         raise Blocked('Two cuts and complete authoritative section alignment required')
@@ -217,8 +217,18 @@ def validate_pair_sections(cuts,cues,sections):
     a,b=cuts
     if ((a['start']<b['end'] and b['start']<a['end']) or _same_lyrics(_lyric_words(a,cues),_lyric_words(b,cues))):
         raise Blocked('Short pair overlaps or repeats the same lyrics')
-    _pair_roles(cuts,cues,sections)
-    if _has_pair_roles(sections) and [_cut_role(c,cues,sections) for c in cuts]!=['antara','mukhda']:raise Blocked('Short1 must be the complete Antara; Short2 must be the complete Mukhda')
+    roles=[_cut_role(c,cues,sections) for c in cuts]
+    if allow_final_resolution is True and roles[1] is None and len(sections)>=2:
+        final=sections[-1];name=str(final.get('name') or final.get('label') or '').casefold()
+        is_resolution=any(x in name for x in ('समापन','samapan','closing','outro'))
+        if (_section_role(sections[-2])=='mukhda' and len(sections[-2].get('lines',[]))==4
+                and is_resolution and len(final.get('lines',[]))==2):
+            expected=list(range(len(cues)-6,len(cues)))
+            actual=[i for i,c in enumerate(cues) if c['end']>cuts[1]['start'] and c['start']<cuts[1]['end']]
+            if actual==expected:roles[1]='mukhda'
+    if _has_pair_roles(sections) and sorted(r or '' for r in roles)!=['antara','mukhda']:
+        raise Blocked('Original bhajan Shorts require one complete Antara and one complete Mukhda, not two verses or combined sections')
+    if _has_pair_roles(sections) and roles!=['antara','mukhda']:raise Blocked('Short1 must be the complete Antara; Short2 must be the complete Mukhda')
     return True
 
 
