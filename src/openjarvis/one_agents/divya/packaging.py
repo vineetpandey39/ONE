@@ -59,6 +59,8 @@ def _content_safe_tags(m,tags):
     if (str(m.get('deity') or '').casefold()=='hanuman'
             and m.get('composition_type')=='original_bhajan'):
         return [tag for tag in tags if not re.search(r'chalisa|chaalisa|चालीसा',str(tag),re.I)]
+    if str(m.get('deity') or '').casefold()=='lakshmi' and m.get('composition_type')=='original_bhajan':
+        return [tag for tag in tags if not re.search(r'aarti|aarati|arati|आरती|om\s+jai\s+(?:lakshmi|laxmi)\s+mata',str(tag),re.I)]
     return tags
 
 
