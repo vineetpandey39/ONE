@@ -38,6 +38,7 @@ class Revision(Motion):
         self._portrait_local=threading.local()
         self.hook_root=root
         self._emotion_hooks={}
+        self._hook_source_sizes={}
         self.mission=read(root/'mission.json')
         treatments=('petals','rays','mist','stars','flame','rays','petals','mist')
         for index,scene in enumerate(self.mission['scenes']):
@@ -136,6 +137,7 @@ class Revision(Motion):
                     path=artifact(self.hook_root,shot['image'])
                     if digest(path)!=shot['image_sha256']:raise Blocked('Hook image source changed')
                     image=cv2.imread(str(path));ih,iw=image.shape[:2]
+                    self._hook_source_sizes[shot['image']]=(iw,ih)
                     # Immutable source-bound crop admitted once per render job.
                     wide=cv2.resize(image,(round(iw*1920/ih),1920),interpolation=cv2.INTER_LANCZOS4)
                     left=max(0,min(wide.shape[1]-1080,round(wide.shape[1]*shot.get('center_x',.5)-540)))
@@ -181,6 +183,49 @@ class Revision(Motion):
             return self.images[6].copy()
         return super().camera(index,t)
 
+    def _active_portrait_hook(self,t):
+        cut=getattr(self,'active_short',None)
+        if not self._portrait_follow_active or not cut:return None
+        offset=getattr(self._portrait_local,'output_offset',None)
+        if offset is None:offset=t-cut['start']
+        if not 0<=offset<10:return None
+        from .devotional_hooks import binding,resolve
+        key=binding(cut,self.cues)
+        if key not in self._emotion_hooks:self._emotion_hooks[key]=resolve(self.hook_root,cut,self.cues)
+        return next(h for h in self._emotion_hooks[key] if h['start_offset']<=offset<h['end_offset'])
+
+    def _scene_overlay_context(self,asset,index,t,selection):
+        if not self._portrait_follow_active:
+            return asset,self.overlay_scenes[asset],t-self.bounds[index],self.bounds[index+1]-self.bounds[index]
+        from .portrait_follow import project_protected_regions
+        from .core import Blocked
+        hook=self._active_portrait_hook(t)
+        offset=getattr(self._portrait_local,'output_offset',None)
+        if offset is None:
+            short=getattr(self,'active_short',None);offset=t-short['start'] if short else t
+        def project(k,start,end,static_center=None):
+            scene=self.portrait_scenes[k];head=self.portrait_follow.get(scene['image'])
+            regions=scene.get('reviewed_source_face_regions') or ([head] if head else [])
+            if not head or not regions:raise Blocked('Portrait overlay needs source-bound deity face/crown regions')
+            height,width=self.images[k].shape[:2]
+            if static_center is not None:width,height=self._hook_source_sizes[scene['image']]
+            return project_protected_regions(regions,head,width,height,start,end,offset,k,
+                output=(1080,1920) if static_center is not None else (608,1080),static_center_x=static_center)
+        if hook:
+            shot=hook['fullbleed_scene'];asset=next(i for i,s in enumerate(self.portrait_scenes) if s['image']==shot['image'])
+            regions=project(asset,hook['start_offset'],hook['end_offset'],shot.get('center_x',.5))
+            start,end=hook['start_offset'],hook['end_offset']
+        elif selection:
+            rows,n,offset=selection;row=rows[n];asset=next(i for i,s in enumerate(self.portrait_scenes) if s['image']==row['image'])
+            regions=project(asset,row['start_offset'],row['end_offset']);start,end=row['start_offset'],row['end_offset']
+            if n and 0<=(offset-start)<.55:
+                previous=rows[n-1];k=next(i for i,s in enumerate(self.portrait_scenes) if s['image']==previous['image'])
+                regions+=project(k,previous['start_offset'],previous['end_offset'])
+        else:
+            start,end=self.bounds[index:index+2];regions=project(asset,start,end)
+            offset=t
+        return asset,{**self.overlay_scenes[asset],'overlay_face_regions':regions},offset-start,end-start
+
     def text_tile(self,text,title=False):
         # Parent constructor requires this, but never draws through Pillow in V2.
         tile=self.atlas[text];tile=cv2.resize(tile,(1440,180))
@@ -212,6 +257,7 @@ class Revision(Motion):
         selection=self._portrait_visual(t)
         if selection:
             rows,n,_=selection;asset=next(i for i,scene in enumerate(self.portrait_scenes) if scene['image']==rows[n]['image'])
+        asset,overlay_scene,overlay_time,overlay_duration=self._scene_overlay_context(asset,idx,t,selection)
         energy=float(self.energy[min(int(t*30),len(self.energy)-1)])
         treatment=self.portrait_scenes[asset].get('motion_treatment') if self.profile else None
         # Ornaments, petals and restrained light streaks occupy image edges, not the sacred face.
@@ -263,7 +309,7 @@ class Revision(Motion):
             frame=np.clip(frame+(255-frame)*layer,0,255).astype(np.uint8)
         if self.profile and self.mission.get('devotional_overlay_policy','scene-rich-v1')=='scene-rich-v1':
             from .scene_overlays import apply
-            frame=apply(frame,t,self.overlay_scenes[asset],t-self.bounds[idx],self.bounds[idx+1]-self.bounds[idx])
+            frame=apply(frame,t,overlay_scene,overlay_time,overlay_duration)
         if caption:
             current=next((c for c in self.cues if c['start']<=t<c['end']),None)
             if current:

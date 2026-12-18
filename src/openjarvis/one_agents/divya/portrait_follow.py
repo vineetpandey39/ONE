@@ -98,3 +98,68 @@ def landscape_camera(frame,bounds,start,end,time,shot):
     tx=max(8-original[0]*zoom,min(width-8-original[2]*zoom,tx))
     ty=max(8-original[1]*zoom,min(height-8-original[3]*zoom,ty))
     return cv2.warpAffine(frame,np.float32([[zoom,0,tx],[0,zoom,ty]]),(width,height),borderMode=cv2.BORDER_REFLECT_101)
+
+
+def project_protected_regions(regions, bounds, width, height, start, end, time, shot,
+                              preserve=False, *, fullbleed=True, output=(608,1080), static_center_x=None):
+    """Project reviewed SOURCE masks through the exact full-bleed tracked camera.
+
+    Returned rectangles are normalized to the portrait output. Regions outside
+    the crop are omitted. This does not detect faces or change camera motion.
+    """
+    if not fullbleed:
+        raise ValueError('Protected-region projection requires full-bleed geometry')
+    if width <= 0 or height <= 0 or min(output) <= 0:
+        raise ValueError('Positive canvas dimensions required')
+    if static_center_x is not None:
+        if not math.isfinite(float(static_center_x)) or not 0<=float(static_center_x)<=1:
+            raise ValueError('Static crop center must be normalized')
+        wide_width=round(width*output[1]/height)
+        if wide_width<output[0]:
+            raise ValueError('Static full-height crop cannot cover portrait output')
+        left=int(round(max(0,min(wide_width-output[0],wide_width*float(static_center_x)-output[0]/2))))
+        projected=[]
+        for region in regions:
+            if len(region)!=4 or not all(math.isfinite(float(v)) for v in region):
+                raise ValueError('Invalid protected region')
+            x0,y0,x1,y1=map(float,region)
+            if not (0<=x0<x1<=1 and 0<=y0<y1<=1):
+                raise ValueError('Protected regions must be normalized nonempty rectangles')
+            px0=max(0.0,(x0*wide_width-left)/output[0])
+            px1=min(1.0,(x1*wide_width-left)/output[0])
+            if px0<px1:
+                projected.append([px0,y0,px1,y1])
+        return projected
+    original=camera_bounds(bounds,width,height,start,end,time,shot,preserve=True)
+    if original is None:
+        raise ValueError('Source-bound deity head required for portrait masks')
+    zoom,tx,ty=1.0,0.0,0.0
+    if not preserve:
+        pixels=camera_bounds(bounds,width,height,start,end,time,shot)
+        zoom=(pixels[2]-pixels[0])/(original[2]-original[0])
+        tx=pixels[0]-original[0]*zoom
+        ty=pixels[1]-original[1]*zoom
+        tx=max(8-original[0]*zoom,min(width-8-original[2]*zoom,tx))
+        ty=max(8-original[1]*zoom,min(height-8-original[3]*zoom,ty))
+    moved=(original[0]*zoom+tx, original[1]*zoom+ty,
+           original[2]*zoom+tx, original[3]*zoom+ty)
+    span=min(width,max(height*output[0]/output[1],(moved[2]-moved[0])*1.28))
+    if span>height*output[0]/output[1]+1:
+        raise ValueError('Deity head cannot fit full-bleed crop')
+    center=(moved[0]+moved[2])/2
+    left=int(round(max(0,min(width-span,center-span/2))))
+    right=min(width,int(math.ceil(left+span)))
+    projected=[]
+    for region in regions:
+        if len(region)!=4 or not all(math.isfinite(float(v)) for v in region):
+            raise ValueError('Invalid protected region')
+        x0,y0,x1,y1=map(float,region)
+        if not (0<=x0<x1<=1 and 0<=y0<y1<=1):
+            raise ValueError('Protected regions must be normalized nonempty rectangles')
+        px0=max(0.0,(x0*width*zoom+tx-left)/(right-left))
+        px1=min(1.0,(x1*width*zoom+tx-left)/(right-left))
+        py0=max(0.0,(y0*height*zoom+ty)/height)
+        py1=min(1.0,(y1*height*zoom+ty)/height)
+        if px0<px1 and py0<py1:
+            projected.append([px0,py0,px1,py1])
+    return projected
