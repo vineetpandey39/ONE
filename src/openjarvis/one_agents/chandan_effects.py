@@ -7,7 +7,7 @@ VERSION = 2
 KINDS = {'subject_reveal','environment_depth','timeline','map','stat','action_path','impact_pulse','light_sweep','typography','sport_graphic'}
 SPORT_GRAPHICS = {
     'athletics', 'cricket', 'tennis', 'badminton', 'football', 'basketball',
-    'swimming', 'figure skating',
+    'swimming', 'figure skating', 'gymnastics',
 }
 PRESETS = {
  'discovery': ('slow_push', ['subject_reveal']),
@@ -98,6 +98,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 segments=[(860,320,1060,320),(1060,320,1060,720),(1060,720,860,720),(860,720,860,320),(820,370,1100,370),(820,670,1100,670)]
             elif sport=='swimming':
                 segments=[(440,y,1480,y) for y in (340,420,500,580,660)]
+            elif sport=='gymnastics':
+                # Side elevation of uneven bars and their supports, schematic only.
+                segments=[(500,400,900,400),(1000,570,1400,570),
+                          (500,400,500,700),(900,400,900,700),
+                          (1000,570,1000,700),(1400,570,1400,700),
+                          (440,700,1480,700)]
             elif sport=='figure skating':
                 # Rounded rink perimeter. No trajectory is implied by this diagram.
                 corners = [(520, 400, 180), (1400, 400, 270),

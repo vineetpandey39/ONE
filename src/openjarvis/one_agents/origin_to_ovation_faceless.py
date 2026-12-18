@@ -147,6 +147,7 @@ def enforce_prompt(text: str) -> str:
         "original illustrative reconstruction, not archival footage."
     )
     sport_patterns = (
+        ("gymnastics", r"\b(gymnastics|gymnast|uneven bars|balance beam|floor exercise)\b"),
         ("figure skating", r"\b(figure skating|skater|skating|ice rink|quadruple axel)\b"),
         ("swimming", r"\b(swim|swimmer|pool|aquatic|butterfly|freestyle|medley|goggles|starting block|lane rope)\b"),
         ("tennis", r"\b(tennis|racket|baseline|serve|backhand|forehand)\b"),

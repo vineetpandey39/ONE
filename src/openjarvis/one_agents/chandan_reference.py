@@ -73,6 +73,7 @@ def reference_prompt(manifest, brief):
     if len(adult_stages) < 2:
         raise ValueError('At least two sourced adult reference stages required')
     reviewed_profiles = {
+        'nadia-comaneci': ('Romanian artistic gymnast', 'gymnastics apparatus'),
         'yuvraj-singh': ('cricketer', 'bats, balls'),
         'rahul-dravid': ('cricketer', 'bats, balls'),
         'katie-ledecky': ('swimmer', 'sports equipment'),

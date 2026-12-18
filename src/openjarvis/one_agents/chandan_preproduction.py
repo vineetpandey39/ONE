@@ -117,6 +117,11 @@ SERENA_ROADMAP = (
 )
 
 SPORT_PROFILES = {
+    "nadia-comaneci": {
+        "sport": "gymnastics",
+        "mechanics": "artistic gymnastics anatomy, balance beam foot placement, uneven bars grip and release, and physically plausible landings",
+        "equipment": "period-correct uneven bars, balance beam, floor exercise mats and vaulting apparatus",
+    },
     "rafael-nadal": {
         "sport": "tennis",
         "mechanics": "tennis anatomy, hands, footwork, racket grip, left-handed serve and forehand, two-handed backhand and ball contact",
@@ -139,7 +144,7 @@ SPORT_PROFILES = {
 
 SUPPORTED_SPORTS = (
     "swimming", "tennis", "badminton", "cricket", "basketball", "athletics",
-    "football", "figure skating",
+    "football", "figure skating", "gymnastics",
 )
 
 
