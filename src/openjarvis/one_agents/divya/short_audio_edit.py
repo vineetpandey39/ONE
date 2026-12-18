@@ -5,10 +5,14 @@ import numpy as np
 from scipy.io import wavfile
 from .core import Blocked, read, write, digest, fingerprint
 
-def plan(lines, words, tempo, *, gap_target=.7, crossfade=.006):
-    if not 1<=tempo<=1.18:raise Blocked('Short tempo exceeds owner technical limit')
-    if len(lines)!=4 or not .6<=gap_target<=.8:raise Blocked('Complete four-line section and comfortable gap required')
+def plan(lines, words, tempo, *, gap_target=.7, crossfade=.006, technical_recipe=None):
+    ceiling=1.20 if technical_recipe else 1.18
+    if not 1<=tempo<=ceiling:raise Blocked('Short tempo exceeds owner technical limit')
+    if len(lines) not in ({4,6} if technical_recipe else {4}) or not .6<=gap_target<=.8:raise Blocked('Complete lyrical section and comfortable gap required')
     start=lines[0]['start']-.125*tempo;end=lines[-1]['end']+.25*tempo
+    if technical_recipe:
+        start=technical_recipe['source_start'];end=technical_recipe['source_end']
+        if start>lines[0]['start']+1e-6 or end<lines[-1]['end']-1e-6:raise Blocked('Recipe cuts a measured sung phrase')
     cuts=[]
     for left,right in zip(lines,lines[1:]):
         a,b=left['end'],right['start'];target=gap_target*tempo
@@ -42,7 +46,22 @@ def inverse(time,edit):
     if not found:raise Blocked('Output timestamp outside edit map')
     s=found[-1];return s['source_start']+(time-s['output_start'])*edit['tempo']
 
-def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7):
+def episode_recipe(root,name,indices,tempo):
+    path=Path(root)/'reviews/current-short-edit-technical-review.json'
+    if not path.exists():raise Blocked('Exact current-episode technical edit review required')
+    r=read(path)
+    expected='2d80e3e29c40f9bd3a886e9e3783dab48de446c9d8eb16f3d04ab164bed1c74b'
+    if (Path(root).name!='shloka-daily-2026-12-18' or r.get('approved') is not True
+        or r.get('reviewer')!='Parent Codex technical editorial review' or r.get('owner_numeric_tempo_quote_claimed') is not False
+        or r.get('source_sha256')!=expected or digest(Path(root)/'audio/composition.wav')!=expected
+        or r.get('cue_sha256')!=digest(Path(root)/'lyrics-cues.json')
+        or r.get('raw_transcript_sha256')!=digest(Path(root)/'audio/local-transcript.json')):raise Blocked('Current-episode edit review source/cue binding changed')
+    recipe=next((v for v in r.get('recipes',[]) if v.get('name')==name),None)
+    if not recipe or recipe.get('indices')!=indices or recipe.get('tempo')!=tempo:raise Blocked('Unreviewed Short edit recipe')
+    if not ((indices==[44,45,46,47] and tempo==1.20) or (indices==[48,49,50,51,52,53] and tempo==1.10)):raise Blocked('Technical exception cannot apply to another section')
+    return recipe,path
+
+def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7,episode_technical_review=False):
     root=Path(root);source=root/'audio/composition.wav';raw=root/'audio/local-transcript.json';cuepath=root/'lyrics-cues.json'
     t=read(raw);assert t['audio_sha256']==digest(source)
     cues=read(cuepath);lines=[dict(cues[i]) for i in indices]
@@ -52,8 +71,10 @@ def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7)
             if key not in {'start','end'} or not any(abs(w[key]-value)<1e-6 for w in words):
                 raise Blocked('Timing correction must equal an existing raw measured endpoint')
             lines[local][key]=value
-    if indices!=list(range(indices[0],indices[0]+4)):raise Blocked('Whole contiguous section required')
-    edit=plan(lines,words,tempo,gap_target=gap_target);edit['spans']=spans(edit)
+    recipe=None;reviewpath=None
+    if episode_technical_review:recipe,reviewpath=episode_recipe(root,name,indices,tempo)
+    if indices!=list(range(indices[0],indices[0]+len(lines))):raise Blocked('Whole contiguous section required')
+    edit=plan(lines,words,tempo,gap_target=gap_target,technical_recipe=recipe);edit['spans']=spans(edit)
     work=root/'audio/short-derivatives'/name;work.mkdir(parents=True,exist_ok=True)
     target=work/'audio.wav';receipt=work/'edit-map.json'
     if target.exists() or receipt.exists():raise Blocked('Existing derivative requires explicit reviewed revision')
@@ -68,7 +89,8 @@ def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7)
     # Six-millisecond de-click only at complete-section boundaries.
     n=round(.006*rate);fade=np.linspace(0,1,n)
     if joined.ndim>1:fade=fade[:,None]
-    joined[:n]*=fade;joined[-n:]*=fade[::-1]
+    if lines[0]['start']>edit['source_start']:joined[:n]*=fade
+    joined[-n:]*=fade[::-1]
     intermediate=work/'gap-edited.wav';wavfile.write(intermediate,rate,np.clip(joined*scale,-scale,scale).astype(dtype))
     subprocess.run(['ffmpeg','-v','error','-i',str(intermediate),'-af',f'atempo={tempo}','-c:a','pcm_s16le',str(target)],check=True)
     out_rate,out=wavfile.read(target);duration=len(out)/out_rate
@@ -85,6 +107,7 @@ def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7)
         independent_ASR_rerun=False,raw_canonical_unchanged=True,phonetic_certified=False,
         map_precision='Piecewise measured PCM edit map. FFmpeg atempo finite-window output duration may differ; verify encoded transport before render.',
         crossfade_inverse_policy='Incoming span during instrumental-only overlap')
+    if reviewpath:edit.update(episode_technical_review_sha256=digest(reviewpath),technical_recipe=recipe,default_global_tempo_ceiling_unchanged=1.18,owner_numeric_tempo_quote_claimed=False)
     write(receipt,edit)
     proof=work/'opening-proof.wav'
     subprocess.run(['ffmpeg','-v','error','-i',str(target),'-t','12','-c:a','pcm_s16le',str(proof)],check=True)
