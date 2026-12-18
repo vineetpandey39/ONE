@@ -396,6 +396,16 @@ def _encoder_args():
         return ['-c:v','h264_nvenc','-preset','p5','-cq','19','-b:v','0']
     return ['-c:v','libx264','-preset','fast','-crf','19']
 
+def short_audio_filters(duration,last_release,first_vocal=.04):
+    """Only fade inside measured pre-vocal and post-release padding."""
+    filters=[]
+    lead=max(0.,float(first_vocal))
+    if lead>0:filters.append(f'afade=t=in:d={min(.04,lead)}')
+    tail=max(0.,duration-last_release)
+    fade=min(.65,tail) if tail>.01 else .006
+    filters.append(f'afade=t=out:st={max(0,duration-fade)}:d={fade}')
+    return ','.join(filters)
+
 def encode_frames(target,width,height,frames,seconds,log):
     cmd=['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{width}x{height}','-r','30','-i','-','-an','-t',f'{seconds:.6f}',*_encoder_args(),'-pix_fmt','yuv420p','-movflags','+faststart',str(target)]
     with log.open('a') as err:
@@ -407,7 +417,8 @@ def encode_frames(target,width,height,frames,seconds,log):
 
 def main():
     cv2.setNumThreads(1)
-    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');ap.add_argument('--audio-only',action='store_true');ap.add_argument('--silent-sha256');args=ap.parse_args()
+    if args.audio_only and (not args.shorts_only or not args.short_id or not args.silent_sha256):raise ValueError('Audio-only recovery requires one Short, Shorts-only mode and exact silent picture SHA')
     root=args.root.resolve()
     from .release_quality import require_no_hold
     require_no_hold(root)
@@ -497,17 +508,24 @@ def main():
         silent=out/(short['id']+'-silent.mp4');dest=out/(short['id']+'-v2.mp4')
         print(f"Rendering {short['id']} musical excerpt {start:.3f}–{end:.3f}",flush=True)
         portrait_fn=(lambda offset:motion.portrait(source_time(offset,derivative['edit']),output_offset=offset)) if derivative else motion.portrait
-        encode_frames(silent,1080,1920,frame_sequence(portrait_fn,0 if derivative else start,math.ceil(duration*30)),duration,out/'encode.log')
+        if args.audio_only:
+            edge=read(dest.with_suffix('.edge.json'))
+            if edge.get('rendered_sha256')!=digest(dest) or edge.get('source_sha256')!=digest(music) or digest(silent)!=args.silent_sha256:
+                raise Blocked('Audio-only recovery requires unchanged completed source and silent picture')
+            import shutil
+            archive=out/'audio-edge-history'/digest(dest);archive.mkdir(parents=True,exist_ok=True)
+            for path in (dest,dest.with_suffix('.edge.json'),dest.with_suffix('.subscribe.json'),out/'qa.json'):
+                if path.exists():shutil.copy2(path,archive/path.name)
+            for name in (f'reel-{short_number}.mp4',f'clean-master-{short_number}.json'):
+                path=root/'edit/meta-original'/name
+                if path.exists():shutil.copy2(path,archive/name)
+        else:
+            encode_frames(silent,1080,1920,frame_sequence(portrait_fn,0 if derivative else start,math.ceil(duration*30)),duration,out/'encode.log')
         # Tiny entrance fade avoids clicks; ending fade starts only after complete vocal release.
         last_release=(derivative['edit']['transformed_cues'][-1]['end'] if derivative else max(c['end'] for c in motion.cues if c['start']>=start and c['end']<=end))
         tail=max(0.0,(duration if derivative else end)-last_release)
-        af='afade=t=in:d=0.04'
-        if tail>.01:
-            fade_seconds=min(.65,tail)
-            af+=f',afade=t=out:st={duration-fade_seconds}:d={fade_seconds}'
-        else:
-            # A 6 ms declick edge keeps the existing cut. FFmpeg requires a leading zero.
-            af+=f',afade=t=out:st={max(0,duration-.006)}:d=0.006'
+        first_vocal=(derivative['edit']['transformed_cues'][0]['start'] if derivative else max(0,min(c['start'] for c in motion.cues if c['end']>start)-start))
+        af=short_audio_filters(duration,last_release if derivative else last_release-start,first_vocal)
         _run(['ffmpeg','-y','-v','error','-i',str(silent),'-ss',str(0 if derivative else start),'-i',str(derivative['audio_path'] if derivative else root/'audio/master.wav'),'-t',str(duration),'-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-movflags','+faststart',str(dest)])
         # Keep a clean original-audio social master BEFORE YouTube's subscribe
         # treatment. Meta delivery must never remove/replace the song merely
@@ -526,7 +544,7 @@ def main():
         # deliberately separate.
         from .subscribe_cta import apply_original_short
         apply_original_short(root,dest,seconds=duration)
-        write(dest.with_suffix('.edge.json'),{'source_sha256':digest(music),'start':start,'end':end,'duration':duration,'last_measured_release':last_release,'tail':tail,'audio_filter':af,'rendered_sha256':digest(dest),'phonetic_boundary_certified':False,'owner_cadence_exception':short.get('audio_opening_gate',{}).get('status')})
+        write(dest.with_suffix('.edge.json'),{'source_sha256':digest(music),'start':start,'end':end,'duration':duration,'last_measured_release':last_release,'tail':tail,'audio_filter':af,'first_measured_vocal':first_vocal,'silent_picture_sha256':digest(silent),'audio_only_recovery':args.audio_only,'rendered_sha256':digest(dest),'phonetic_boundary_certified':False,'owner_cadence_exception':short.get('audio_opening_gate',{}).get('status')})
         short.pop('_render_edit',None)
         outputs.append(dest)
     reports=[]

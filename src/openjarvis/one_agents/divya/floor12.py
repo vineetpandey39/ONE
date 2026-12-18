@@ -289,6 +289,10 @@ def _run_local(job):
             if action=='reframe_shorts':cmd.append('--shorts-only')
             if action=='reframe_shorts' and payload.get('short_id') in {'short-01','short-02'}:
                 cmd.extend(['--short-id',payload['short_id']])
+            if action=='reframe_shorts' and payload.get('audio_only') is True:
+                if payload.get('technical_audio_edge_recovery') is not True or payload.get('short_id') not in {'short-01','short-02'} or not payload.get('silent_sha256'):
+                    raise Blocked('Explicit one-Short source-bound audio edge recovery required')
+                cmd.extend(['--audio-only','--silent-sha256',payload['silent_sha256']])
             if action=='reframe_shorts' and payload.get('private_review_only') is True:
                 cmd.append('--review-export')
             log=root/'runtime/floor12-render.log';log.parent.mkdir(exist_ok=True)
