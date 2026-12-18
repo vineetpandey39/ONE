@@ -128,6 +128,7 @@ def _short_title(hook,keyword,number,deity=''):
 def _visible_hashtags(m):
     deity=str(m.get('deity','Shiva')).casefold()
     first={'shiva':'#ShivBhajan','krishna':'#KrishnaBhajan','hanuman':'#HanumanBhajan','durga':'#DurgaBhajan','lakshmi':'#LakshmiAarti','ganesh':'#GaneshBhajan','tulsi-vishnu':'#TulsiVivah','vishnu':'#VishnuAarti'}.get(deity,'#Bhakti')
+    if deity=='lakshmi' and m.get('composition_type')=='original_bhajan':first='#LakshmiBhajan'
     second={'shiva':'#Mahadev','krishna':'#RadhaKrishna','hanuman':'#Bajrangbali','durga':'#MataRani','lakshmi':'#MaaLakshmi','ganesh':'#GanpatiBappa','tulsi-vishnu':'#TulsiMata','vishnu':'#OmJaiJagdishHare'}.get(deity,'#Devotional')
     return [first,second,'#Shorts']
 
@@ -137,10 +138,13 @@ def _long_visible_hashtags(m):
 
 def _replace_visible_hashtag_line(description, hashtags):
     """Replace only standalone hashtag lines; preserve the ARES description."""
+    import unicodedata
+    def hashtag(token):
+        return token.startswith('#') and len(token)>1 and all(c.isalnum() or c=='_' or unicodedata.category(c).startswith('M') for c in token[1:])
     lines=[]
     for line in str(description or '').splitlines():
         tokens=line.split()
-        if tokens and all(re.fullmatch(r'#\w+', token) for token in tokens):
+        if tokens and all(hashtag(token) for token in tokens):
             continue
         lines.append(line)
     return '\n'.join(lines).rstrip()+'\n\n'+' '.join(hashtags)
