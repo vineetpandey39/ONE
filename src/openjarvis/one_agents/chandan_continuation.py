@@ -146,6 +146,37 @@ def enqueue_continuation(mission_id, previous_job_id, checkpoint, *, reason='', 
     return runtime.enqueue_job('chandan', json.dumps(task), mode='execute', reserved=True)
 
 
+def resume_failed_scene_review(previous_job_id, *, runtime=None):
+    """Resume interrupted local QC without repeating the image generation stage."""
+    from datetime import datetime, timedelta, timezone
+    from . import chandan_scene_review as review
+    from .helios_repair_coordination import external_repair_guard
+    from .helios_self_heal import _active_for_agent, _launch_fresh_code_job
+    if runtime is None:
+        from . import runtime
+    previous = runtime.get_job(previous_job_id)
+    packet = json.loads(previous['task'])
+    if (previous['agent_id'] != 'chandan' or previous['status'] != 'failed'
+            or packet.get('brand') != pipeline.BRAND or packet.get('checkpoint') != review.QC):
+        raise ValueError('Failed CHANDAN scene review checkpoint required')
+    path = pipeline.mission_path(packet)
+    manifest = owned_manifest(path)
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    if manifest.get('commissioned_date') != today:
+        raise ValueError('Scene review recovery requires today’s mission')
+    with external_repair_guard(runtime._connect, previous):
+        if _active_for_agent(runtime._connect, 'chandan', previous_job_id):
+            raise ValueError('CHANDAN already has active work')
+        pipeline.verify_packet(packet, path, 'chandan')
+        validate_pack(path)
+        task = {**packet, 'continuation_of': previous_job_id, 'retry_of': previous_job_id}
+        job = runtime.enqueue_job('chandan', json.dumps(task), mode='execute', reserved=True,
+                                  dedupe_key=f'{pipeline.BRAND}:{path.name}:{review.QC}:retry:{previous_job_id}')
+        if job.get('status') == 'reserved':
+            _launch_fresh_code_job(job['id'])
+        return job
+
+
 def resume_held_scene_review(previous_job_id, *, runtime=None):
     """Resume only local pixel QC on the original evidence after a reviewer revision."""
     from . import chandan_scene_review as review
