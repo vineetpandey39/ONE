@@ -129,10 +129,12 @@ def apply_targeted_repair(source: Path, repair_file: Path) -> dict[str, Any]:
                 raise RuntimeError('Map repair cannot change authored map count')
             mutable = {'focus_place', 'context_place', 'context_label', 'destination_label',
                        'wide_headline', 'close_headline', 'viewer_subtitle', 'travel_mode',
-                       'focus_region', 'context_region', 'require_exact_places'}
+                       'focus_region', 'context_region', 'require_exact_places', 'context_only'}
             for old, new in zip(old_maps, new_maps):
                 if {k:v for k,v in old.items() if k not in mutable} != {k:v for k,v in new.items() if k not in mutable}:
                     raise RuntimeError('Map repair cannot change scene, narration cue or country identity')
+                if 'context_only' in new and new['context_only'] is not True:
+                    raise RuntimeError('Reviewed context-only map repair cannot enable a transport route')
                 if new.get('require_exact_places') is not True:
                     raise RuntimeError('Reviewed narrative maps require exact location resolution')
         if 'require_exact_places' in map_overrides and map_overrides['require_exact_places'] is not True:
