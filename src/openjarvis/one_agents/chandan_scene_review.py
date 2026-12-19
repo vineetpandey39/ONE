@@ -177,7 +177,41 @@ def direction_hash(shot):
         ("age", "era", "visual", "narration", "reference")}, sort_keys=True).encode()).hexdigest()
 
 
-def review(path, *, reviewer=None):
+def independent_review(path, receipt_path, previous_job):
+    """Adjudicate a saved hold with separately inspected, hash-bound pixels."""
+    receipt = p.read(receipt_path)
+    archive = path / "runtime" / ("scene-visual-qa-" + previous_job + ".json")
+    held = p.read(archive)
+    reference = Path(p.read(path / "mission.json")["character_reference"])
+    plan = p.read(path / "production/master-v1/shot-plan.json")
+    rows = receipt.get("shots", {})
+    if (receipt.get("source_job") != previous_job or not receipt.get("reviewer")
+            or receipt.get("hold_sha256") != p.digest(archive)
+            or receipt.get("reference_sha256") != p.digest(reference)
+            or held.get("reference_sha256") != p.digest(reference)
+            or held.get("status") != "review_required" or not held.get("rejected")
+            or set(rows) != set(held["rejected"])):
+        raise ValueError("Independent review must bind the exact saved hold")
+    for shot in plan:
+        shot_id = shot["shot_id"]
+        if shot_id not in rows:
+            continue
+        row = rows[shot_id]
+        old = held["shots"][shot_id]
+        if (row.get("image_sha256") != old.get("image_sha256")
+                or row.get("image_sha256") != p.digest(Path(shot["image"]))
+                or row.get("direction_sha256") != old.get("direction_sha256")
+                or row.get("direction_sha256") != direction_hash(shot)
+                or row.get("verdict") not in {"passed", "rejected", "uncertain"}
+                or not row.get("observations")
+                or any(type(row.get(key)) is not bool for key in CHECKS)):
+            raise ValueError("Independent review missing current pixel evidence: " + shot_id)
+    def reviewer(reference, batch):
+        return [{**rows[s["shot_id"]], "shot_id": s["shot_id"]} for s in batch]
+    return review(path, reviewer=reviewer, reviewer_name=receipt["reviewer"])
+
+
+def review(path, *, reviewer=None, reviewer_name="local:qwen3.5:9b"):
     """Save every batch immediately; never regenerate images or infer pass from generation."""
     from .chandan_continuation import validate_pack
     validate_pack(path)
@@ -211,7 +245,7 @@ def review(path, *, reviewer=None):
                 "direction_sha256": direction_hash(shot), "age": shot["age"], "era": shot["era"],
                 "editorial_status": "passed" if passed else "review_required",
                 "observations": row.get("observations", ""), "visual_checks": {k: row.get(k) for k in CHECKS},
-                "reviewer": "local:qwen3.5:9b", "review_version": PIXEL_REVIEW_VERSION}
+                "reviewer": reviewer_name, "review_version": PIXEL_REVIEW_VERSION}
         p.write(target, {"status": "reviewing", "reference_sha256": reference_hash, "shots": gates})
         active_path = path / "runtime/active.json"
         active = p.read(active_path) if active_path.is_file() else {}

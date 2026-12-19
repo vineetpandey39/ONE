@@ -447,7 +447,11 @@ def run_stage(job, *, enqueue):
         from openjarvis.one_agents import chandan_scene_review as scene_review
         checkpoint = payload.get("checkpoint")
         if checkpoint == scene_review.QC:
-            reviewed = scene_review.review(path)
+            if payload.get("independent_review"):
+                reviewed = scene_review.independent_review(path, Path(payload["independent_review"]),
+                                                           payload["continuation_of"])
+            else:
+                reviewed = scene_review.review(path)
             if reviewed["status"] != "passed":
                 result = {"_blocked": True, "status": "scene_visual_review_required",
                           "blocked_reason": "Scene pixel QC held: " + ", ".join(reviewed["rejected"]),

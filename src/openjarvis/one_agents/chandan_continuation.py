@@ -177,7 +177,7 @@ def resume_failed_scene_review(previous_job_id, *, runtime=None):
         return job
 
 
-def resume_held_scene_review(previous_job_id, *, runtime=None):
+def resume_held_scene_review(previous_job_id, *, runtime=None, independent_receipt=None):
     """Resume only local pixel QC on the original evidence after a reviewer revision."""
     from datetime import datetime, timedelta, timezone
     from . import chandan_scene_review as review
@@ -206,8 +206,8 @@ def resume_held_scene_review(previous_job_id, *, runtime=None):
         saved = pipeline.read(path / 'runtime/scene-visual-qa.json')
         if (saved.get('status') != 'review_required' or not saved.get('rejected')
                 or saved['rejected'] != result.get('rejected')
-                or saved.get('review_version') not in {review.VERSION, 'scene-review-v2'}
-                or saved.get('review_version') == review.PIXEL_REVIEW_VERSION):
+                or (independent_receipt is None and (saved.get('review_version') not in {review.VERSION, 'scene-review-v2'}
+                or saved.get('review_version') == review.PIXEL_REVIEW_VERSION))):
             raise ValueError('Saved hold must match the previous reviewer revision')
         validate_pack(path)
         archive = path / 'runtime' / ('scene-visual-qa-' + previous_job_id + '.json')
@@ -218,7 +218,15 @@ def resume_held_scene_review(previous_job_id, *, runtime=None):
         task = {**packet, 'continuation_of': previous_job_id, 'retry_of': previous_job_id,
                 'review_revision': review.PIXEL_REVIEW_VERSION,
                 'evidence': {**packet['evidence'], str(archive): pipeline.digest(archive)}}
-        dedupe = f'{pipeline.BRAND}:{path.name}:{review.QC}:{review.PIXEL_REVIEW_VERSION}'
+        revision = review.PIXEL_REVIEW_VERSION
+        if independent_receipt is not None:
+            receipt = Path(independent_receipt).resolve()
+            if not receipt.is_relative_to((path / 'runtime').resolve()):
+                raise ValueError('Independent review receipt must be mission-scoped')
+            task['independent_review'] = str(receipt)
+            task['evidence'][str(receipt)] = pipeline.digest(receipt)
+            revision = 'independent:' + pipeline.digest(receipt)
+        dedupe = f'{pipeline.BRAND}:{path.name}:{review.QC}:{revision}'
         job = runtime.enqueue_job('chandan', json.dumps(task), mode='execute', reserved=True,
                                   dedupe_key=dedupe)
         if job.get('status') == 'reserved':
