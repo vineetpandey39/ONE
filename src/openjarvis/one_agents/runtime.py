@@ -520,6 +520,7 @@ def list_agent_jobs(agent_id: str, limit: int = 20) -> list[dict[str, Any]]:
 
 def resume_yatra_visual_job(
     job_id: str, *, reserved: bool = False, director_revision: Path | None = None,
+    defer_until_idle: bool = False,
 ) -> dict[str, Any]:
     """Retry a failed visual checkpoint or revise a held YATRA master.
 
@@ -663,7 +664,9 @@ def resume_yatra_visual_job(
 
     active = [item for item in list_agent_jobs(agent_id, 100)
               if item.get("id") != job_id and item.get("status") in {"queued", "running"}]
-    if active:
+    # Explicit deferred YATRA resumes stay queued: claim_job admission serializes
+    # the seat atomically. Existing callers retain the immediate-resume guard.
+    if active and not (defer_until_idle and agent_id == "yatra" and not reserved):
         raise ValueError(f"{agent_id.upper()} already has active job {active[0].get('id')}; wait before resuming")
     resume_kind = ("yatra-render" if agent_id == "yatra" and stage == "render"
                    else "yatra-visual" if agent_id == "yatra"
