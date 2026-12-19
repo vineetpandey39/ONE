@@ -85,7 +85,7 @@ def _jpeg(image, size=(640, 360)):
 
 
 def _review_batch(reference, shots):
-    import httpx
+    from http.client import HTTPConnection
     brief = [{"shot_id": s["shot_id"], "age": s["age"], "era": s["era"],
               "visual": s.get("visual", "")} for s in shots]
     prompt = ("Review actual CGI biography images, not filenames. The first image is the approved multi-age "
@@ -110,13 +110,24 @@ def _review_batch(reference, shots):
     }, "required": ["shot_id", "verdict", "observations", *CHECKS]}
     schema = {"type": "object", "properties": {"shots": {"type": "array", "items": row,
               "minItems": len(shots), "maxItems": len(shots)}}, "required": ["shots"]}
-    response = httpx.post("http://127.0.0.1:11434/api/chat", json={"model": "qwen3.5:9b",
+    payload = {"model": "qwen3.5:9b",
         "stream": False, "think": False, "format": schema, "messages": [{"role": "user",
         "content": prompt, "images": [_jpeg(reference, (960, 720))] + [_jpeg(s["image"]) for s in shots]}],
-        "options": {"temperature": 0, "num_predict": 2400, "num_ctx": 16384}}, timeout=600)
-    response.raise_for_status()
+        "options": {"temperature": 0, "num_predict": 2400, "num_ctx": 16384}}
+    # This fixed loopback endpoint is plain HTTP. Avoid initializing an unused
+    # TLS context, which can fail when the launcher inherits SSLKEYLOGFILE.
+    connection = HTTPConnection("127.0.0.1", 11434, timeout=600)
     try:
-        return json.loads(response.json()["message"]["content"])["shots"]
+        connection.request("POST", "/api/chat", body=json.dumps(payload).encode("utf-8"),
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            raise RuntimeError(f"Local visual reviewer HTTP {response.status}")
+        body = response.read()
+    finally:
+        connection.close()
+    try:
+        return json.loads(json.loads(body)["message"]["content"])["shots"]
     except (KeyError, TypeError, ValueError) as exc:
         raise ReviewCoverageError("Visual reviewer returned malformed scene results") from exc
 
