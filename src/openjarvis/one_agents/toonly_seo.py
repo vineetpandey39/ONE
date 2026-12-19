@@ -97,7 +97,9 @@ def build(episode: Path, master: Path, playlist_id: str = "") -> dict:
     # Kids songs cite no sources; the travel/news rule does not apply. Everything else must pass.
     audit["checks"].pop("official_sources_present", None)
     audit["checks"]["related_playlist_present"] = (not playlist_url) or playlist_url in description
+    title_words = set(re.findall(r"\w+", title.casefold()))
     audit["checks"]["title_has_primary_query_or_hook"] = (primary.casefold() in title.casefold()
+                                                          or all(w in title_words for w in re.findall(r"\w+", primary.casefold()))
                                                           or any(w in title for w in ("छपाक", "Chhapak")))
     audit["checks"]["title_under_100"] = len(title) <= 100
     audit["checks"]["four_secondary_queries"] = len(secondary) >= 4
