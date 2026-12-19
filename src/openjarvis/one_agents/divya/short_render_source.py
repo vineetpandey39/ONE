@@ -103,7 +103,7 @@ def prepare(root,payload):
             raise Blocked('Derivative name must be one owned directory component')
         mp=artifact(root,f'audio/short-derivatives/{name}/edit-map.json');e=read(mp)
         cut={'id':f'short-0{n}','start':e['source_start'],'end':e['source_end'],'audio_edit_map':str(mp.relative_to(root)),'audio_edit_map_sha256':digest(mp),'canonical_input_cues_path':spec.get('canonical_input_cues_path','lyrics-cues.json'),'phrase_boundary_end':True,'complete_lyrical_sections':True,'hook_overlays':spec.get('hook_overlays',[]),'output_duration':e['output_duration'],'pitch_preserving_tempo':e['tempo']}
-        if spec.get('dynamic_portrait_story') is True:cut['dynamic_portrait_story']=True
+        if spec.get('dynamic_portrait_story') is True:cut.update(dynamic_portrait_story=True,portrait_transition='cut')
         if spec.get('portrait_visuals'):
             cut['portrait_visuals']=[{**row,'image_sha256':digest(artifact(root,row['image']))} for row in spec['portrait_visuals']]
         else:

@@ -153,7 +153,9 @@ class Revision(Motion):
                     from .portrait_story_motion import view as story_view
                     return cv2.resize(story_view(self.images[asset],self.portrait_follow[row['image']],row['start_offset'],row['end_offset'],offset,k),(W,H),interpolation=cv2.INTER_LINEAR)
                 return cv2.resize(tracked_camera(self.images[asset],self.portrait_follow.get(row['image']),row['start_offset'],row['end_offset'],offset,asset,fullbleed=True),(W,H),interpolation=cv2.INTER_LINEAR)
-            current=view(n);u=(offset-rows[n]['start_offset'])/.55
+            current=view(n)
+            if short and short.get('dynamic_portrait_story'):return current
+            u=(offset-rows[n]['start_offset'])/.55
             return cv2.addWeighted(view(n-1),1-u,current,u,0) if n and 0<=u<1 else current
         if getattr(self,'_portrait_follow_active',False):
             from .portrait_follow import tracked_camera
@@ -227,7 +229,7 @@ class Revision(Motion):
         elif selection:
             rows,n,offset=selection;row=rows[n];asset=next(i for i,s in enumerate(self.portrait_scenes) if s['image']==row['image'])
             regions=project(asset,row['start_offset'],row['end_offset']);start,end=row['start_offset'],row['end_offset']
-            if n and 0<=(offset-start)<.55:
+            if n and not dynamic and 0<=(offset-start)<.55:
                 previous=rows[n-1];k=next(i for i,s in enumerate(self.portrait_scenes) if s['image']==previous['image'])
                 regions+=project(k,previous['start_offset'],previous['end_offset'])
         else:
