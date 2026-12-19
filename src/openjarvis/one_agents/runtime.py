@@ -12244,7 +12244,9 @@ def _travel_checkpoint(payload: dict[str, Any]) -> tuple[Path, dict[str, Any], s
             if repaired is None:
                 raise
         if repaired["editorial_repair"]["status"] != "approved_for_voice":
-            raise RuntimeError("Targeted YATRA repair is structurally ready but not approved for Sonia voice credits")
+            from openjarvis.one_agents.yatra_paid_source_repair import permits_paid_source_repair
+            if not permits_paid_source_repair(payload, record, repaired, asset_root):
+                raise RuntimeError("Targeted YATRA repair is structurally ready but not approved for Sonia voice credits")
         repaired["opening_map_spec"] = _normalize_yatra_json_block(repaired.get("opening_map_spec"))
         _validate_yatra_contract(repaired, _YATRA_EXPECTED_SCENES)
         if (narration_dir / "narration.segments.json").exists() and (
