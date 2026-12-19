@@ -179,6 +179,7 @@ def resume_failed_scene_review(previous_job_id, *, runtime=None):
 
 def resume_held_scene_review(previous_job_id, *, runtime=None):
     """Resume only local pixel QC on the original evidence after a reviewer revision."""
+    from datetime import datetime, timedelta, timezone
     from . import chandan_scene_review as review
     from .helios_repair_coordination import external_repair_guard
     from .helios_self_heal import _active_for_agent, _launch_fresh_code_job
@@ -193,7 +194,10 @@ def resume_held_scene_review(previous_job_id, *, runtime=None):
             or result.get('mission_id') != packet.get('mission_id')):
         raise ValueError('A held CHANDAN pixel review is required')
     path = pipeline.mission_path(packet)
-    owned_manifest(path)
+    manifest = owned_manifest(path)
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    if manifest.get('commissioned_date') != today:
+        raise ValueError('Scene review recovery requires today’s mission')
     runtime_db = runtime._connect
     with external_repair_guard(runtime_db, previous):
         if _active_for_agent(runtime_db, 'chandan', previous_job_id):
@@ -202,10 +206,18 @@ def resume_held_scene_review(previous_job_id, *, runtime=None):
         saved = pipeline.read(path / 'runtime/scene-visual-qa.json')
         if (saved.get('status') != 'review_required' or not saved.get('rejected')
                 or saved['rejected'] != result.get('rejected')
-                or saved.get('review_version') != review.VERSION):
+                or saved.get('review_version') not in {review.VERSION, 'scene-review-v2'}
+                or saved.get('review_version') == review.PIXEL_REVIEW_VERSION):
             raise ValueError('Saved hold must match the previous reviewer revision')
+        validate_pack(path)
+        archive = path / 'runtime' / ('scene-visual-qa-' + previous_job_id + '.json')
+        if archive.exists() and pipeline.digest(archive) != pipeline.digest(path / 'runtime/scene-visual-qa.json'):
+            raise ValueError('Archived review differs from current held evidence')
+        if not archive.exists():
+            shutil.copy2(path / 'runtime/scene-visual-qa.json', archive)
         task = {**packet, 'continuation_of': previous_job_id, 'retry_of': previous_job_id,
-                'review_revision': review.PIXEL_REVIEW_VERSION}
+                'review_revision': review.PIXEL_REVIEW_VERSION,
+                'evidence': {**packet['evidence'], str(archive): pipeline.digest(archive)}}
         dedupe = f'{pipeline.BRAND}:{path.name}:{review.QC}:{review.PIXEL_REVIEW_VERSION}'
         job = runtime.enqueue_job('chandan', json.dumps(task), mode='execute', reserved=True,
                                   dedupe_key=dedupe)
