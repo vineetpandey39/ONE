@@ -476,6 +476,8 @@ def main():
         ev=None if plan.get('local_derivative_sources') else evidence(root,music,motion.cues)
         validate_pair_sections(plan['shorts'],motion.cues,motion.mission.get('sections'),allow_final_resolution=admission.get('allow_final_resolution',False))
         for cut in plan['shorts']:
+            from .portrait_story_motion import require_storyboard_policy
+            require_storyboard_policy(root,cut)
             if cut.get('audio_edit_map'):
                 from .short_render_source import verify
                 verify(root,cut)

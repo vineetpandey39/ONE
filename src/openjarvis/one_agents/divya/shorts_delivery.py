@@ -44,6 +44,17 @@ def enroll_created(root, *, existed_before, now=None):
     if moment<_parse(p['activated_at_utc']):return None
     if m.get('brand')!='shloka_by_shloka' or m.get('channel_id')!=CHANNEL:return None
     target=root/ENROLLMENT
+    if target.exists():return enrollment(root,required=True)
+    # This is a creation-only creative default, never a change to standing
+    # publication authorization or a retroactive edit of historical episodes.
+    m['shorts_storyboard_policy']={
+        'version':'moving-story-v1','target_scene_seconds':3.4,'max_scene_seconds':4.0,
+        'min_distinct_scenes_formula':'ceil(output_duration/4)',
+        'dynamic_portrait_story':True,'top_anchor_head_safe':True,'fullbleed':True,
+        'effects_from_first_frame':True,'preserve_hook_and_marker_contract':True,
+        'reviewed_source_bound_storyboard_required':True,
+        'agent_brief':'Before prepare/render, construct and review a source-hash-bound storyboard for each actual Short duration. Use distinct approved scenes at roughly3.4seconds, never more than4seconds each; minimum distinct scenes is ceil(output_duration/4). Verify deity crown/face and all visible human faces through top-anchored fullbleed pan/zoom, with visible devotional effects from frame0. Preserve approved hook text/style/emphasis/timing and measured gold word-marker contract. Do not choose scenes arbitrarily or bypass source/crop review.'}
+    write(root/'mission.json',m)
     value={'version':VERSION,'mission_id':m['mission_id'],'root':str(root),'channel_id':CHANNEL,
            'created_at_utc':moment.isoformat(),'policy_sha256':fingerprint(p),
            'initial_mission_sha256':digest(root/'mission.json'),

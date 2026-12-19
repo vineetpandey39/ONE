@@ -118,6 +118,8 @@ def prepare(root,payload):
                 raise Blocked('Portrait timeline must be contiguous on the derivative output clock')
             previous=b
         if abs(previous-e['output_duration'])>.000001:raise Blocked('Portrait timeline must cover the complete derivative')
+        from .portrait_story_motion import require_storyboard_policy
+        require_storyboard_policy(root,cut)
         v=verify(root,cut);verified.append(v)
         from .devotional_hooks import resolve
         cut['hook_overlays']=resolve(root,cut,canonical)
