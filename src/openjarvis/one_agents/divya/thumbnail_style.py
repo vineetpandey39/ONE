@@ -44,6 +44,8 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
     override=(creative or {}).get('composition_override')
     font_start=126 if override else 146
     headline_gap=int((creative or {}).get('headline_gap_px',0))
+    subtitle_margin=int((creative or {}).get('subtitle_margin_px',8))
+    if not 0<=subtitle_margin<=48:raise ValueError('Subtitle breathing room must remain 0–48px')
     if not 0<=headline_gap<=24:raise ValueError('Headline spacing must remain a gentle0–24px adjustment')
     # The landscape thumbnail sells the specific curiosity/consequence, while
     # the searchable title remains in YouTube metadata.  This mirrors the
@@ -94,7 +96,7 @@ def render_thumbnails(config, art_path, out, title_lines, subtitle, hooks, creat
         custom=f'''<style>.art{{object-fit:contain}}.shade{{display:none}}
         html,body{{background:#2b160e}}.copy{{left:{x0*1280}px;right:auto;top:{y0*720}px;width:{(x1-x0)*1280}px;text-align:left}}
         .title{{line-height:1.0;letter-spacing:-1px;-webkit-text-stroke:4px #27120b}}
-        .sub{{font-size:28px;margin-top:8px;padding:5px 12px}}
+        .sub{{font-size:28px;margin-top:{subtitle_margin}px;padding:5px 12px}}
         .brand{{left:30px;right:auto;top:auto;bottom:18px;font-size:17px}}</style>'''
         html=html.replace('</style><img', '</style>'+custom+'<img',1)
     files=[]
