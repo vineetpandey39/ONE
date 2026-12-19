@@ -8,7 +8,21 @@ from .private_readback import verify_snippet
 
 def authorization(root):
  p=root/'reviews/long-public-owner-authorization.json';a=read(p);package=read(root/'publishing/package.json')
- if a.get('channel_id')!=CHANNEL or a.get('reviewer')!='Owner' or a.get('authorization_reference')!='Long form ko final kardo and live kardo' or a.get('long_upload_authorized') is not True or a.get('long_public_authorized') is not True or a.get('shorts_upload_authorized') is not False or a.get('shorts_public_authorized') is not False:raise Blocked('Exact owner long-only authorization required')
+ mode=a.get('authorization_mode')
+ if mode is None:
+  if a.get('authorization_reference')!='Long form ko final kardo and live kardo':raise Blocked('Exact owner long-only authorization required')
+ elif mode=='owner_upload_according_to_strategy':
+  mission=read(root/'mission.json')
+  if (a.get('public_intent_basis')!='current_upload_request_plus_standing_public_strategy'
+      or a.get('scope')!='long_only' or not str(a.get('authorization_reference') or '').strip()
+      or a.get('mission_id')!=mission.get('mission_id') or not mission.get('mission_id')
+      or not str(a.get('root') or '').strip() or Path(a['root']).resolve()!=root.resolve()
+      or mission.get('brand')!='shloka_by_shloka' or mission.get('channel_id')!=CHANNEL):
+   raise Blocked('Current episode long-only strategy authorization scope changed')
+ else:raise Blocked('Unsupported long-only owner authorization mode')
+ # Shorts=False describes this operation's scope, never an assertion that the
+ # owner denied separate Shorts publication authorized through its own route.
+ if a.get('channel_id')!=CHANNEL or a.get('reviewer')!='Owner' or a.get('long_upload_authorized') is not True or a.get('long_public_authorized') is not True or a.get('shorts_upload_authorized') is not False or a.get('shorts_public_authorized') is not False:raise Blocked('Exact owner long-only authorization required')
  if a.get('package_sha256')!=digest(root/'publishing/package.json') or a.get('outputs')!=package['outputs'] or len(package['outputs'])!=8:raise Blocked('Owner package binding changed')
  if any(digest(root/path)!=sha for path,sha in package['outputs'].items()):raise Blocked('Authorized output changed')
  for key,path in [('master_sha256','edit/unbranded/master.mp4'),('thumbnail_sha256','publishing/thumbnails/thumbnail-golden-blue-v2.jpg'),('seo_sha256','publishing/seo.json')]:
