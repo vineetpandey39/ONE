@@ -11778,6 +11778,9 @@ def _yatra_render_director(asset_root: Path, run=None) -> tuple[dict[str, Any], 
         if outcome["ok"]:
             return outcome, None
         v3_failure = outcome
+        from openjarvis.one_agents.yatra_render_preservation import retain_failed_render
+        if retain_failed_render(asset_root, outcome):
+            return outcome, None
         for stamp in (asset_root / "efficient-pilot" / "director").glob("scene-*.v3.json"):
             stamp.with_suffix("").with_suffix(".mp4").unlink(missing_ok=True)
             stamp.unlink(missing_ok=True)
