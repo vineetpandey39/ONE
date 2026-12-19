@@ -146,11 +146,13 @@ def selftest(root,payload):
     import hashlib,marshal
     value=preview(root,payload)
     modules={}
-    for name in ('devotional_hooks','hook_creative_provider','shorts_policy','short_render_source','shorts_release_schedule','encoded_audio_audit','short_labels','word_marker','floor12'):
+    for name in ('shorts_delivery','portrait_story_motion','revision_v2','devotional_hooks','hook_creative_provider','shorts_policy','short_render_source','shorts_release_schedule','encoded_audio_audit','short_labels','word_marker','floor12'):
         mod=importlib.import_module('.'+name,__package__)
         functions={key:hashlib.sha256(marshal.dumps(value.__code__)).hexdigest()
                    for key,value in vars(mod).items() if callable(value) and hasattr(value,'__code__') and value.__module__==mod.__name__}
         modules[name]={'sha256':digest(Path(mod.__file__)),'version':getattr(mod,'VERSION',None),'imported_callable_sha256':functions}
+        if name=='revision_v2':
+            modules[name]['imported_class_callable_sha256']={'Revision.camera':hashlib.sha256(marshal.dumps(mod.Revision.camera.__code__)).hexdigest()}
     from .devotional_hooks import HOOK_STYLE
     repo=Path(__file__).resolve().parents[4]
     revision=subprocess.run(['git','rev-parse','HEAD'],cwd=repo,capture_output=True,text=True,check=True).stdout.strip()
