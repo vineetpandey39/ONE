@@ -192,12 +192,22 @@ def independent_review(path, receipt_path, previous_job):
             or held.get("status") != "review_required" or not held.get("rejected")
             or set(rows) != set(held["rejected"])):
         raise ValueError("Independent review must bind the exact saved hold")
+    current = p.read(path / "runtime/scene-visual-qa.json")
+    if current != held:
+        raise ValueError("Current scene review differs from archived hold")
+    if not set(rows) <= {shot["shot_id"] for shot in plan}:
+        raise ValueError("Independent review contains unknown shot IDs")
     for shot in plan:
         shot_id = shot["shot_id"]
+        old = held["shots"][shot_id]
         if shot_id not in rows:
+            if (old.get("editorial_status") != "passed" or not old.get("observations")
+                    or old.get("image_sha256") != p.digest(Path(shot["image"]))
+                    or old.get("direction_sha256") != direction_hash(shot)
+                    or not all(old.get("visual_checks", {}).get(key) is True for key in CHECKS)):
+                raise ValueError("Previously accepted scene evidence changed: " + shot_id)
             continue
         row = rows[shot_id]
-        old = held["shots"][shot_id]
         if (row.get("image_sha256") != old.get("image_sha256")
                 or row.get("image_sha256") != p.digest(Path(shot["image"]))
                 or row.get("direction_sha256") != old.get("direction_sha256")

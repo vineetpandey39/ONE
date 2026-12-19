@@ -448,8 +448,10 @@ def run_stage(job, *, enqueue):
         checkpoint = payload.get("checkpoint")
         if checkpoint == scene_review.QC:
             if payload.get("independent_review"):
-                reviewed = scene_review.independent_review(path, Path(payload["independent_review"]),
-                                                           payload["continuation_of"])
+                receipt = Path(payload["independent_review"])
+                if payload["evidence"].get(str(receipt)) != digest(receipt):
+                    raise ValueError("Independent scene review requires hash-bound evidence")
+                reviewed = scene_review.independent_review(path, receipt, payload["continuation_of"])
             else:
                 reviewed = scene_review.review(path)
             if reviewed["status"] != "passed":
