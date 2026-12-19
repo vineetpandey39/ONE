@@ -10,12 +10,13 @@ TRIGGER = "alternate-day-sonia-travel"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def scheduled_origin(runtime, job_id: str):
+def scheduled_origin(runtime, job_id: str, require_today: bool = True):
+    """Fresh research is day-bound; sealed paid delivery may finish overnight."""
     previous = runtime.get_job(job_id)
     if (not previous or previous["agent_id"] != "helios" or previous["mode"] != "execute"
             or previous["status"] != "blocked"
             or not previous["error"].startswith("RuntimeError: No corroborated Sanjeevani yt-dlp outlier;")
-            or datetime.fromisoformat(previous["created_at"]).astimezone(IST).date() != datetime.now(IST).date()
+            or (require_today and datetime.fromisoformat(previous["created_at"]).astimezone(IST).date() != datetime.now(IST).date())
             or not runtime._job_fired_by_trigger(TRIGGER, job_id)):
         raise ValueError("Expected today's scheduled Sonia research block")
     return previous
@@ -109,7 +110,9 @@ def release_reviewed_render(job_id: str, review_path: Path, review_sha256: str):
             or result.get("status") != "awaiting_editorial_qc" or result.get("handed_to")
             or not result["cut"]["qc"]["ok"] or result.get("published") is not False):
         raise ValueError("Expected a technically verified master on editorial hold")
-    origin = scheduled_origin(runtime, task["origin_job"])
+    # The master and paid/source receipts below bind the existing commission.
+    # Completing it after midnight must not require a new research run.
+    origin = scheduled_origin(runtime, task["origin_job"], False)
     checkpoint = task["checkpoint"]
     root = (runtime._YATRA_ASSET_ROOT / result["asset_folder"]).resolve()
     root.relative_to(runtime._YATRA_ASSET_ROOT.resolve())
