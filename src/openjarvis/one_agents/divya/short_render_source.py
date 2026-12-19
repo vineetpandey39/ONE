@@ -103,6 +103,7 @@ def prepare(root,payload):
             raise Blocked('Derivative name must be one owned directory component')
         mp=artifact(root,f'audio/short-derivatives/{name}/edit-map.json');e=read(mp)
         cut={'id':f'short-0{n}','start':e['source_start'],'end':e['source_end'],'audio_edit_map':str(mp.relative_to(root)),'audio_edit_map_sha256':digest(mp),'canonical_input_cues_path':spec.get('canonical_input_cues_path','lyrics-cues.json'),'phrase_boundary_end':True,'complete_lyrical_sections':True,'hook_overlays':spec.get('hook_overlays',[]),'output_duration':e['output_duration'],'pitch_preserving_tempo':e['tempo']}
+        if spec.get('dynamic_portrait_story') is True:cut['dynamic_portrait_story']=True
         if spec.get('portrait_visuals'):
             cut['portrait_visuals']=[{**row,'image_sha256':digest(artifact(root,row['image']))} for row in spec['portrait_visuals']]
         else:
@@ -129,10 +130,17 @@ def prepare(root,payload):
     result={**beatmap,'shorts':shorts,'shorts_policy':VERSION,'cue_sha256':digest(root/'edit/v2/caption-cues.json'),'local_derivative_sources':True,'source_sha256':digest(selected_music(root)),'raw_source_opening_policy_pass_claimed':False}
     write(root/'edit/v2/vocals-first-plan.json',result)
     atlas_path=root/'edit/v2/caption-atlas.json';atlas=read(atlas_path);texts={x['text'] for x in atlas}
-    with cards_module(read(root/'config.json')).CardRenderer() as renderer:
-        from .devotional_hooks import build_atlas
-        build_atlas(root,shorts,renderer.page,atlas)
-    write(atlas_path,atlas)
+    if payload.get('preserve_existing_hook_atlas') is True:
+        from .devotional_hooks import hook_tile_spec
+        for cut in shorts:
+            for hook in cut['hook_overlays']:
+                spec=hook_tile_spec(hook);row=next((x for x in atlas if x['text']==spec['text']),None)
+                if not row or row.get('file')!=spec['file'] or row.get('sha256')!=digest(artifact(root,row['file'])):raise Blocked('Frozen hook atlas changed')
+    else:
+        with cards_module(read(root/'config.json')).CardRenderer() as renderer:
+            from .devotional_hooks import build_atlas
+            build_atlas(root,shorts,renderer.page,atlas)
+        write(atlas_path,atlas)
     motion=Revision(root,'');out=root/'qa/derived-short-layout-proofs';out.mkdir(exist_ok=True)
     for cut in shorts:
         v=verify(root,cut);motion.active_short={**cut,'_render_edit':v['edit']}

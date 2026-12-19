@@ -122,7 +122,7 @@ class Revision(Motion):
         if short and getattr(self,'_portrait_follow_active',False):
             offset=getattr(self._portrait_local,'output_offset',None)
             if offset is None:offset=t-short['start']
-            if 0<=offset<10:
+            if 0<=offset<10 and not short.get('dynamic_portrait_story'):
                 from .devotional_hooks import resolve,binding
                 from .core import artifact,Blocked
                 key=binding(short,self.cues)
@@ -149,6 +149,9 @@ class Revision(Motion):
             rows,n,offset=selection
             def view(k):
                 row=rows[k];asset=next(i for i,scene in enumerate(self.portrait_scenes) if scene['image']==row['image'])
+                if short and short.get('dynamic_portrait_story'):
+                    from .portrait_story_motion import view as story_view
+                    return cv2.resize(story_view(self.images[asset],self.portrait_follow[row['image']],row['start_offset'],row['end_offset'],offset,k),(W,H),interpolation=cv2.INTER_LINEAR)
                 return cv2.resize(tracked_camera(self.images[asset],self.portrait_follow.get(row['image']),row['start_offset'],row['end_offset'],offset,asset,fullbleed=True),(W,H),interpolation=cv2.INTER_LINEAR)
             current=view(n);u=(offset-rows[n]['start_offset'])/.55
             return cv2.addWeighted(view(n-1),1-u,current,u,0) if n and 0<=u<1 else current
@@ -209,8 +212,14 @@ class Revision(Motion):
             if not head or not regions:raise Blocked('Portrait overlay needs source-bound deity face/crown regions')
             height,width=self.images[k].shape[:2]
             if static_center is not None:width,height=self._hook_source_sizes[scene['image']]
+            if (getattr(self,'active_short',None) or {}).get('dynamic_portrait_story') and static_center is None:
+                from .portrait_story_motion import project as story_project
+                rows=(getattr(self,'active_short',None) or {}).get('portrait_visuals',[]);shot=next((i for i,row in enumerate(rows) if row['image']==scene['image'] and row['start_offset']==start),k)
+                return story_project(regions,width,height,head,start,end,offset,shot)
             return project_protected_regions(regions,head,width,height,start,end,offset,k,
                 output=(1080,1920) if static_center is not None else (608,1080),static_center_x=static_center)
+        dynamic=bool((getattr(self,'active_short',None) or {}).get('dynamic_portrait_story'))
+        if dynamic:hook=None
         if hook:
             shot=hook['fullbleed_scene'];asset=next(i for i,s in enumerate(self.portrait_scenes) if s['image']==shot['image'])
             regions=project(asset,hook['start_offset'],hook['end_offset'],shot.get('center_x',.5))
@@ -224,7 +233,7 @@ class Revision(Motion):
         else:
             start,end=self.bounds[index:index+2];regions=project(asset,start,end)
             offset=t
-        return asset,{**self.overlay_scenes[asset],'overlay_face_regions':regions},offset-start,end-start
+        return asset,{**self.overlay_scenes[asset],'overlay_face_regions':regions},offset-start+(.55 if dynamic else 0),end-start+(1.1 if dynamic else 0)
 
     def text_tile(self,text,title=False):
         # Parent constructor requires this, but never draws through Pillow in V2.
