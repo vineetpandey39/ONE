@@ -101,6 +101,55 @@ def saved_script_run(root: Path, spec: dict, day: str) -> Path | None:
     return None
 
 
+def resume_degenerate_subject_slot(job_id: str, run_dir: Path, spec_sha256: str):
+    """Reserve a same-task successor once a location-proof slot's subject,
+    identical to a word already in its own place name (e.g. place "Vanganga
+    Lake Garden", subject "lake"), stops crashing the whole Short.
+
+    footage_geography's gate still rejects that subject; production.py now
+    routes the rejection through the existing unprovable-slot downgrade
+    instead of letting it escape as a raw ValueError.
+    """
+    from . import runtime
+
+    previous = runtime.get_job(job_id)
+    if (not previous or previous["agent_id"] != "vista" or previous["mode"] != "execute"
+            or previous["status"] != "failed" or previous["external_job"] != f"vista:{job_id}"
+            or previous["external_kind"] != "vista_checkpoint"
+            or not previous["error"].startswith("Location-proof subject lacks an independent visible noun")):
+        raise ValueError("Expected a failed VISTA degenerate-subject checkpoint")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    day = datetime.now(ist).date()
+    if datetime.fromisoformat(previous["created_at"]).astimezone(ist).date() != day:
+        raise ValueError("VISTA degenerate-subject resume requires today's IST job")
+    task = json.loads(previous["task"])
+    slug = task["production_spec"]["slug"]
+    cinema = runtime._load_vista_runner()
+    root = (cinema.ROOT / "runs").resolve()
+    run_dir = run_dir.resolve()
+    matches = list(root.glob(f"*-{slug}"))
+    if (run_dir.parent != root or matches != [run_dir]
+            or not run_dir.name.startswith(day.strftime("%Y%m%d") + "-")):
+        raise ValueError("VISTA checkpoint location is ambiguous or outside today's run")
+    if ((run_dir / "editorial-hold.json").exists() or (run_dir / "footage-manifest.json").exists()
+            or (run_dir / "seo" / "youtube-seo-package.json").exists()):
+        raise ValueError("VISTA checkpoint already has an editorial hold or completed media")
+    if not runtime._job_fired_by_trigger(f"daily-vista-short-{task['slot']}", task["origin_job"]):
+        raise ValueError("VISTA checkpoint has no authentic standing trigger receipt")
+    with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
+        active = {"queued", "reserved", "running"}
+        if any(row["status"] in active for row in runtime.list_agent_jobs("vista", 100)):
+            raise ValueError("VISTA already has an active job")
+        if footage_geography.sha(run_dir / "spec.json") != spec_sha256:
+            raise ValueError("VISTA checkpoint spec changed since review")
+        revision = f"subject-downgrade-fix:{spec_sha256}"
+        with helios_repair_coordination.repair_dispatch(previous, revision):
+            return runtime.enqueue_job(
+                "vista", previous["task"], mode="execute", tier=previous["tier"], reserved=True,
+                dedupe_key=f"vista-degenerate-subject-resume:{job_id}:{spec_sha256}",
+            )
+
+
 def resume_footage_job(job_id: str, run_dir: Path, manifest_sha256: str):
     """Reserve a same-task successor for the revised, already reviewed media."""
     from . import runtime
