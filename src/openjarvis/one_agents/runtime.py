@@ -11758,6 +11758,7 @@ def _yatra_narrate(tool: Any, plan_record: dict[str, Any], asset_folder: str,
 def _yatra_render_director(asset_root: Path, run=None) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Draw scenes with a reversible Motion V3 -> V2 -> Remotion chain."""
     run = run or _yatra_run_tool
+    from openjarvis.one_agents.yatra_render_preservation import retain_failed_render
     legacy = _YATRA_EDIT_TOOLS / "render_director.py"
     v2 = _YATRA_EDIT_TOOLS / "motion_v2" / "render_director_v2.py"
     v3 = _YATRA_EDIT_TOOLS / "motion_v3" / "render_director_v3.py"
@@ -11778,7 +11779,6 @@ def _yatra_render_director(asset_root: Path, run=None) -> tuple[dict[str, Any], 
         if outcome["ok"]:
             return outcome, None
         v3_failure = outcome
-        from openjarvis.one_agents.yatra_render_preservation import retain_failed_render
         if retain_failed_render(asset_root, outcome):
             return outcome, None
         for stamp in (asset_root / "efficient-pilot" / "director").glob("scene-*.v3.json"):
@@ -11791,6 +11791,8 @@ def _yatra_render_director(asset_root: Path, run=None) -> tuple[dict[str, Any], 
     outcome = run(v2, [str(asset_root)], minutes=240)
     outcome["engine"] = "motion_v2"
     if outcome["ok"]:
+        return outcome, v3_failure
+    if retain_failed_render(asset_root, outcome):
         return outcome, v3_failure
     for stamp in (asset_root / "efficient-pilot" / "director").glob("scene-*.v2.json"):
         stamp.with_suffix("").with_suffix(".mp4").unlink(missing_ok=True)
