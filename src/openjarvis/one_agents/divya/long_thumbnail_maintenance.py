@@ -37,6 +37,10 @@ def scope(root,payload):
         checks[name]=digest(owned(root,name))
     for name in ['publishing/long-public-final-handoff.json','publishing/long-only-delivery-receipt.json']:
         if (root/name).exists():checks[name]=digest(root/name)
+    for p in (root/'publishing').glob('*.json'):
+        if p!=root/POINTER:checks[str(p.relative_to(root))]=digest(p)
+    for p in (root/'runtime').glob('*handoff*.json'):
+        checks[str(p.relative_to(root))]=digest(p)
     audio=selected_music(root);checks[str(audio.relative_to(root))]=digest(audio)
     if digest(root/'edit/unbranded/master.mp4')!=release['master_sha256']:raise Blocked('Public Long media changed')
     expected=read(root/'publishing/upload-long.json');seo=read(root/'publishing/seo.json')
@@ -56,13 +60,29 @@ def candidate(root,release):
     if c['master_sha256']!=release['master_sha256'] or c['seo_sha256']!=digest(root/'publishing/seo.json') or c['package_sha256']!=digest(root/'publishing/package.json'):raise Blocked('Candidate delivery binding changed')
     current=read(root/POINTER)['thumbnail_sha256'] if (root/POINTER).exists() else digest(root/CANON)
     if c['previous_canonical_sha256']!=current:raise Blocked('Candidate previous-thumbnail binding changed')
+    auditpath=root/'qa/thumbnail-revision-audit/actual-current-cdn.json';audit=read(auditpath)
+    if (audit.get('video_id')!=release['video_id'] or audit.get('privacy')!='public'
+        or audit.get('sha256')!=c.get('expected_previous_remote_sha256')
+        or digest(owned(root,audit['path']))!=audit['sha256']):raise Blocked('Expected remote preimage lacks source-bound audit')
     review=read(root/'qa/long-thumbnail-maintenance-review.json')
     if (review.get('reviewer')!='Parent Codex technical visual review' or review.get('image_sha256')!=digest(image)
         or not all(review.get('checks',{}).get(k) is True for k in ['full_crown','all_faces_clear','large_hook','mobile_readable','distinct_composition'])):raise Blocked('Exact parent full/mobile visual QC required')
     from PIL import Image
     with Image.open(image) as im:
         if im.size!=(1280,720):raise Blocked('Canonical staged thumbnail must be1280x720')
-    return c,image,[art,brief,mobile,fresh,root/'qa/long-thumbnail-maintenance-review.json']
+    return c,image,[art,brief,mobile,fresh,auditpath,owned(root,audit['path']),root/'qa/long-thumbnail-maintenance-review.json']
+
+def remote_preimage(actual,base,expected):
+    import hashlib
+    sizes=actual.get('snippet',{}).get('thumbnails') or {}
+    if not sizes:raise Blocked('Current public thumbnail metadata missing')
+    url=max(sizes.values(),key=lambda x:int(x.get('width',0))*int(x.get('height',0)))['url'];u=urlparse(url)
+    if u.scheme!='https' or not (u.hostname or '').endswith('.ytimg.com'):raise Blocked('Unexpected preimage thumbnail host')
+    with urlopen(Request(url,headers={'User-Agent':'ONE-thumbnail-maintenance-preimage'}),timeout=30) as response:data=response.read(8*1024*1024+1)
+    if len(data)>8*1024*1024:raise Blocked('Remote preimage exceeds bounded evidence limit')
+    sha=hashlib.sha256(data).hexdigest();path=base/f'preimage-{sha}.jpg';path.write_bytes(data)
+    if sha!=expected:raise Blocked('Current remote thumbnail changed since reviewed preimage; no thumbnail update submitted')
+    return {'path':str(path),'sha256':sha,'url':url}
 
 def run(root,payload):
     from .publishing import client
@@ -92,13 +112,17 @@ def run(root,payload):
         intent=read(intentpath)
         if intent.get('status')=='ACKNOWLEDGED_CURRENT_THUMBNAIL_SELECTED':return {**intent,'reused':True,'thumbnail_update_calls':0}
         raise Blocked('Prior maintenance outcome requires read-only reconciliation; no repeated thumbnail update')
-    base.mkdir(parents=True,exist_ok=True);rollback=base/'rollback';rollback.mkdir(exist_ok=False)
+    base.mkdir(parents=True,exist_ok=True)
+    preimage=remote_preimage(actual,base,c['expected_previous_remote_sha256'])
+    rollback=base/'rollback';rollback.mkdir(exist_ok=False)
     archived={}
     paths=[root/name for name in checks]+[root/'qa/long-thumbnail-maintenance-candidate.json',*evidence]
     paths+=list((root/'publishing').glob('*readback*.json'))
+    for name in ['publishing/thumbnails/golden-blue-thumbnail-manifest.json','review-package/thumbnail-brief.json','runtime/youtube-upload-ledger.json',POINTER]:
+        if (root/name).exists():paths.append(root/name)
     for path in paths:
         target=rollback/path.relative_to(root);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target);archived[str(path.relative_to(root))]=digest(target)
-    intent={'status':'SUBMITTING','video_id':release['video_id'],'master_sha256':release['master_sha256'],'candidate_sha256':digest(image),'protected_outputs':checks,'archived_evidence':archived,'authorization_reference':payload['authorization_reference'],'previous_remote_sha256':release.get('remote_thumbnail_sha256'),'maximum_thumbnail_update_calls':1,'automatic_retry':False}
+    intent={'status':'SUBMITTING','video_id':release['video_id'],'master_sha256':release['master_sha256'],'candidate_sha256':digest(image),'protected_outputs':checks,'archived_evidence':archived,'authorization_reference':payload['authorization_reference'],'previous_remote_sha256':preimage['sha256'],'verified_remote_preimage':preimage,'maximum_thumbnail_update_calls':1,'automatic_retry':False}
     prepared=module.prepare_thumbnail(image);intent['uploaded_payload_sha256']=digest(prepared);write(intentpath,intent)
     module.set_thumbnail(access,release['video_id'],prepared)
     intent['status']='REMOTE_ACKNOWLEDGED';write(intentpath,intent)
