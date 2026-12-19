@@ -108,10 +108,17 @@ def _run_local(job):
             from .thumbnail_refresh import spacing_candidate
             result=spacing_candidate(root,payload)
         elif action=='thumbnail_freshness_candidate':
-            from .thumbnail_refresh import candidate
-            result=candidate(root,payload)
+            if payload.get('generic_current_long') is True:
+                from .long_thumbnail_maintenance import compose
+                result=compose(root,payload)
+            else:
+                from .thumbnail_refresh import candidate
+                result=candidate(root,payload)
         elif action=='thumbnail_freshness_apply':
-            from .thumbnail_refresh_apply import run
+            if payload.get('generic_current_long') is True:
+                from .long_thumbnail_maintenance import run
+            else:
+                from .thumbnail_refresh_apply import run
             result=run(root,payload)
         elif action=='apply_long_thumbnail_anatomy':
             from .thumbnail_anatomy import apply_long
