@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 # All entry points share one startup lock; process exit releases ownership.
 $oneStartupMutex = New-Object System.Threading.Mutex($false, "Local\ONE-Suite-Startup")
@@ -6,6 +6,8 @@ try { $oneStartupAcquired = $oneStartupMutex.WaitOne(0) } catch [System.Threadin
 if (-not $oneStartupAcquired) { Write-Host "ONE startup already in progress"; exit 0 }
 
 $oneRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$floor13AutonomousLauncher = Join-Path $oneRoot 'one-company/floors/floor_13_claude_studio/start-autonomous.ps1'
+if(Test-Path -LiteralPath $floor13AutonomousLauncher){try{& $floor13AutonomousLauncher}catch{Write-Warning $_}}
 $sourceRoot = Join-Path $oneRoot "src"
 $dataRoot = Join-Path $oneRoot "data"
 $venvPython = Join-Path $sourceRoot ".venv\Scripts\python.exe"
@@ -617,3 +619,4 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 }
 
 throw "ONE did not become healthy. Check $logFile"
+
