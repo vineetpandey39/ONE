@@ -12587,7 +12587,10 @@ def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, 
         "YATRA", str(job["id"]), video_title, str(plan_record.get("full_script") or ""),
         story_direction, status="editorial_hold" if editorial_hold else "approved_draft",
         provenance={"lao_job": lao_job_id, "plan_file": str(plan_file)})
-    _save_artifact(job["id"], "story-variety-review", json.dumps(story_review, ensure_ascii=False, indent=2))
+    story_review_dir = _home() / "agent_outputs"
+    story_review_dir.mkdir(parents=True, exist_ok=True)
+    (story_review_dir / f"{job['id']}-story-variety-review.json").write_text(
+        json.dumps(story_review, ensure_ascii=False, indent=2), encoding="utf-8")
     # Keep each LAO production checkpoint in a clean, retry-stable folder.
     # A title-only path made a fresh revision silently inherit stale 4K or
     # duplicate downloads from the prior cut; the LAO job id scopes retries to
