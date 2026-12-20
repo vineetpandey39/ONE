@@ -12457,6 +12457,9 @@ def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, 
 
     from openjarvis.one_agents.travel_editorial import INSTRUCTION as editorial_instruction
     lao_trend_brief += '\n\n' + editorial_instruction.encode('ascii', 'ignore').decode('ascii')
+    from openjarvis.one_agents import sonia_story_variety
+    story_direction = sonia_story_variety.plan("YATRA", str(job["id"]), trend_brief)
+    lao_trend_brief += "\n\n" + sonia_story_variety.instruction(story_direction).encode("ascii", "ignore").decode("ascii")
     stages.worker_confirms_receipt(owner, "Received HELIOS's travel TrendBrief")
     # ChatGPT runs in the robots' Chrome, which the robots never launch themselves; bring it up if it is down
     # (both were closed on 2026-10-08). Best effort: if it cannot start, LAO's own step says why.
@@ -12580,6 +12583,11 @@ def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, 
     contract = ({"status": "editorial_rewrite_required"} if editorial_hold
                 else _validate_yatra_contract(plan_record, _YATRA_EXPECTED_SCENES))
     video_title = str(plan_record.get("video_title") or "").strip()
+    story_review = sonia_story_variety.remember(
+        "YATRA", str(job["id"]), video_title, str(plan_record.get("full_script") or ""),
+        story_direction, status="editorial_hold" if editorial_hold else "approved_draft",
+        provenance={"lao_job": lao_job_id, "plan_file": str(plan_file)})
+    _save_artifact(job["id"], "story-variety-review", json.dumps(story_review, ensure_ascii=False, indent=2))
     # Keep each LAO production checkpoint in a clean, retry-stable folder.
     # A title-only path made a fresh revision silently inherit stale 4K or
     # duplicate downloads from the prior cut; the LAO job id scopes retries to
