@@ -56,7 +56,8 @@ def validate_pack(path):
     if len(plan) < 50 or len({s['shot_id'] for s in plan}) != len(plan):
         raise ValueError('Full unique-shot long-form plan required')
     for shot in plan:
-        if (Path(shot['reference']).resolve() != reference or not shot.get('age') or not shot.get('era')
+        age = shot.get('age')
+        if (Path(shot['reference']).resolve() != reference or (not age and not (type(age) is int and age == 0)) or not shot.get('era')
                 or not shot.get('prompt') or not shot.get('narration') or not shot.get('claim_ids')
                 or not Path(shot['image']).resolve().is_relative_to(master.resolve())):
             raise ValueError('Shot missing reviewed reference, age, era, source, direction or scoped output')
