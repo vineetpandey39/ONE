@@ -8301,8 +8301,8 @@ def _run_alfa(job: dict[str, Any]) -> dict[str, Any]:
 _SONIA_JOB_HUNT_OBJECTIVE = (
     "Run the corrected end-to-end governed Sonia Chauhan job hunt using her "
     "verified canonical resume and structured verified profile. Research "
-    "fresh Manual Testing, Automation Testing, Database Testing, and "
-    "Product Owner roles in India through Sanjeevani, apply freshness "
+    "fresh roles from her saved profile preferences (target roles and "
+    "locations) through Sanjeevani, apply freshness "
     "gates, deduplicate and rank, then hand qualifying dated openings to "
     "CLIO for truthful local resume evidence packets. Do not email or "
     "submit applications without OLYMPUS approval."
@@ -8350,7 +8350,12 @@ def _poseidon_sonia_job_hunt(job: dict[str, Any]) -> dict[str, Any]:
                     "WHERE root.assigned_to='poseidon' AND root.floor_id='1' "
                     "AND root.objective LIKE '%Sonia%job hunt%' "
                     "AND child.floor_id='1' "
-                    "AND child.status NOT IN ('completed','cancelled') "
+                    # Only work still in motion blocks a new cycle. A cycle
+                    # parked at an owner review (CLIO resume / ARGOS apply)
+                    # or a failed leg used to stop all research for days;
+                    # TRITON now skips jobs already in review, so a new
+                    # cycle cannot duplicate them.
+                    "AND child.status IN ('queued','accepted','running') "
                     "ORDER BY root.created_at DESC, child.created_at DESC LIMIT 1"
                 ).fetchone()
             finally:
