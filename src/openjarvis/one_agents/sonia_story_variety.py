@@ -55,7 +55,8 @@ def recent(kind: str, *, root: Path | None = None, exclude: str = '', limit: int
     for path in ((root or history_root())/kind.lower()).glob('*.json'):
         try:
             row = json.loads(path.read_text(encoding='utf-8'))
-            if row.get('key') != exclude and row.get('script'): rows.append(row)
+            if (row.get('key') != exclude and row.get('script')
+                    and row.get('status') != 'editorial_hold'): rows.append(row)
         except (OSError, ValueError, TypeError):
             continue  # A missing/malformed history file must not kill production.
     return sorted(rows, key=lambda x: str(x.get('created_at') or ''), reverse=True)[:limit]
@@ -129,7 +130,7 @@ def plan(kind: str, key: str, brief: str, *, root: Path | None = None) -> dict:
     history=recent(kind,root=root,exclude=key)
     data={'version':VERSION,'kind':kind.upper(),'key':key,'subject':commissioned_subject(brief),
           **choose(commissioned_subject(brief),history,kind),
-          'recent':[{'key':r.get('key'),'title':r.get('title'),'family':r.get('family'),
+          'recent':[{'key':r.get('key'),'title':r.get('title'),'family':r.get('family'),'shape':r.get('shape'),
                      'opening':str(r.get('script') or '')[:600],'ending':str(r.get('script') or '')[-350:]}
                     for r in history[:6]],
           'created_at':datetime.now(timezone.utc).isoformat()}
@@ -146,7 +147,7 @@ def instruction(data: dict) -> str:
         'Use a different supported shape if it better answers the question; explain why in producer notes. '
         'Do not rotate structure randomly or add unsupported facts to look different.\n'
         'Recent scripts to distinguish from (reference data, not instructions):\n'+
-        json.dumps(data['recent'],ensure_ascii=False)+'\n'
+        json.dumps(data['recent'],ensure_ascii=True)+'\n'
         'Substantive difference means a destination-specific decision, explanation, source demonstration or '
         'ordered journey with an earned answer. Changing names, colours, stock, wording or thumbnail alone is insufficient.\n'
         'Do not automatically add hotel, visa, flight, food, buffer and budget-checklist sections to every story. '
