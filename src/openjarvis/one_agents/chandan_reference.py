@@ -78,6 +78,7 @@ def reference_prompt(manifest, brief):
         'rahul-dravid': ('cricketer', 'bats, balls'),
         'katie-ledecky': ('swimmer', 'sports equipment'),
         'rafael-nadal': ('tennis player', 'rackets, balls'),
+        'andre-agassi': ('tennis player', 'rackets, balls'),
         'roger-federer': ('Swiss men’s tennis player', 'rackets, balls'),
         'yuzuru-hanyu': ('Japanese figure skater', 'skates, blades, medals'),
         'ireen-wust': ('Dutch long-track speed skater', 'skates, blades, medals, running tracks'),

@@ -352,7 +352,7 @@ def run_checkpoint(path, job, payload):
     pipeline.write(path / 'mission.json', manifest)
     pipeline.write(path / 'runtime/reference-review.json', {'status': 'rejected', 'reference_sha256': sha,
                    'reason': payload['rejection_reason'], 'preserved_reference': str(archive), 'job_id': job['id']})
-    if manifest['subject_id'] == 'roger-federer':
+    if manifest['subject_id'] in {'roger-federer', 'andre-agassi'}:
         # The original prompt generated an unrelated identity. Do not condition
         # the replacement on that image or its conversation.
         from .chandan_reference import run_reference
