@@ -263,6 +263,9 @@ def ensure_localizations(package_path: Path, locales: tuple[str, ...] = REQUIRED
     failed: dict[str, str] = {}
     if not todo:
         return added, failed
+    # The worker is long-lived; refresh the external provider adapter too.
+    # Loading localize alone would reuse a cached, degraded model route.
+    _load("hosted_llm")
     localize = _load("localize")
     lock = threading.Lock()
 
