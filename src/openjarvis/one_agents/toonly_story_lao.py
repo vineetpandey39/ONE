@@ -10,6 +10,10 @@ def validate(b):
   for k in ('title','artist','recording_id','offset_ms','duration_ms','cues'):
    if k not in b:raise ValueError('Lock exact library recording and timestamped cues: '+k)
   if not isinstance(b['cues'],list) or not b['cues']:raise ValueError('Cue evidence required')
+  if type(b['offset_ms']) is not int or b['offset_ms']<0 or type(b['duration_ms']) is not int or not 0<b['duration_ms']<=180000:raise ValueError('Invalid clip interval')
+  for cue in b['cues']:
+   interval=cue.get('clip_ms',[])
+   if len(interval)!=2 or any(type(t) is not int for t in interval) or not 0<=interval[0]<interval[1]<=b['duration_ms']:raise ValueError('Cue outside selected clip')
  else:
   if b.get('phase') not in ('concept_lyrics','final_audio'):raise ValueError('Long-form phase required')
   if b['phase']=='final_audio' and not b.get('approved_audio_sha256'):raise ValueError('Final timing needs actual approved audio hash')
@@ -17,7 +21,7 @@ def validate(b):
 
 def prompt(b):
  mode=validate(b)
- return '''Act as preschool Hindi nursery-rhyme story director for ages2-5. Author ORIGINAL simple connected story grounded in the actual supplied words/cues, child viewpoint, clear goal/cause/reaction/payoff and gentle recognizable actions. Avoid abstract difficult moral puzzles. Do not copy CoComelon characters/art. Owner2-3second meaningful visual-development target is not an officialCoComelon rule. Every beat needs purposeful action, gaze/reaction, dimensional prop interaction, motivated camera/dolly/angle or parallax with consistent geography; no random unrelated sets or static bobbing. Short hero fish alone leads, no ToonlyMoonly; supporting characters only if cue needed. Keep fish in water. If long-form, ToonlyMoonly V6 are story-motivated supporting leads as appropriate. Distinct workflows: SHORT exactselected library audio and cue locks first, then story/timedplan; LONG_FORM concept plus simple rhyming Hindi age2-5lyrics and story co-develop, owner approval, SUNO generates two versions one approved download within shared quota, actual approvedaudio locks final timing. Never claim final timedstory before realaudio. No asset production/render/upload/publication. Return one JSON object then ===END=== with schema {title,synopsis_hi,story_hi,goal,cause,reaction,payoff,mode,phase,shots:[{start_ms,end_ms,cue,action,reaction,asset,camera,continuity}],uncertainties}. For SHORT supply20-30beats covering entireselectedduration continuously, simple Hindi story, exact locked cues remainunaltered. Provide new thoughtful story, not merely extra cuts added to oldreedbell. Final ownerstoryreview required before scene/assets/render. INPUT:\n'''+json.dumps(b,ensure_ascii=False)
+ return '''Act as preschool Hindi nursery-rhyme story director for ages2-5. Author ORIGINAL simple connected story grounded in the actual supplied words/cues, child viewpoint, clear goal/cause/reaction/payoff and gentle recognizable actions. Avoid abstract difficult moral puzzles. Do not copy CoComelon characters/art. Owner2-3second meaningful visual-development target is not an officialCoComelon rule. Every beat needs purposeful action, gaze/reaction, dimensional prop interaction, motivated camera/dolly/angle or parallax with consistent geography; no random unrelated sets or static bobbing. Use the episode hero named in INPUT. Only for SHORT, that hero leads and no ToonlyMoonly appear; supporting characters only if cue needed. Species-specific movement and safety follow that actual hero and source words; only a fish episode needs its fish to remain in water. For LONG_FORM, ToonlyMoonly V6 support the actual episode story when motivated. Distinct workflows: SHORT exactselected library audio and cue locks first, then story/timedplan; LONG_FORM concept plus simple rhyming Hindi age2-5lyrics and story co-develop, owner approval, SUNO generates two versions one approved download within shared quota, actual approvedaudio locks final timing. Never claim final timedstory before realaudio. No asset production/render/upload/publication. Return one JSON object then ===END=== with schema {title,synopsis_hi,story_hi,goal,cause,reaction,payoff,mode,phase,shots:[{start_ms,end_ms,cue,action,reaction,asset,camera,continuity}],uncertainties}. For SHORT supply20-30beats covering entireselectedduration continuously, simple Hindi story, exact locked cues remainunaltered. Provide new thoughtful story, not merely extra cuts added to oldreedbell. Final ownerstoryreview required before scene/assets/render. INPUT:\n'''+json.dumps(b,ensure_ascii=False)
 
 def story(brief,output):
  b=json.loads(Path(brief).read_text(encoding='utf-8-sig'));p=prompt(b)
@@ -40,7 +44,11 @@ def story(brief,output):
   cursor=0
   if not 20<=len(data['shots'])<=30:raise ValueError('Require20-30purposefulbeats')
   for shot in data['shots']:
-   if shot['start_ms']!=cursor or not 0<shot['end_ms']-cursor<=3500:raise ValueError('Discontinuous or longshot')
+   span=shot['end_ms']-cursor
+   if shot['start_ms']!=cursor or not 0<span<=3500:raise ValueError('Discontinuous or longshot')
+   if not 2000<=span<=3000 and not shot.get('motivated_hold'):raise ValueError('Off-target duration needs motivated_hold explanation')
+   for key in ('cue','action','reaction','asset','camera','continuity'):
+    if not isinstance(shot.get(key),str) or not shot[key].strip():raise ValueError('Missing story shot '+key)
    cursor=shot['end_ms']
   if cursor!=b['duration_ms']:raise ValueError('Storydurationmismatch')
  (out/'story.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
