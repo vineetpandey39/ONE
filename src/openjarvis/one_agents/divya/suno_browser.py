@@ -173,6 +173,21 @@ def _require_download_menu_ready(control,root,url):
         raise Blocked('SUNO_SONG_NOT_DOWNLOADABLE: existing song menu is disabled; no quota reserved and no retry generation')
 
 
+def _toonly_download_review(root,create):
+    review_path=root/'suno-review.json'
+    if not review_path.exists():raise Blocked('TOONLY_OWNER_SELECTION_REQUIRED: no reviewed winner')
+    review=read(review_path)
+    if (review.get('owner_selection_approved') is not True or not review.get('authorization_reference')
+            or review.get('rights_checked') is not True or review.get('creates')!=1
+            or review.get('request_sha256')!=create.get('request_sha256')
+            or review.get('urls')!=create.get('song_urls')
+            or review.get('winner') not in create.get('song_urls',[])
+            or review.get('maximum_native_wav_downloads')!=1
+            or not all(str(review.get('reviews',{}).get(u) or '').strip() for u in create['song_urls'])):
+        raise Blocked('TOONLY_OWNER_SELECTION_REQUIRED: exact reviewed pair, rights and one owner-approved winner')
+    return review
+
+
 def _download_versions(page,root,*,reconcile=False):
     from .pilot_stop import require_recovery_allowed
     require_recovery_allowed(root, 'music_browser_download')
@@ -184,8 +199,11 @@ def _download_versions(page,root,*,reconcile=False):
     if len(manifest['versions'])>1:raise Blocked('Shared allowance requires reconciliation: more than one saved alternative')
     if (root/'runtime/suno-download-click.json').exists() and not reconcile:
         raise Blocked('Download unlock already attempted; reconcile without consuming another allowance')
+    owner_review=_toonly_download_review(root,create) if read(root/'mission.json').get('brand')=='toonly_moonly' else None
+    if owner_review and manifest['versions'] and manifest['versions'][0]['song_url']!=owner_review['winner']:
+        raise Blocked('Existing saved take differs from owner selection; never download another')
     page.keyboard.press('Escape')
-    if not manifest['versions'] and read(root/'mission.json').get('compare_generated_takes_before_download') is True:
+    if not owner_review and not manifest['versions'] and read(root/'mission.json').get('compare_generated_takes_before_download') is True:
         ready=_wait_created_audio(page,root,create['song_urls'],timeout_seconds=180)
         if ready['status']!='AUDIO_READY':
             raise Blocked('SUNO_NO_FULL_LENGTH_READY_TAKE: no quota or unlock; no new Create')
@@ -195,7 +213,7 @@ def _download_versions(page,root,*,reconcile=False):
         write(root/'runtime/suno-create-request.json',create)
     # Owner limit: one downloaded alternative per Create; Suno's monthly
     # allowance is shared with Toonly/Moonly. A resume never downloads version 2.
-    chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else [create.get('preferred_download_song_url') or create['song_urls'][0]]
+    chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else [owner_review['winner'] if owner_review else create.get('preferred_download_song_url') or create['song_urls'][0]]
     if any(url not in create['song_urls'] for url in chosen):raise Blocked('Saved download belongs to another Create')
     for url in chosen:
         song_id=urlsplit(url).path.rsplit('/',1)[-1]
@@ -264,7 +282,8 @@ def _download_versions(page,root,*,reconcile=False):
                     if archived.exists():raise Blocked('Later unlock outcome uncertain; disabled-control proof was already used')
                     write(archived,{**prior,'status':'NOT_SUBMITTED_DISABLED_CONTROL',
                         'quota_unchanged':int(after.group(1))})
-                quota_lane='shloka';quota_review=None
+                quota_lane='toonly' if owner_review else 'shloka'
+                quota_review=owner_review['reviews'] if owner_review else None
                 pilot_auth=root/'runtime/pilot-authorization.json'
                 if root.name.endswith('-shorts-pilot') and pilot_auth.is_file():
                     auth=read(pilot_auth)
