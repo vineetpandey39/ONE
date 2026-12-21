@@ -323,7 +323,8 @@ def fill_and_verify(page,payload,account_handle):
     lyrics=page.locator('[contenteditable="true"][aria-label="Lyrics editor"]')
     lyrics.fill(payload['lyrics']);page.get_by_label('Styles',exact=True).fill(payload['styles'])
     page.get_by_placeholder('Song Title (Optional)',exact=True).fill(payload['title'])
-    more=page.locator('[role="button"][aria-expanded]').filter(has_text=re.compile('^More options(?:\\s|$)',re.IGNORECASE))
+    from .suno_composer import options_header
+    more=options_header(page)
     if more.get_attribute('aria-expanded')=='false':more.click()
     _select_gender(page,payload['settings']['vocal_gender'])
     _radio(page,'Duration','auto').check();_radio(page,'Max Mode','off').check()
@@ -352,7 +353,8 @@ def run(engine,args):
         raise Blocked('Existing owner-selected song: do not prepare or regenerate it')
     session=engine.session
     if getattr(session,'binding_key','')!='shloka-suno':raise Blocked('Suno browser owner lease required')
-    matching=[p for p in session.context.pages if urlsplit(p.url).hostname=='suno.com']
+    from .suno_composer import composer_pages
+    matching=composer_pages(session.context.pages)
     if len(matching)>1:raise Blocked('Multiple Suno drafts; choose one before automation')
     page=matching[0] if matching else session.context.new_page()
     if not matching or urlsplit(page.url).path not in {'/create','/auth/session-recovery'}:
