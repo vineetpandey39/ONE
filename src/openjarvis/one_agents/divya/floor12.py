@@ -21,6 +21,10 @@ def _run_local(job):
     if payload.get('channel_id',CHANNEL)!=CHANNEL:
         raise ValueError('Channel mismatch')
     root=Path(payload['root']).resolve()
+    if payload.get('action')=='daily_lyrics_draft':
+        if job.get('agent_id')!='raag':raise ValueError('Daily lyrics belong to RAAG')
+        from .continuation import draft
+        return draft(payload)
     if not (root/'mission.json').is_file():
         raise ValueError('Existing mission root required')
     agent=job.get('agent_id','naad');action=payload.get('action','status')
@@ -338,6 +342,11 @@ def bound_payload(job):
     if not payload.get('root'):
         raise ValueError('Explicit mission root required')
     root=Path(payload['root']).resolve()
+    if payload.get('action')=='daily_lyrics_draft':
+        from .autonomy import load_policy
+        from .continuation import validate_request
+        validate_request(payload,load_policy());root.mkdir(parents=True,exist_ok=True)
+        return {**payload,'root':str(root),'mission_id':root.name,'channel_id':CHANNEL}
     if payload.get('action')=='manual_daily_prepare':
         from .manual_commission import validate_scope
         validate_scope(payload)
@@ -461,6 +470,8 @@ def run_job(job):
     except Blocked as exc:
         from .shorts_delivery import is_enrolled as enrolled
         if getattr(exc,'provider_pending',False):
+            from .continuation import pending
+            pending(job,payload,exc)
             return {'status':'WAITING_PROVIDER','_blocked':True,'provider_pending':True,
                     'provider_job_id':getattr(exc,'provider_job_id',None),
                     'retry_after_seconds':getattr(exc,'retry_after_seconds',120),
@@ -510,7 +521,7 @@ def head_job(job,enqueue):
         from .shorts_policy import active_review
         hold=active_review(Path(payload['root']))
         if hold:return {**hold,'_blocked':True,'blocked_reason':'Unchanged-source Short opening review hold; owner/source decision required','handed_to':None}
-    seat={'shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
+    seat={'daily_lyrics_draft':'raag','shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
     seat=seat or {'shorts_encoded_covers':'alankaar','thumbnail_spacing_candidate':'alankaar','thumbnail_freshness_candidate':'alankaar','thumbnail_freshness_apply':'echo','long_publish':'echo','prepare_short_derivatives':'alankaar','shorts_release_schedule':'echo','reposition_long_cta':'alankaar','short_layout_proof':'alankaar','adopt_caption_candidate':'alankaar','hanuman_production_assets':'alankaar','hanuman_reference_intake':'alankaar','hanuman_visual_preproduction':'alankaar','preview_short_openings':'alankaar','verify_public_uploads':'echo','thumbnail_anatomy_intake':'alankaar','apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',

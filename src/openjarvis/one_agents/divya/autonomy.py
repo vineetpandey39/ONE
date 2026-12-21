@@ -175,27 +175,5 @@ def commission_daily(job: dict[str, Any], enqueue: Callable[..., dict[str, Any]]
     policy = load_policy(policy_path)
     if policy.get("enabled") is not True:
         raise Blocked("Shloka autonomy is disabled in policy")
-    ready = host_readiness(policy)
-    if ready["status"] != "READY":
-        alert(policy, "HOST_NOT_READY", "Daily Shloka mission was not started", failures=ready["failures"])
-        raise Blocked("Always-on production host is not ready")
-    production_day = day or datetime.now(IST).date()
-    root = Path(policy["output_root"]) / f"shloka-daily-{production_day.isoformat()}"
-    topic = str(policy.get("default_topic") or "Lakshmi")
-    created = create_daily_mission(root, day=production_day, deity=topic)
-    mission = read(root / "mission.json")
-    estimate = int(policy.get("estimated_music_credits_per_job") or 0)
-    if int(policy.get("weekly_music_credit_ceiling") or 0) < estimate or estimate <= 0:
-        alert(policy, "CREDIT_POLICY_BLOCK", "Mission prepared but Music was not authorized",
-              mission_id=mission["mission_id"], estimate=estimate)
-        raise Blocked("Approved credit ceiling/estimate is missing or insufficient")
-    payload = {"brand": BRAND, "channel_id": CHANNEL, "mission_id": mission["mission_id"],
-               "root": str(root), "action": "verify_pipeline", "execution_lane": LANE,
-               "origin_job": str(job.get("id") or "daily-clock")}
-    queued = enqueue("helios", json.dumps(payload, ensure_ascii=False), mode="execute", tier="heavy",
-                     dedupe_key=f"shloka:daily:{production_day.isoformat()}", reserved=True)
-    write(Path(policy["state_root"]) / "latest-commission.json",
-          {"created_at": _now_iso(), "production_date": production_day.isoformat(),
-           "mission_id": mission["mission_id"], "root": str(root), "job_id": queued["id"]})
-    return {"status": "QUEUED", "mission": created, "root": str(root),
-            "job_id": queued["id"], "published": False, "cost_credits": 0}
+    from .continuation import commission
+    return commission(job, enqueue, policy, day or datetime.now(IST).date())

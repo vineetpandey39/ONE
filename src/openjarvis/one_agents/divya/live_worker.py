@@ -25,6 +25,11 @@ def run():
     with resource_lease(home,'worker'):
         while not (home/'stop.request').exists():
             write(home/'status.json',{'pid':os.getpid(),'state':'IDLE','heartbeat':time.time(),'lane':LANE})
+            try:
+                from .continuation import tick
+                tick(runtime.enqueue_job)
+            except Exception as exc:
+                write(home/'continuation-health.json',{'status':'BLOCKED','error_type':type(exc).__name__,'heartbeat':time.time()})
             with runtime._connect() as db:
                 rows=eligible_job_ids(db)
             job=None

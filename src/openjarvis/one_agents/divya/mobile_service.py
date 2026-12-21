@@ -40,6 +40,8 @@ def service_lock(home):
 
 def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
     from openjarvis.one_agents import runtime, job_recovery
+    from .social_health import refresh as refresh_health
+    refresh_health(home)
     p=policy(home); root=Path(p['mission_root'])
     original=runtime.enqueue_job
     def enqueue(*args,**kwargs):
