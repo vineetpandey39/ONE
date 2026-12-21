@@ -13,6 +13,8 @@ def plan(lines, words, tempo, *, gap_target=.7, crossfade=.006, technical_recipe
     if technical_recipe:
         start=technical_recipe['source_start'];end=technical_recipe['source_end']
         if start>lines[0]['start']+1e-6 or end<lines[-1]['end']-1e-6:raise Blocked('Recipe cuts a measured sung phrase')
+    if any(w['end']>lines[-1]['end']+1e-6 and w['start']<end-1e-6 for w in words):
+        raise Blocked('Short tail includes a following measured vocal word/group')
     cuts=[]
     for left,right in zip(lines,lines[1:]):
         a,b=left['end'],right['start'];target=gap_target*tempo
@@ -59,8 +61,8 @@ def episode_recipe(root,name,indices,tempo):
             or r.get('raw_transcript_sha256')!=digest(Path(root)/'audio/local-transcript.json')):
             raise Blocked('Dec21 candidate review source/cue binding changed')
         recipe=next((v for v in r.get('recipes',[]) if v.get('name')==name),None)
-        allowed={('antara3-candidate-v1',(20,21,22,23),1.19):('dec21-antara3-listening-candidate',(140.27125,162.6175)),
-                 ('mukhda1-candidate-v1',(0,1,2,3),1.30):('dec21-mukhda1-listening-candidate',(13.1575,36.945))}
+        allowed={('antara3-candidate-v2',(20,21,22,23),1.19):('dec21-antara3-listening-candidate',(140.27125,162.32)),
+                 ('mukhda1-candidate-v2',(0,1,2,3),1.30):('dec21-mukhda1-listening-candidate',(13.1575,36.62))}
         choice=allowed.get((name,tuple(indices),tempo))
         if not recipe or not choice or recipe.get('indices')!=indices or recipe.get('tempo')!=tempo or recipe.get('scope')!=choice[0]:
             raise Blocked('Unreviewed Dec21 candidate recipe')
