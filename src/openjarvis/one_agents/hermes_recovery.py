@@ -91,6 +91,37 @@ def _untried_catalogue_candidate(
     return in_lane[0]
 
 
+def _rejected_commercial_child(db, job_id: str, result: dict, events: list) -> dict:
+    """Require a terminal, reproducible audit refusal and no further handoffs."""
+    handoff = result.get("handed_to") or {}
+    children = db.execute(
+        "SELECT * FROM jobs WHERE id != ? AND instr(task, ?) > 0",
+        (job_id, job_id),
+    ).fetchall()
+    if len(children) != 1 or handoff.get("agent") != "BIBLOS":
+        raise ValueError("Commercial reselection requires exactly one linked audit")
+    child = dict(children[0])
+    task = json.loads(child["task"])
+    audit_result = json.loads(child["result"])
+    audit = audit_result.get("audit") or {}
+    if (child["id"] != handoff.get("job_id") or child["agent_id"] != "biblos"
+            or child["status"] != "completed" or child.get("external_job")
+            or task.get("mission_id") != job_id or task.get("origin_job") != job_id
+            or task.get("phase") != "audit" or task.get("title_id") != job_id
+            or audit_result.get("handed_to") is not None or audit.get("build_eligible") is not False):
+        raise ValueError("Linked job is not a completed BIBLOS refusal")
+    recalculated = runtime.publishing_strategy.commercial_audit(
+        job_id, task.get("dimensions") or {}, task.get("evidence") or [],
+    )
+    if recalculated != audit:
+        raise ValueError("BIBLOS refusal differs from the reproducible audit")
+    if (not events or events[-1][1:4] != (child["id"], "commercial_score", "commercial_gate")
+            or json.loads(events[-1][4]).get("eligible") is not False
+            or json.loads(events[-1][4]).get("score") != audit.get("score")):
+        raise ValueError("Mission ledger does not confirm the commercial refusal")
+    return child
+
+
 def reserve_discovery(
     job_id: str, checkpoint_dir: Path, *, fresh_snapshot: Path | None = None
 ) -> dict:
@@ -121,6 +152,12 @@ def reserve_discovery(
         and "handed_to" in result and result["handed_to"] is None
         and bool(result.get("duplicate"))
     )
+    commercial_recovery = (
+        previous["status"] == "completed" and fresh_snapshot is not None
+        and result.get("mission_id") == job_id and result.get("mode") == "execute"
+        and (result.get("handed_to") or {}).get("agent") == "BIBLOS"
+    )
+    reselection = duplicate_recovery or commercial_recovery
     if (previous["status"] == "completed" and result.get("governed") == "refused"
             and result.get("reason", "").startswith("this job id has already been executed;")
             and previous["resume_count"] > 0):
@@ -131,12 +168,12 @@ def reserve_discovery(
                 or blocked["status"] != "blocked" or blocked["task"] != previous["task"]):
             raise ValueError("Execution refusal has no matching blocked discovery checkpoint")
         result = json.loads(blocked["result"])
-    elif previous["status"] != "blocked" and not duplicate_recovery:
+    elif previous["status"] != "blocked" and not reselection:
         raise ValueError("Expected a blocked HERMES discovery job")
-    if fresh_snapshot is not None and not duplicate_recovery:
-        raise ValueError("Fresh reselection requires a recorded pre-handoff duplicate rejection")
+    if fresh_snapshot is not None and not reselection:
+        raise ValueError("Fresh reselection requires a recorded duplicate or commercial rejection")
     snapshot = home / "agent_outputs" / "research" / f"{job_id}-trending-now.json"
-    if ((result.get("mode") != "blocked" and not duplicate_recovery)
+    if ((result.get("mode") != "blocked" and not reselection)
             or Path(result.get("radar_snapshot", "")).resolve() != snapshot.resolve()):
         raise ValueError("Expected the original blocked discovery checkpoint")
     raw = snapshot.read_bytes()
@@ -155,7 +192,7 @@ def reserve_discovery(
         _LOCAL_SYNTHESIS_UNAVAILABLE: "provider_gate",
     }
     snapshot_gate = snapshot_gates.get(result.get("blocked_reason"))
-    reuse_catalogue = snapshot_gate is not None or duplicate_recovery
+    reuse_catalogue = snapshot_gate is not None or reselection
     if reuse_catalogue:
         if not _catalogue_snapshot(radar, business_day):
             raise ValueError("Expected an eligible, current-day Floor 05 catalogue snapshot")
@@ -202,30 +239,39 @@ def reserve_discovery(
                     if (hashlib.sha256(bound_raw).hexdigest() == bound["sha256"]
                             and json.loads(bound_raw) == radar):
                         pre_handoff.update({"research_completed", "duplicate_rejected"})
-            if duplicate_recovery:
+            rejected_child = None
+            if commercial_recovery:
+                rejected_child = _rejected_commercial_child(db, job_id, result, events)
+                pre_handoff.update({"research_completed", "duplicate_rejected"})
+                stopped = True
+            elif duplicate_recovery:
                 pre_handoff.update({"research_completed", "duplicate_rejected"})
                 stopped = (bool(events) and events[-1][2:4] == ("duplicate_rejected", "topic_uniqueness_gate")
                            and json.loads(events[-1][4]) == result["duplicate"])
             else:
                 stopped = bool(blocked_events) and events[-1] == blocked_events[-1] and (
                     not reuse_catalogue or blocked_events[-1][3] == snapshot_gate)
-            if db.execute("SELECT 1 FROM jobs WHERE id != ? AND instr(task, ?) > 0",
-                          (job_id, job_id)).fetchone():
+            if not commercial_recovery and db.execute(
+                "SELECT 1 FROM jobs WHERE id != ? AND instr(task, ?) > 0", (job_id, job_id)
+            ).fetchone():
                 raise ValueError("HERMES discovery has a linked runtime job")
             if (not stopped
-                    or any(event[1] != job_id or event[2] not in pre_handoff for event in events)):
+                    or any(event[1] != job_id or event[2] not in pre_handoff
+                           for event in (events[:-1] if commercial_recovery else events))):
                 raise ValueError("Mission history does not prove discovery stopped before handoff")
 
             selected = None
             revised_raw = raw
-            if duplicate_recovery:
+            if reselection:
                 selected = _untried_catalogue_candidate(
                     selection_radar, events, runtime._kdp_topic_history(),
                     rejected_winner=str((radar.get("winner") or {}).get("topic") or ""),
                 )
                 revised_raw = json.dumps({
                     **selection_radar, "winner": selected, "candidates": [selected],
-                    "reselected_after_duplicate": result["angle"],
+                    **({"reselected_after_commercial": result["angle"],
+                        "replaces_biblos_job_id": rejected_child["id"]} if rejected_child
+                       else {"reselected_after_duplicate": result["angle"]}),
                 }, ensure_ascii=False).encode("utf-8")
             revision = int(previous.get("resume_count") or 0) + 1
             checkpoint = checkpoint_dir / f"{job_id}-before-resume-{revision}.json"
@@ -233,7 +279,7 @@ def reserve_discovery(
             with archived_snapshot.open("xb") as handle:
                 handle.write(raw)
             resume_snapshot = archived_snapshot
-            if duplicate_recovery:
+            if reselection:
                 resume_snapshot = checkpoint.with_suffix(".reselected.json")
                 with resume_snapshot.open("xb") as handle:
                     handle.write(revised_raw)
@@ -245,6 +291,7 @@ def reserve_discovery(
                     "job_id": job_id, "mission_id": job_id, "scheduled_for": slot[0],
                     "replacement_resume_count": revision, "previous_job": previous,
                     "previous_events": events, "previous_snapshot": str(archived_snapshot),
+                    "rejected_commercial_child": rejected_child,
                     "previous_snapshot_sha256": hashlib.sha256(raw).hexdigest(),
                     "fresh_snapshot": str(fresh_snapshot.resolve()) if fresh_snapshot else None,
                     "fresh_snapshot_sha256": hashlib.sha256(fresh_raw).hexdigest() if fresh_raw else None,

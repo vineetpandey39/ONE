@@ -4285,8 +4285,10 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
         "<8-14 lines: target reader, why now, competing titles, what makes this "
         "one different, and the honest commercial risk>"
         + avoid
-        + (("\n\nThe angle you proposed a moment ago was rejected as a repeat "
-            "of a book this floor already commissioned:\n" + rejected + "\n"
+        + (("\n\nThe previous angle failed BIBLOS's commercial audit:\n"
+            if radar_snapshot.get("replaces_biblos_job_id") else
+            "\n\nThe angle you proposed a moment ago was rejected as a repeat "
+            "of a book this floor already commissioned:\n") + (rejected + "\n"
             "Commission the winner named above instead, and lead with a different "
             "reader problem.") if rejected else "")
         )
@@ -4303,7 +4305,10 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
                                        "policy": radar_snapshot.get("freshness_policy", "")},
         )
 
-    brief, note = _synthesise(winner, radar_snapshot.get("reselected_after_duplicate", ""))
+    brief, note = _synthesise(
+        winner, radar_snapshot.get("reselected_after_commercial")
+        or radar_snapshot.get("reselected_after_duplicate", ""),
+    )
 
     if not brief:
         # Research evidence is a hard requirement. A local planning template
@@ -4527,7 +4532,9 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
 
     output_dir = _home() / "agent_outputs"
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / f"{job['id']}.md"
+    replaces_biblos = radar_snapshot.get("replaces_biblos_job_id")
+    brief_name = f"{job['id']}-revision-{job['resume_count']}.md" if replaces_biblos else f"{job['id']}.md"
+    output_path = output_dir / brief_name
     output_path.write_text(
         f"# HERMES — KDP Commissioning Brief\n\n"
         f"Request: {task}\n\nResearch engine: "
@@ -4719,9 +4726,11 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
                 "mission_id": mission_id, "objective": task,
                 "select_active": False,
                 "wide_requested": kdp_mode == "nonfiction",
-                "dimensions": dimensions, "evidence": evidence}),
+                "dimensions": dimensions, "evidence": evidence,
+                **({"replaces_job_id": replaces_biblos} if replaces_biblos else {})}),
             mode="execute",
             tier="fast",
+            dedupe_key=f"biblos:{mission_id}:revision:{job.get('resume_count', 0)}",
         ),
     )
     result["handed_to"] = {"agent": "BIBLOS", "job_id": worker["id"]}
