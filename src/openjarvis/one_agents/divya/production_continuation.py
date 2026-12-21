@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -20,7 +20,13 @@ def advance(root,enqueue,get_job):
    for name,h in step['bindings'].items():
     p=(root/name).resolve()
     if not p.is_relative_to(root) or digest(p)!=h:raise Blocked('Production stage source changed')
+   for gate in step.get('wait_for',[]):
+    target=(root/gate['path']).resolve()
+    if not target.is_relative_to(root):raise Blocked('Technical receipt outside mission')
+    if not target.exists() or (gate.get('approved') is True and read(target).get('approved') is not True):
+     state.update(status='WAITING_REQUIRED_TECHNICAL_RECEIPT',stage=i,required_receipt=gate['path']);write(path,state);return state
    row=state['steps'].setdefault(str(i),{})
+   if row.get('status')!='COMPLETE' and step.get('wait_for_server') and not server_ready(root,step['wait_for_server'],state,path,i):return state
    if row.get('status')=='COMPLETE':continue
    if row.get('head'):
     job=get_job(row['head']);seen=set()
@@ -216,3 +222,21 @@ def thumbnail_review(root,payload):
  if manifest.exists() and phase=='final':
   value=read(manifest);value['creative']=brief;write(manifest,value)
  return result
+
+
+def server_ready(root,role,state,path,index):
+ """Bounded read-only processing/caption poll, never another upload/model request."""
+ import time
+ row=state.setdefault('server_wait',{}).setdefault(str(index),{'attempts':0,'next_poll':0})
+ if time.time()<row['next_poll']:return False
+ if row['attempts']>=20:state.update(status='SERVER_PROCESSING_REVIEW_REQUIRED',stage=index);write(path,state);return False
+ row.update(attempts=row['attempts']+1,next_poll=time.time()+30)
+ from .publishing import client
+ module,access,_,channel=client(root);receipt=read(root/f'publishing/private-upload-{role}-receipt.json');items=receipt['items'];ids=[x['video_id'] for x in items]
+ if receipt['channel_id']!=channel['id'] or len(set(ids))!=len(items):raise Blocked('Processing wait current channel/video binding changed')
+ data=module._json('https://www.googleapis.com/youtube/v3/videos?part=snippet,status,processingDetails&id='+','.join(ids),headers={'Authorization':'Bearer '+access});videos=data.get('items') or []
+ ready=len(videos)==len(ids) and all(v['id'] in ids and v['snippet']['channelId']==channel['id'] and v['status']['privacyStatus']=='private' and v.get('processingDetails',{}).get('processingStatus')=='succeeded' for v in videos)
+ if ready and role=='long':
+  captions=module._json('https://www.googleapis.com/youtube/v3/captions?part=snippet&videoId='+ids[0],headers={'Authorization':'Bearer '+access}).get('items') or []
+  ready=any(c.get('snippet',{}).get('language')=='hi' and c['snippet'].get('status')=='serving' for c in captions)
+ state.update(status='SERVER_READY' if ready else 'WAITING_READONLY_SERVER_PROCESSING',stage=index);write(path,state);return ready

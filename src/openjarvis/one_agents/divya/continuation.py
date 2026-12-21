@@ -28,7 +28,10 @@ def draft(payload):
  from .original_daily_intake import prepare
  policy=load_policy();root=validate_request(payload,policy)
  if (root/'mission.json').exists():return {'status':'EXISTING_MISSION_PRESERVED','root':str(root),'mission_id':root.name,'new_provider_requests':0,'published':False}
- result=generate(payload)
+ if payload.get('editorial_revision'):
+  from .daily_lyrics_recovery import consume_revision
+  result=consume_revision(payload)
+ else:result=generate(payload)
  return prepare({**payload,**result,'manual_preproduction_authorized':True})
 
 def bindings(root):
@@ -74,7 +77,8 @@ def tick(enqueue):
  if policy.get('enabled') is not True:return
  for root in Path(policy['output_root']).glob('shloka-daily-*'):
   resume(root,enqueue)
-  if (root/'mission.json').exists() and (read(root/'mission.json').get('native_image_review_required') is True or (root/'runtime/production-stage-admissions.json').exists()):
+  from .authorized_publication import admitted_current_publication
+  if (root/'mission.json').exists() and (read(root/'mission.json').get('native_image_review_required') is True or admitted_current_publication(root)):
    from .production_continuation import advance
    from openjarvis.one_agents import runtime
    advance(root,enqueue,runtime.get_job)
