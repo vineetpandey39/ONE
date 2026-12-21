@@ -4730,7 +4730,8 @@ def _run_hermes(job: dict[str, Any]) -> dict[str, Any]:
                 **({"replaces_job_id": replaces_biblos} if replaces_biblos else {})}),
             mode="execute",
             tier="fast",
-            dedupe_key=f"biblos:{mission_id}:revision:{job.get('resume_count', 0)}",
+            **({"dedupe_key": f"biblos:{mission_id}:revision:{job['resume_count']}"}
+               if replaces_biblos else {}),
         ),
     )
     result["handed_to"] = {"agent": "BIBLOS", "job_id": worker["id"]}

@@ -70,7 +70,8 @@ def is_discovery_resume(job: dict) -> bool:
 
 
 def _untried_catalogue_candidate(
-    radar: dict, events: list, history: list, *, rejected_winner: str
+    radar: dict, events: list, history: list, *, rejected_winner: str,
+    preferred_topic: str | None = None,
 ) -> dict:
     tried = {rejected_winner.casefold().strip()}
     for _, _, kind, _, details in events:
@@ -88,6 +89,11 @@ def _untried_catalogue_candidate(
     in_lane, _, _ = runtime._lane_filtered_shortlist(candidates, {})
     if not in_lane:
         raise ValueError("No untried in-lane candidate passes the demand and uniqueness gates")
+    if preferred_topic is not None:
+        for candidate in in_lane:
+            if candidate["topic"] == preferred_topic and candidate["score"] == in_lane[0]["score"]:
+                return candidate
+        raise ValueError("Preferred subject must be an eligible, unique, top-scoring tied candidate")
     return in_lane[0]
 
 
@@ -123,7 +129,8 @@ def _rejected_commercial_child(db, job_id: str, result: dict, events: list) -> d
 
 
 def reserve_discovery(
-    job_id: str, checkpoint_dir: Path, *, fresh_snapshot: Path | None = None
+    job_id: str, checkpoint_dir: Path, *, fresh_snapshot: Path | None = None,
+    preferred_topic: str | None = None, selection_reason: str = "",
 ) -> dict:
     """Preserve the old attempt, then reserve the same mission for discovery."""
     home = runtime._home()
@@ -158,6 +165,8 @@ def reserve_discovery(
         and (result.get("handed_to") or {}).get("agent") == "BIBLOS"
     )
     reselection = duplicate_recovery or commercial_recovery
+    if preferred_topic is not None and (not commercial_recovery or not selection_reason.strip()):
+        raise ValueError("A commercial tie-break requires an explicit evidence-based selection reason")
     if (previous["status"] == "completed" and result.get("governed") == "refused"
             and result.get("reason", "").startswith("this job id has already been executed;")
             and previous["resume_count"] > 0):
@@ -266,6 +275,7 @@ def reserve_discovery(
                 selected = _untried_catalogue_candidate(
                     selection_radar, events, runtime._kdp_topic_history(),
                     rejected_winner=str((radar.get("winner") or {}).get("topic") or ""),
+                    preferred_topic=preferred_topic,
                 )
                 revised_raw = json.dumps({
                     **selection_radar, "winner": selected, "candidates": [selected],
@@ -298,6 +308,7 @@ def reserve_discovery(
                     "resume_snapshot": str(resume_snapshot),
                     "resume_snapshot_sha256": hashlib.sha256(revised_raw).hexdigest(),
                     "selected_topic": selected["topic"] if selected else None,
+                    "selection_reason": selection_reason if preferred_topic is not None else None,
                 }, handle, indent=2)
             db.execute(
                 "CREATE TABLE IF NOT EXISTS hermes_discovery_resumes "
