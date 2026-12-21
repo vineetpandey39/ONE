@@ -189,16 +189,29 @@ def reserve_discovery(
                 pre_handoff.update({"shortlist_lane_filtered", "winner_repointed",
                                     "book_demand_shortlist_completed", "duplicate_retry"})
             blocked_events = [event for event in events if event[2] == "research_blocked"]
+            # A provider outage can interrupt a previously reserved duplicate
+            # reselection. Retain the pre-handoff event history and verify the
+            # selected snapshot against that authorized revision.
+            if snapshot_gate == "provider_gate" and previous["resume_count"] > 0:
+                bound = db.execute(
+                    "SELECT path,sha256 FROM hermes_catalogue_snapshots WHERE job_id=? AND revision=?",
+                    (job_id, previous["resume_count"]),
+                ).fetchone()
+                if bound:
+                    bound_raw = Path(bound["path"]).read_bytes()
+                    if (hashlib.sha256(bound_raw).hexdigest() == bound["sha256"]
+                            and json.loads(bound_raw) == radar):
+                        pre_handoff.update({"research_completed", "duplicate_rejected"})
             if duplicate_recovery:
                 pre_handoff.update({"research_completed", "duplicate_rejected"})
                 stopped = (bool(events) and events[-1][2:4] == ("duplicate_rejected", "topic_uniqueness_gate")
                            and json.loads(events[-1][4]) == result["duplicate"])
-                if db.execute("SELECT 1 FROM jobs WHERE id != ? AND instr(task, ?) > 0",
-                              (job_id, job_id)).fetchone():
-                    raise ValueError("HERMES discovery has a linked runtime job")
             else:
-                stopped = bool(blocked_events) and (
+                stopped = bool(blocked_events) and events[-1] == blocked_events[-1] and (
                     not reuse_catalogue or blocked_events[-1][3] == snapshot_gate)
+            if db.execute("SELECT 1 FROM jobs WHERE id != ? AND instr(task, ?) > 0",
+                          (job_id, job_id)).fetchone():
+                raise ValueError("HERMES discovery has a linked runtime job")
             if (not stopped
                     or any(event[1] != job_id or event[2] not in pre_handoff for event in events)):
                 raise ValueError("Mission history does not prove discovery stopped before handoff")
