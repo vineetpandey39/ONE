@@ -450,7 +450,10 @@ def run(engine,args):
             value['credit_balance_evidence']=str(target)
         write(root/'runtime/suno-session-verification.json',value)
         return value
-    payload=request(m)
+    # The long-lived LAO worker must use the current brand voice contract.
+    import importlib
+    from . import suno_music
+    payload=importlib.reload(suno_music).request(m)
     try:
         settings=fill_and_verify(page,payload,read(root/'config.json').get('suno_account_handle','vineet_niittech'))
     except Exception:

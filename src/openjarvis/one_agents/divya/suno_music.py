@@ -54,10 +54,23 @@ def request(mission):
     deity=str(mission.get('deity') or 'Hindu')
     style=mission.get('suno_style_prompt') or STYLE.replace('Hanuman',deity)
     if not isinstance(style,str) or len(style)>1000:raise Blocked('Suno Styles must be a separate prompt of at most1000characters')
+    settings=dict(SETTINGS)
+    if mission.get('brand')=='toonly_moonly':
+        # Nursery voices are a separate reviewed profile, never Shloka's male default.
+        if mission.get('suno_vocal_profile')!='preschool_kids':
+            raise Blocked('TOONLY_KIDS_VOICE_REQUIRED: explicit preschool_kids profile before Create')
+        if mission.get('suno_vocal_gender')!='Female':
+            raise Blocked('TOONLY_KIDS_VOICE_REQUIRED: Female setting supports the high-pitched kids brief; never Male')
+        model=mission.get('suno_model','v6.1')
+        if model not in {'v6','v6.1'}:
+            raise Blocked('TOONLY_SUNO_MODEL_REQUIRED: reviewed v6 or v6.1 only')
+        if not re.search(r"children|kids|child|choir",style,re.I) or re.search(r"adult male|male lead|male vocal",style,re.I):
+            raise Blocked('TOONLY_KIDS_STYLE_REQUIRED: kids singing throughout; no adult male lead')
+        settings.update(model=model,vocal_gender='Female')
     text='\n\n'.join(chunks)
     if len(text)>5000:raise Blocked('Suno Lyrics exceed the current5000character editor limit')
     return {'schema':VERSION,'provider':'Suno','title':mission.get('title','Devotional bhajan'),
-        'lyrics':text,'styles':style,'settings':dict(SETTINGS),'browser_route':dict(ROUTE),
+        'lyrics':text,'styles':style,'settings':settings,'browser_route':dict(ROUTE),
         'lyrics_sha256':fingerprint(sung),'expected_sung_lines':sung,
         'standard_create_credits':10,'expected_versions':2,'automatic_paid_retry':False,
         'commercial_plan_required':True,'automatic_model_fallback':False}
