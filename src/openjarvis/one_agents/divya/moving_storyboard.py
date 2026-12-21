@@ -39,10 +39,11 @@ def build(root,payload=None):
    row=annotations.get(scene['image']);relevance=set(scene.get('lyric_section_ids') or [])
    if not sections.intersection(relevance) or not row or not row.get('portrait_eligible'):continue
    if digest(root/scene['image'])!=row['image_sha256']:raise Blocked('Observed storyboard source changed')
+   if not row.get('protected_regions'):raise Blocked('Observed protection regions required')
    candidates.append((scene,row))
   chosen=[]
   for i in range(count):
-   available=[x for x in candidates if x[0]['image'] not in {a[0]['image'] for a in chosen} and (i*step>=10 or x[1].get('hook_headroom_eligible'))]
+   available=[x for x in candidates if x[1]['image_sha256'] not in {a[1]['image_sha256'] for a in chosen} and (i*step>=10 or x[1].get('hook_headroom_eligible'))]
    if not available:raise Blocked('Insufficient distinct section-relevant observed head-safe sources; creative review required')
    chosen.append(available[0])
   rows=[]
@@ -52,6 +53,9 @@ def build(root,payload=None):
    for t in (a,b):
     left,top,cw,ch=geometry(w,h,row['head_bounds'],a,b,t,i);x0,y0,x1,y1=row['head_bounds']
     if not left<=x0*w<x1*w<=left+cw or not top<=y0*h<y1*h<=top+ch:raise Blocked('Actual moving crop clips observed head')
+    for ax,ay,bx,by in row['protected_regions']:
+     intersects=ax*w<left+cw and bx*w>left and ay*h<top+ch and by*h>top
+     if intersects and not (left<=ax*w<bx*w<=left+cw and top<=ay*h<by*h<=top+ch):raise Blocked('Actual moving crop partially clips another observed human/deity/animal head')
    rows.append({'image':scene['image'],'image_sha256':row['image_sha256'],'start_offset':a,'end_offset':b,'head_bounds':row['head_bounds'],'portrait_transition':'cut'})
   cut.update(portrait_visuals=rows,dynamic_portrait_story=True,portrait_transition='cut')
   require_storyboard_policy(root,cut)

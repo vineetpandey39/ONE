@@ -195,3 +195,11 @@ def require_reference(root,mission):
         or review.get('review_kind')!='ACTUAL_NATIVE_IMAGE_AGENT_REVIEW' or review.get('approved') is not True
         or not all(review.get(k) is True for k in checks)):
         raise DraftStopped('Actual canonical native-image identity/anatomy review required before dependent images')
+    from .core import artifact
+    response=artifact(root,review.get('provider_response_path','missing-canonical-response'))
+    if not response.is_file() or digest(response)!=review.get('provider_response_sha256'):raise DraftStopped('Canonical model response evidence changed')
+    record=read(response)
+    expected=fingerprint({'source_sha256':digest(image),'deity':mission['deity'],'bible':mission['visual_consistency_bible'],'prompt':mission['scenes'][0]['prompt'],'version':VERSION})
+    if (record.get('binding')!=expected or review.get('source_binding_sha256')!=expected or record.get('source_sha256')!=digest(image)
+        or record.get('provider_job_id')!=review.get('provider_job_id') or any(record.get('verdict',{}).get('checks',{}).get(k)!=review.get(k) for k in checks)):
+        raise DraftStopped('Canonical model approval does not match current source/brief/provider response')

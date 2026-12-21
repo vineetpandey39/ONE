@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -92,6 +92,7 @@ def automatic(root,enqueue,get_job):
     _,_,base=_files(root,scene['image'])
     if not base.with_suffix('.review.json').exists():action='native_image_review';extra={'image':scene['image'],'image_sha256':digest(source)};break
   if not action and missing:
+   if not (root/'reviews/daily-canonical-reference.json').exists():return queue_automatic(root,m,state,statepath,'review_daily_canonical_reference',{'image_sha256':digest(root/m['scenes'][0]['image'])},enqueue,get_job)
    from .premium_visuals import require_reference
    try:
     require_reference(root,m)
@@ -119,7 +120,7 @@ def automatic(root,enqueue,get_job):
    if not (root/'publishing/seo.json').exists():
     try:
      from .packaging import _reviewed_copy
-     _reviewed_copy(root,m,read(root/'review-package/metadata-brief.json'))
+     if _reviewed_copy(root,m,read(root/'review-package/metadata-brief.json')) is None:return pause('WAITING_CURRENT_REVIEWED_ARES_COPY')
     except (Blocked,FileNotFoundError,KeyError):return pause('WAITING_CURRENT_REVIEWED_ARES_COPY')
     action='metadata'
    elif not (root/'publishing/package.json').exists():action='assemble'
@@ -134,6 +135,9 @@ def queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job):
  if row:
   job=get_job(row['head']);result=job.get('result') or '{}';result=json.loads(result) if isinstance(result,str) else result
   if job['status']=='completed' and result.get('handed_to'):job=get_job(result['handed_to']['job_id'])
+  if job['status']=='blocked':
+   pending=root/'runtime/provider-continuations'/(job['id']+'.json')
+   if pending.exists() and read(pending).get('consumption_job_id'):job=get_job(read(pending)['consumption_job_id'])
   state.update(status='WAITING_REGISTERED_ACTION' if job['status'] in ('reserved','running','queued') else 'REVIEW_REGISTERED_ACTION_RESULT',actual_job_id=job['id']);write(statepath,state);return state
  payload={'brand':'shloka_by_shloka','channel_id':m['channel_id'],'root':str(root.resolve()),'mission_id':m['mission_id'],'action':action,'execution_lane':'shloka_daemon_v1',**extra}
  job=enqueue('helios',json.dumps(payload,ensure_ascii=False),mode='execute',reserved=True,dedupe_key='shloka:auto-production:'+m['mission_id']+':'+key)
