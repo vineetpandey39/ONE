@@ -208,6 +208,38 @@ def build_wrap_cover(front_image: str | Path, target_pdf: str | Path, *,
     }
 
 
+def build_hardcover_wrap(front_image: str | Path, target_pdf: str | Path, *,
+                         width_in: float, height_in: float, front_width_in: float,
+                         front_height_in: float, wrap_in: float, hinge_in: float,
+                         margin_in: float) -> dict[str, Any]:
+    """Compose case-wrap artwork using measured KDP calculator dimensions."""
+    from PIL import Image, ImageOps
+
+    safe_width = front_width_in - hinge_in - 2 * margin_in
+    safe_height = front_height_in - 2 * margin_in
+    if min(safe_width, safe_height, wrap_in, width_in, height_in) <= 0:
+        raise ValueError("Invalid hardcover template dimensions")
+    if width_in < 2 * front_width_in + 2 * wrap_in or height_in < front_height_in + 2 * wrap_in - 0.003:
+        raise ValueError("Hardcover wrap does not contain the specified cover panels")
+    art = Image.open(front_image).convert("RGB")
+    backdrop = art.crop((0, 0, art.width, max(1, art.height // 50))).resize((1, 1)).getpixel((0, 0))
+    # Keep the complete front artwork inside the safe rectangle, including
+    # title and author. The wrap, hinge and spine receive background only.
+    resolution = DPI * 2
+    size = (round(safe_width * resolution), round(safe_height * resolution))
+    art = ImageOps.contain(art, size, Image.LANCZOS)
+    target = Path(target_pdf)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    wrap = Image.new("RGB", (round(width_in * resolution), round(height_in * resolution)), backdrop)
+    art_width, art_height = art.width / resolution, art.height / resolution
+    x = width_in - wrap_in - front_width_in + hinge_in + margin_in + (safe_width - art_width) / 2
+    y = wrap_in + margin_in + (safe_height - art_height) / 2
+    wrap.paste(art, (round(x * resolution), round(y * resolution)))
+    wrap.save(str(target), "PDF", resolution=resolution)
+    return {"cover_pdf": str(target), "width_in": width_in, "height_in": height_in,
+            "front_safe_width_in": safe_width, "front_safe_height_in": safe_height}
+
+
 def build(run_dir: str | Path, *, trim_w: float = 6.0, trim_h: float = 9.0,
           paper: str = "white") -> PrintPacket:
     """Render the interior, then cut the cover to fit it.
