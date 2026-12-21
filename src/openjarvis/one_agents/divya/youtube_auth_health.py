@@ -28,7 +28,8 @@ def check(root, cache_path, *, now=None, client_factory=None):
     except urllib.error.HTTPError as exc:
         try:data=json.loads(exc.read());reason=str(data.get('error',''))
         except Exception:reason=''
-        blocked=exc.code in (401,403) or 'invalid_grant' in reason or 'access_denied' in reason
+        auth_reason=any(value in reason for value in ('invalid_grant','access_denied','invalid_token','authError','insufficientPermissions','insufficient_scope','UNAUTHENTICATED'))
+        blocked=exc.code==401 or auth_reason
         result.update(status='API_AUTH_BLOCKED' if blocked else 'API_AUTH_UNVERIFIED',http_status=exc.code,
                       reason='invalid_grant' if 'invalid_grant' in reason else 'access_denied' if 'access_denied' in reason else 'provider_authorization_error')
     except Exception as exc:

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from filelock import FileLock
 from .core import read,write,digest,Blocked
 CHANNEL='UCBT4mvZShb768lDFc6NcUvw'
-DAYS=('Shiva','Hanuman','Krishna','Vishnu','Lakshmi','Hanuman','Surya')
+DAYS=('Shiva','Hanuman','Ganesh','Vishnu','Lakshmi','Hanuman','Surya')
 def validate_request(payload,policy):
  from datetime import date
  day=date.fromisoformat(payload['production_date']);root=Path(payload['root']).resolve()
@@ -71,7 +71,12 @@ def tick(enqueue):
  from .autonomy import load_policy
  policy=load_policy()
  if policy.get('enabled') is not True:return
- for root in Path(policy['output_root']).glob('shloka-daily-*'):resume(root,enqueue)
+ for root in Path(policy['output_root']).glob('shloka-daily-*'):
+  resume(root,enqueue)
+  if (root/'mission.json').exists() and read(root/'mission.json').get('native_image_review_required') is True:
+   from .production_continuation import advance
+   from openjarvis.one_agents import runtime
+   advance(root,enqueue,runtime.get_job)
  clock=policy.get('daily_preproduction') or {}
  if clock.get('enabled') is not True:return
  local=datetime.now(ZoneInfo('Asia/Kolkata'));due=clock.get('time_ist','07:00')

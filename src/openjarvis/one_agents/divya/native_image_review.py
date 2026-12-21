@@ -1,0 +1,92 @@
+"""Full-native per-source model anatomy review, never owner approval or perfection."""
+from pathlib import Path
+from .core import read,write,digest,fingerprint,artifact,Blocked
+from .daily_lyrics_provider import _ready,DraftPending,DraftStopped
+
+CHAIN_STATES={'connected','naturally_occluded','not_visible','contradictory','unknown'}
+PARTS=('hip_to_knee','knee_to_calf','calf_to_ankle','ankle_to_foot')
+CHECKS=('hands_digits','body_proportions','skin_consistency','whole_head','animal_hooves')
+
+def validate(verdict):
+    if verdict.get('verdict') not in {'PASS_QUALIFIED','HOLD','REJECT'}:raise Blocked('Native review verdict missing')
+    if not isinstance(verdict.get('observations'),str) or not verdict['observations'].strip():raise Blocked('Native review observations required')
+    chains=verdict.get('leg_chains') or {}
+    if set(chains)!={'left','right'}:raise Blocked('Separate left/right native joint tracing required')
+    critical=[]
+    for side,parts in chains.items():
+        if set(parts)!=set(PARTS):raise Blocked('Complete hip/knee/calf/ankle/foot trace required')
+        for part,row in parts.items():
+            if row.get('state') not in CHAIN_STATES or type(row.get('visible')) is not bool or not row.get('evidence'):raise Blocked('Each joint needs visible/occlusion evidence')
+            if row['state']=='contradictory' or (row['visible'] and row['state'] in {'unknown','not_visible','naturally_occluded'}):critical.append(side+':'+part)
+            if row['state']=='connected' and row['visible'] is not True:raise Blocked('Invisible joint cannot be certified connected')
+    checks=verdict.get('checks') or {}
+    if set(checks)!=set(CHECKS):raise Blocked('Native head/skin/hands/proportion/animal checks required')
+    for name,row in checks.items():
+        if row.get('state') not in {'clear','naturally_occluded','not_applicable','uncertain','contradictory'} or not row.get('evidence'):raise Blocked('Native check evidence missing')
+        if row['state'] in {'uncertain','contradictory'}:critical.append(name)
+    if checks['whole_head']['state']!='clear':critical.append('whole_head_not_clear')
+    if verdict.get('perfect_anatomy_claimed') is not False:raise Blocked('No perfect anatomy claim permitted')
+    if critical and verdict['verdict']=='PASS_QUALIFIED':raise Blocked('Positive native review contradicts unresolved visible joints/checks: '+','.join(critical))
+    if verdict['verdict']!='PASS_QUALIFIED':raise Blocked('Native anatomy operator review required: '+verdict['verdict'])
+    return {'qualified':True,'critical_unresolved':False,'occluded_joints_certified':False}
+
+def _files(root,image):
+    selected={x['image'] for x in read(root/'mission.json')['scenes']}
+    if image not in selected:raise Blocked('Only currently selected source-native image may be reviewed')
+    source=artifact(root,image);sha=digest(source)
+    base=root/'qa/native-image-review'/sha
+    return source,sha,base
+
+def review(root,payload,*,provider=None):
+    root=Path(root);image=payload['image'];source,sha,base=_files(root,image)
+    if payload.get('image_sha256',sha)!=sha:raise Blocked('Requested native source hash changed')
+    receipt=base.with_suffix('.review.json');response=base.with_suffix('.response.json');checkpoint=base.with_suffix('.provider.json');intent=base.with_suffix('.intent.json')
+    if receipt.exists():
+        saved=read(receipt)
+        if saved['source_sha256']!=sha:raise Blocked('Native review stale')
+        validate(saved['verdict']);return saved
+    begin='BEGIN_SHLOKA_NATIVE_REVIEW_JSON';end='END_SHLOKA_NATIVE_REVIEW_JSON'
+    prompt=('Inspect this EXACT attached FULL NATIVE image, not a contact sheet. Trace each visible hip→knee→calf→ankle→foot separately; two visible feet alone is NOT approval. Check impossible foot placement, disconnected legs, proportions, extra fingers, deity skin incl innerpalms/feet, complete hair/crescent/ears, humans and animals. Bovine hooves must not be human toes. Natural cloth/body occlusion is NOT missing leg; do not certify invisible joints. If a critical visible connection is uncertain HOLD, contradiction REJECT. No perfect anatomy claim. Return JSON between '+begin+' and '+end+' schema {verdict:"PASS_QUALIFIED|HOLD|REJECT",observations:"specific source observations",perfect_anatomy_claimed:false,leg_chains:{left:{hip_to_knee:{visible:true,state:"connected|naturally_occluded|not_visible|contradictory|unknown",evidence:"specific"},knee_to_calf:{...},calf_to_ankle:{...},ankle_to_foot:{...}},right:{same four fields}},checks:{hands_digits:{state:"clear|naturally_occluded|not_applicable|uncertain|contradictory",evidence:"specific"},body_proportions:{...},skin_consistency:{...},whole_head:{...},animal_hooves:{...}}}. Ground all observations in actual attachment. SourceSHA '+sha)
+    steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_native_anatomy','url':'https://chatgpt.com/'}},{'action':'upload_image_to_chatgpt','args':{'path':str(source),'as':'full_native_attached'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':240000,'as':'native_review'}}]
+    if response.exists():record=read(response)
+    else:
+        _ready(Path('E:/ONE-Suite/data/cdp_session_status.json'))
+        if intent.exists() and not checkpoint.exists():raise DraftStopped('Native review dispatch ambiguous; reconcile intent, no duplicate review')
+        if checkpoint.exists() and read(checkpoint).get('terminal_status'):raise DraftStopped('Native review terminal; no automatic repeat')
+        intent.parent.mkdir(parents=True,exist_ok=True)
+        if not intent.exists():
+            try:
+                with intent.open('x',encoding='utf-8') as f:f.write('{"source_sha256":"'+sha+'","automatic_retry":false}')
+            except FileExistsError:raise DraftPending('Native review owned by another actor',checkpoint)
+        if provider is None:
+            from openjarvis.one_agents.planexium_adapters import LaoDraft
+            from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
+            provider=LaoDraft(LaoOrchestratorTool(),'446427d7-5722-4d59-a487-8de321325cbc',(Path('E:/ONE-Suite/lao-robot/worker'),))
+        try:result,job=provider.run('SHLOKA - native anatomy '+sha[:16],steps,{},checkpoint,timeout=45)
+        except TimeoutError as e:raise DraftPending('Native anatomy WAITING same checkpoint; no duplicate review',checkpoint) from e
+        except Exception as e:raise DraftStopped('Native anatomy provider stopped/ambiguous; no automatic retry') from e
+        raw=str(result.get('native_review') or '');write(base.with_suffix('.raw.json'),{'job_id':job,'raw_response':raw,'source_sha256':sha})
+        from openjarvis.one_agents.planexium_adapters import _marked_json
+        try:verdict=_marked_json(raw,begin,end)
+        except Exception as e:raise DraftStopped('Malformed native review archived; no new request') from e
+        record={'job_id':job,'source_sha256':sha,'verdict':verdict};write(response,record)
+    if digest(source)!=sha or record['source_sha256']!=sha:raise Blocked('Native source changed during review')
+    audit=validate(record['verdict'])
+    result={'status':'MODEL_NATIVE_REVIEW_PASS_QUALIFIED','image':image,'source_sha256':sha,'verdict':record['verdict'],'audit':audit,'provider_job_id':record['job_id'],'response_sha256':digest(response),'reviewer':'Dedicated Shloka ChatGPT model full-native review','human_owner_approval_claimed':False,'scope':'Full-native model assessment, not perfect anatomy or encoded crop certification'}
+    write(receipt,result);return result
+
+def require_all(root):
+    root=Path(root);rows=[]
+    for scene in read(root/'mission.json')['scenes']:
+        source,sha,base=_files(root,scene['image']);p=base.with_suffix('.review.json')
+        if not p.exists():raise Blocked('Missing full-native model anatomy review: '+scene['image'])
+        row=read(p)
+        if row.get('source_sha256')!=sha or row.get('image')!=scene['image'] or row.get('human_owner_approval_claimed') is not False:raise Blocked('Stale or incorrectly attributed native review')
+        response=base.with_suffix('.response.json')
+        if not response.exists() or row.get('response_sha256')!=digest(response):raise Blocked('Native actual response evidence missing/stale')
+        actual=read(response)
+        if actual.get('source_sha256')!=sha or actual.get('verdict')!=row.get('verdict') or actual.get('job_id')!=row.get('provider_job_id'):raise Blocked('Native verdict differs from bound actual provider response')
+        validate(row['verdict']);rows.append({'image':scene['image'],'source_sha256':sha,'review_sha256':digest(p)})
+    if not rows:raise Blocked('Selected native image manifest empty')
+    result={'status':'ALL_SELECTED_NATIVE_MODEL_REVIEWS_QUALIFIED','images':rows,'selected_manifest_sha256':fingerprint(rows),'perfect_anatomy_certified':False}
+    write(root/'qa/native-image-review/selected-manifest.json',result);return result
