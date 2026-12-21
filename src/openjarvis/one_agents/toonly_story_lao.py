@@ -21,14 +21,31 @@ def validate(b):
 
 def prompt(b):
  mode=validate(b)
- return '''Act as preschool Hindi nursery-rhyme story director for ages2-5. Author ORIGINAL simple connected story grounded in the actual supplied words/cues, child viewpoint, clear goal/cause/reaction/payoff and gentle recognizable actions. Avoid abstract difficult moral puzzles. Do not copy CoComelon characters/art. Owner2-3second meaningful visual-development target is not an officialCoComelon rule. Every beat needs purposeful action, gaze/reaction, dimensional prop interaction, motivated camera/dolly/angle or parallax with consistent geography; no random unrelated sets or static bobbing. Use the episode hero named in INPUT. Only for SHORT, that hero leads and no ToonlyMoonly appear; supporting characters only if cue needed. Species-specific movement and safety follow that actual hero and source words; only a fish episode needs its fish to remain in water. For LONG_FORM, ToonlyMoonly V6 support the actual episode story when motivated. Distinct workflows: SHORT exactselected library audio and cue locks first, then story/timedplan; LONG_FORM concept plus simple rhyming Hindi age2-5lyrics and story co-develop, owner approval, SUNO generates two versions one approved download within shared quota, actual approvedaudio locks final timing. Never claim final timedstory before realaudio. No asset production/render/upload/publication. Return one JSON object then ===END=== with schema {title,synopsis_hi,story_hi,goal,cause,reaction,payoff,mode,phase,shots:[{start_ms,end_ms,cue,action,reaction,asset,camera,continuity}],uncertainties}. For SHORT supply20-30beats covering entireselectedduration continuously, simple Hindi story, exact locked cues remainunaltered. Provide new thoughtful story, not merely extra cuts added to oldreedbell. Final ownerstoryreview required before scene/assets/render. INPUT:\n'''+json.dumps(b,ensure_ascii=False)
+ base='''Act as preschool Hindi nursery-rhyme story director for ages2-5. Author ORIGINAL simple connected story grounded in the actual supplied words/cues, child viewpoint, clear goal/cause/reaction/payoff and gentle recognizable actions. Avoid abstract difficult moral puzzles. Do not copy CoComelon characters/art. Owner2-3second meaningful visual-development target is not an officialCoComelon rule. Every beat needs purposeful action, gaze/reaction, dimensional prop interaction, motivated camera/dolly/angle or parallax with consistent geography; no random unrelated sets or static bobbing. Use the episode hero named in INPUT. Only for SHORT, that hero leads and no ToonlyMoonly appear; supporting characters only if cue needed. Species-specific movement and safety follow that actual hero and source words; only a fish episode needs its fish to remain in water. For LONG_FORM, ToonlyMoonly V6 support the actual episode story when motivated. Distinct workflows: SHORT exactselected library audio and cue locks first, then story/timedplan; LONG_FORM concept plus simple rhyming Hindi age2-5lyrics and story co-develop, owner approval, SUNO generates two versions one approved download within shared quota, actual approvedaudio locks final timing. Never claim final timedstory before realaudio. No asset production/render/upload/publication. Use CoComelon-style preschool engagement as a high-level reference only. Narration: mime verbs and follow nouns with gaze. Counting: one distinct gesture per number. Percussion: prepare, contact on accent, settle. Call-response: leave a listening gap. Lullaby: gentle breath and small changes. Bridges: travel along established paths. No random spins, arbitrary set swaps, teleportation, repeated idle dance or static duet. No new lyrics or story changes on final_audio. Return compact JSON only then ===END===. Include title,synopsis_hi,story_hi,goal,cause,reaction,payoff,mode,phase,uncertainties and asset_manifest array. Each asset object has id (short ASCII),kind (hero/character/prop/environment),source (generate_meshy for ALL new visible assets including props and environment kits, reuse_verified_meshy only with verified input records, reuse_approved_v6 only for exact ids toonly and moonly),style,scale,materials,pivot,rig,interactions,meshy_prompt,acceptance (all strings, prompt empty for V6). Cover everything visible. Never invent evidence. No procedural assets. '''
+ if b.get('phase')=='concept_lyrics':
+  return base+' Include original lyrics_hi and preliminary director_cut, no final timestamps. INPUT '+json.dumps(b,ensure_ascii=False)
+ return base+''' Director Cut: return shots as compact ARRAYS in exact order [slot_number,[visible asset ids],goal,anticipation,action,reaction,contact,path,gaze,expression,camera,angle,target,continuity]. All 12 direction fields are short concrete English strings (2-5 words each). Path includes entry/exit or retained position, name movers. Camera motivated by action. Each slot inherits exact lyrics/music and timing by index from slots_ms, no skipped slots. Use the environment id in every shot. No prose outside JSON. INPUT '''+json.dumps(dict(b,slots_ms=slots(b)),ensure_ascii=False)
+
+def slots(b):
+ duration=b['duration_ms']
+ if type(duration)!=int or duration<=0 or not b.get('cues'):raise ValueError('Require measured duration and cues')
+ n=round(duration/2400)
+ if b['mode']=='short':n=max(20,min(30,n))
+ n=max(1,n)
+ points=[round(i*duration/n) for i in range(n+1)]
+ if b.get('phase')=='final_audio':
+  for cue in b['cues']:
+   at=cue[0] if isinstance(cue,list) else cue['clip_ms'][0]
+   i=round(at*n/duration)
+   if 0<i<n and 2000<=at-points[i-1]<=3000 and 2000<=points[i+1]-at<=3000:points[i]=at
+ return [[i+1,x,y] for i,(x,y) in enumerate(zip(points,points[1:]))]
 
 def story(brief,output):
  b=json.loads(Path(brief).read_text(encoding='utf-8-sig'));p=prompt(b)
  out=Path(output);out.mkdir(exist_ok=True,parents=True)
  (out/'input.json').write_text(json.dumps(b,ensure_ascii=False,indent=2),encoding='utf8')
  (out/'prompt.txt').write_text(p,encoding='utf8')
- steps=LOGIN+[{'action':'ask_chatgpt','args':{'prompt':p,'timeout_ms':240000,'settle_ms':4000,'expected_markers':['===END==='],'as':'story'}},{'action':'save_tracker','args':{'filename':'toonly_story','data':[{'output':'{{story}}'}]}}]
+ steps=LOGIN+[{'action':'ask_chatgpt','args':{'prompt':p,'timeout_ms':600000,'settle_ms':4000,'expected_markers':['===END==='],'as':'story'}},{'action':'save_tracker','args':{'filename':'toonly_story','data':[{'output':'{{story}}'}]}}]
  job,status=run_steps('toonly-story-'+b['mode'],steps,max_wait=900,poll=15)
  receipt={'lao_job':job,'status':status,'input_sha256':hashlib.sha256((out/'input.json').read_bytes()).hexdigest(),'backend':'existing_toonly_lao_robot','owner_review_required':True}
  (out/'receipt.json').write_text(json.dumps(receipt,indent=2),encoding='utf8')
@@ -40,17 +57,8 @@ def story(brief,output):
  data=json.loads(body)
  for key in ('synopsis_hi','story_hi','goal','cause','reaction','payoff','shots'):
   if not data.get(key):raise ValueError('LAO story missing '+key)
- if b['mode']=='short':
-  cursor=0
-  if not 20<=len(data['shots'])<=30:raise ValueError('Require20-30purposefulbeats')
-  for shot in data['shots']:
-   span=shot['end_ms']-cursor
-   if shot['start_ms']!=cursor or not 0<span<=3500:raise ValueError('Discontinuous or longshot')
-   if not 2000<=span<=3000 and not shot.get('motivated_hold'):raise ValueError('Off-target duration needs motivated_hold explanation')
-   for key in ('cue','action','reaction','asset','camera','continuity'):
-    if not isinstance(shot.get(key),str) or not shot[key].strip():raise ValueError('Missing story shot '+key)
-   cursor=shot['end_ms']
-  if cursor!=b['duration_ms']:raise ValueError('Storydurationmismatch')
+ from openjarvis.one_agents.toonly_director import deliver
+ deliver(b,data,out,slots(b) if b.get('phase')!='concept_lyrics' else [])
  (out/'story.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
  return out/'story.json'
 if __name__=='__main__':
