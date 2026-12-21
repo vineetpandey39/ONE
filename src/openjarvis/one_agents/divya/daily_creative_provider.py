@@ -38,7 +38,12 @@ def validate_package(value,mission):
     if not isinstance(value.get('visual_consistency_bible'),str) or len(value['visual_consistency_bible'])<80:raise DraftStopped('Identity and native-frame direction required')
     scenes=value.get('scenes')
     if not isinstance(scenes,list) or len(scenes)!=24:raise DraftStopped('Exactly24 native scene briefs required')
-    coverage=set()
+    coverage=set();line_sections={};section_roles={};cursor=0
+    for i,section in enumerate(mission['lyric_sections']):
+        label=section['label'].casefold()
+        section_roles[i]='mukhda' if any(x in label for x in ('मुखड़ा','मुखड़ा','mukhda','chorus')) else 'antara' if any(x in label for x in ('अंतरा','antara','verse')) else 'closing'
+        for j in range(cursor,cursor+len(section['lines'])):line_sections[j]=i
+        cursor+=len(section['lines'])
     for n,s in enumerate(scenes,1):
         if s.get('id')!=f'scene-{n:02d}' or s.get('image')!=f'images-daily-v1/scene-{n:02d}.png':raise DraftStopped('Ordered owned native PNG targets required')
         for key in ('prompt','pose','camera','setting','story_action'):
@@ -46,10 +51,15 @@ def validate_package(value,mission):
         indices=s.get('source_line_indices')
         if not isinstance(indices,list) or not indices or any(type(i)!=int or not 0<=i<len(mission['lyrics']) for i in indices):raise DraftStopped('Scene needs actual authored-line indices')
         coverage.update(indices)
+        expected_sections=sorted({line_sections[i] for i in indices})
+        expected_roles=sorted({section_roles[i] for i in expected_sections})
+        if s.get('lyric_section_ids')!=expected_sections or sorted(s.get('lyric_roles',[]))!=expected_roles or not str(s.get('source_story_relevance','')).strip():raise DraftStopped('Source-story section/role evidence must match actual authored indices')
         if s.get('overlay_group') not in OVERLAYS or not isinstance(s.get('overlay_context'),str):raise DraftStopped('Scene-specific supported devotional overlay direction required')
         if s.get('reference_mode')!=('none' if n==1 else 'canonical'):raise DraftStopped('Identity-only canonical-reference order required')
         if s.get('duration_provisional') is not True or not isinstance(s.get('duration'),(float,int)) or isinstance(s['duration'],bool) or not 1<=s['duration']<=60:raise DraftStopped('Only provisional scene durations accepted')
     if coverage!=set(range(len(mission['lyrics']))):raise DraftStopped('Scene story does not cover every supplied lyric occurrence')
+    for role in ('antara','mukhda'):
+        if sum(role in s['lyric_roles'] for s in scenes)<6:raise DraftStopped('At least6 declared source-story candidates per Antara/Mukhda theme required')
     for key,minimum in [('camera',6),('pose',6),('setting',8),('story_action',18)]:
         if len({s[key].strip().casefold() for s in scenes})<minimum:raise DraftStopped('Insufficient declared scene variety: '+key)
     if len({s['prompt'].strip().casefold() for s in scenes})!=24:raise DraftStopped('Repeated image prompt')
@@ -69,10 +79,12 @@ def run(root,payload=None,*,policy_path=None,provider=None):
     root=Path(root).resolve();payload=payload or {};policy=load_policy(policy_path);m=read(root/'mission.json')
     if (m.get('brand')!='shloka_by_shloka' or m.get('channel_id')!=policy['channel_id'] or m.get('composition_type')!='original_bhajan'
         or root!=Path(policy['output_root']).resolve()/m.get('mission_id','') or m.get('deity') not in CANON):raise DraftStopped('Bound original daily Shloka mission required')
+    if (root/'publishing/package.json').exists() or (root/'edit/unbranded/master.mp4').exists():raise DraftStopped('Sealed production cannot request a fresh creative draft')
     require_review(root,'lyrics',lyrics_binding(m))
     source={'mission_id':m['mission_id'],'deity':m['deity'],'title':m['title'],'lyrics':m['lyrics'],'lyric_sections':m['lyric_sections'],'lyrics_sha256':fingerprint(m['lyrics']),'lyrics_review_sha256':digest(root/'reviews/lyrics.json')}
     binding=fingerprint({'source':source,'version':VERSION})
     folder=root/'runtime/daily-creative-provider';folder.mkdir(parents=True,exist_ok=True)
+    if (folder/'stopped.json').exists():raise DraftStopped('Prior creative dispatch/response stopped; explicit reconciliation required')
     context=folder/'context.json';checkpoint=folder/'provider.json';intent=folder/'intent.json';responsepath=folder/'response.json'
     if context.exists():saved=read(context)
     else:saved={'binding':binding,'source':source,'recent_artifact_history':_history(root)};write(context,saved)
@@ -82,10 +94,10 @@ def run(root,payload=None,*,policy_path=None,provider=None):
       'Exact deity and source_lyrics_sha256 must match SOURCE. Never rewrite the approved lyrics. No miracle/wealth guarantee or invented scripture. Canonical direction: '+CANON[m['deity']]['direction']+
       ' Premium cinematic native16:9 continuous landscapes; complete head/crown, natural generous headroom and coherent limbs. Identity reference fixes deity only, never repeat the reference pose/background. '
       'Create24 distinct scenes following emotional lyric progression; vary actions/camera/setting/scale, not24 seated portraits. Avoid repeated recent episode poses/composition/palette/props. No self-worship or duplicate/ghost deity. '
-      'Schema {deity,source_lyrics_sha256,canonical_anatomy:{arm_count},visual_consistency_bible,scenes:[{id:"scene-01",image:"images-daily-v1/scene-01.png",prompt,pose,camera,setting,story_action,source_line_indices:[0],duration:12,duration_provisional:true,reference_mode:"none for first, canonical for rest",overlay_group:"golden_rays|cloud_drift|water_glints|incense_ribbons|flower_petals|diya_bloom",overlay_context}],'
+      'Schema {deity,source_lyrics_sha256,canonical_anatomy:{arm_count},visual_consistency_bible,scenes:[{id:"scene-01",image:"images-daily-v1/scene-01.png",prompt,pose,camera,setting,story_action,source_line_indices:[0],lyric_section_ids:[0],lyric_roles:["mukhda"],source_story_relevance,duration:12,duration_provisional:true,reference_mode:"none for first, canonical for rest",overlay_group:"golden_rays|cloud_drift|water_glints|incense_ribbons|flower_petals|diya_bloom",overlay_context}],'
       'thumbnail_brief:{art:"images-daily-v1/thumbnail-story.png",title_lines:["shortHindi","shortHindi"],subtitle,hooks:[],composition_family,story_moments:["one coherent emotional story, deity LEFT, huge readable copy RIGHT; real quiet background, no opaque text panel"],semantic_features:{camera,deity_position,story_action,story_prop,copy_zone:"right_center",palette,layout}},'
       'metadata_brief:{keyword,proposed_search_title,description,tags:[],source_classification:"Original Hindi bhajan, not scripture"}}. At least6camera choices,6poses,8settings,18actions; cover every zero-based authored-line occurrence using source_line_indices. '
-      'Thumbnail eachline1–16characters, maximum2lines, large right-side Hindi hook, fresh story-firstcomposition vs recent declaredfeatures. Metadata source-grounded; no fabricated chapter timestamps, Short cuts, image/art SHA or audio approvals. ARES will finalize after measured audio/cuts. SOURCE:'+json.dumps(source,ensure_ascii=False)+' HISTORICAL_METADATA_NOT_NEW_VISUAL_REVIEW:'+json.dumps(saved['recent_artifact_history'],ensure_ascii=False))
+      'Use actual zero-based lyric_section_ids derived from source_line_indices, roles antara/mukhda/closing and concrete source_story_relevance; at least6 distinct scenes genuinely suitable for each Antara/Mukhda theme across bank, preferably each verse. Never invent story relevance to meet counts; later measured geometry/Short eligibility is separate. Thumbnail eachline1–16characters, maximum2lines, large right-side Hindi hook, fresh story-firstcomposition vs recent declaredfeatures. Metadata source-grounded; no fabricated chapter timestamps, Short cuts, image/art SHA or audio approvals. ARES will finalize after measured audio/cuts. SOURCE:'+json.dumps(source,ensure_ascii=False)+' HISTORICAL_METADATA_NOT_NEW_VISUAL_REVIEW:'+json.dumps(saved['recent_artifact_history'],ensure_ascii=False))
     steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_daily_creative','url':'https://chatgpt.com/'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':180000,'as':'daily_creative'}}]
     if responsepath.exists():record=read(responsepath)
     else:
@@ -106,17 +118,80 @@ def run(root,payload=None,*,policy_path=None,provider=None):
             provider=LaoDraft(LaoOrchestratorTool(),'446427d7-5722-4d59-a487-8de321325cbc',(Path('E:/ONE-Suite/lao-robot/worker'),))
         try:result,job=provider.run('SHLOKA - ALANKAAR daily creative '+m['mission_id'],steps,{},checkpoint,timeout=45)
         except TimeoutError as exc:raise DraftPending('Resume exact saved creative checkpoint; no new request',checkpoint) from exc
-        except Exception as exc:raise DraftStopped('Creative provider terminal/ambiguous; preserve checkpoint, no fallback') from exc
+        except Exception as exc:
+            write(folder/'stopped.json',{'reason':'PROVIDER_TERMINAL_OR_AMBIGUOUS','binding':binding,'automatic_retry':False})
+            raise DraftStopped('Creative provider terminal/ambiguous; preserve checkpoint, no fallback') from exc
         raw=str(result.get('daily_creative') or '');write(folder/'raw.json',{'provider_job_id':job,'raw_response':raw,'binding':binding})
         from openjarvis.one_agents.planexium_adapters import _marked_json
         try:value=_marked_json(raw,begin,end)
-        except Exception as exc:raise DraftStopped('Malformed real creative response archived; no regeneration') from exc
+        except Exception as exc:
+            write(folder/'stopped.json',{'reason':'MALFORMED_RESPONSE','binding':binding,'automatic_retry':False})
+            raise DraftStopped('Malformed real creative response archived; no regeneration') from exc
         record={'binding':binding,'provider_job_id':job,'response':value};write(responsepath,record)
     if record.get('binding')!=binding:raise DraftStopped('Creative response source changed')
-    audit=validate_package(record['response'],m)
+    try:audit=validate_package(record['response'],m)
+    except DraftStopped:
+        write(folder/'stopped.json',{'reason':'CREATIVE_SCHEMA_REVIEW_REQUIRED','binding':binding,'automatic_retry':False})
+        raise
     target=root/'review-package/daily-creative-candidate.json'
     candidate={**record['response'],'status':'MODEL_CREATIVE_DRAFT_REVIEW_REQUIRED','provider_provenance':{'session':SESSION,'provider_job_id':record['provider_job_id'],'response_sha256':digest(responsepath),'context_sha256':digest(context),'source_binding_sha256':binding},'required_reviews':['canonical native image anatomy/identity','all native scene frames and human/deity faces/limbs','source-bound face/head ROI and portrait follow','actual audio timing and Short cuts','actual thumbnail/mobile readability and semantic freshness','ARES final measured copy'],'owner_approved':False,'mission_adopted':False}
     if target.exists() and fingerprint(read(target))!=fingerprint(candidate):raise DraftStopped('Existing creative candidate changed; no overwrite')
     write(target,candidate)
     receipt={'status':'CREATIVE_PACKAGE_DRAFT_REVIEW_REQUIRED','candidate_path':str(target),'candidate_sha256':digest(target),'provider_job_id':record['provider_job_id'],'checkpoint':str(checkpoint),'source_binding_sha256':binding,'validation':audit,'images_generated':0,'paid_music_attempts':0,'mission_changed':False,'owner_review_claimed':False}
     write(folder/'receipt.json',receipt);return receipt
+
+def adopt(root,payload):
+    """Adopt authored text only through the agent; actual images remain unreviewed."""
+    root=Path(root).resolve();m=read(root/'mission.json')
+    from .autonomy import load_policy
+    policy=load_policy(None)
+    if m.get('brand')!='shloka_by_shloka' or m.get('channel_id')!=policy['channel_id'] or root!=Path(policy['output_root']).resolve()/m['mission_id']:raise DraftStopped('Creative adoption root/channel mismatch')
+    from .worker import lyrics_binding
+    require_review(root,'lyrics',lyrics_binding(m))
+    target=root/'review-package/daily-creative-candidate.json';c=read(target)
+    if digest(target)!=payload.get('candidate_sha256'):raise DraftStopped('Exact creative candidate hash required')
+    response=root/'runtime/daily-creative-provider/response.json';record=read(response)
+    context=root/'runtime/daily-creative-provider/context.json';saved=read(context)
+    source=saved['source']
+    raw=read(root/'runtime/daily-creative-provider/raw.json')
+    checkpoint=read(root/'runtime/daily-creative-provider/provider.json')
+    from openjarvis.one_agents.planexium_adapters import _marked_json
+    if (raw.get('provider_job_id')!=record.get('provider_job_id') or checkpoint.get('job_id')!=record.get('provider_job_id')
+        or raw.get('binding')!=record.get('binding') or fingerprint(_marked_json(raw['raw_response'],'BEGIN_SHLOKA_DAILY_CREATIVE_JSON','END_SHLOKA_DAILY_CREATIVE_JSON'))!=fingerprint(record['response'])):
+        raise DraftStopped('Creative raw response/provider checkpoint lineage changed')
+    if (c['provider_provenance']['response_sha256']!=digest(response) or c['provider_provenance']['context_sha256']!=digest(context)
+        or record['binding']!=saved['binding'] or source['lyrics_sha256']!=fingerprint(m['lyrics'])
+        or source['lyrics_review_sha256']!=digest(root/'reviews/lyrics.json') or source['deity']!=m['deity']
+        or source['mission_id']!=m['mission_id'] or source['title']!=m['title']
+        or any(c.get(k)!=v for k,v in record['response'].items())):raise DraftStopped('Creative real-response/source lineage changed')
+    validate_package(record['response'],m)
+    receipt=root/'runtime/daily-creative-provider/adoption.json'
+    if receipt.exists():
+        prior=read(receipt)
+        if prior['candidate_sha256']!=digest(target) or prior['scenes_sha256']!=fingerprint(m.get('scenes')):raise DraftStopped('Adopted creative source changed')
+        return prior
+    if (root/'publishing/package.json').exists() or (root/'edit/unbranded/master.mp4').exists() or any(p.is_file() for p in root.glob('images*/**/*.png')):
+        raise DraftStopped('Existing images or sealed production must not be replaced by creative intake')
+    write(root/'runtime/daily-creative-provider/mission-before-adoption.json',m)
+    scenes=[]
+    for n,scene in enumerate(c['scenes']):
+        scene={**scene,'prompt':c['visual_consistency_bible']+' '+scene['prompt'],'image_review_status':'QC_PENDING','duration_provisional':True}
+        if n:scene.update(force_reference_image=True,reference_image=c['scenes'][0]['image'])
+        scenes.append(scene)
+    m.update(scenes=scenes,visual_consistency_bible=c['visual_consistency_bible'],visual_quality_profile=VERSION,canonical_reference_review_required=True,native_image_review_required=True)
+    write(root/'mission.json',m)
+    for name,value in [('thumbnail-brief',c['thumbnail_brief']),('metadata-brief',c['metadata_brief'])]:
+        write(root/f'review-package/{name}.json',{**value,'draft_review_status':'AGENT_TEXT_DRAFT_NOT_IMAGE_REVIEW','creative_candidate_sha256':digest(target)})
+    result={'status':'CREATIVE_TEXT_ADOPTED_CANONICAL_IMAGE_REVIEW_PENDING','candidate_sha256':digest(target),'scenes_sha256':fingerprint(scenes),'source_lyrics_sha256':fingerprint(m['lyrics']),'images_generated':0,'image_approvals_granted':False,'owner_image_review_claimed':False,'native_ROI_and_measured_timing_required':True}
+    write(receipt,result);return result
+
+def require_reference(root,mission):
+    """Call before images limit>1; a textual anatomy promise is never image QC."""
+    if mission.get('visual_quality_profile')!=VERSION:return
+    root=Path(root);image=root/mission['scenes'][0]['image'];path=root/'reviews/daily-canonical-reference.json'
+    review=read(path) if path.exists() else {}
+    checks=('identity_matches_deity','canonical_anatomy','complete_crown_face','consistent_skin','native_frame_reviewed')
+    if (not image.is_file() or review.get('image_sha256')!=digest(image) or not review.get('reviewer')
+        or review.get('review_kind')!='ACTUAL_NATIVE_IMAGE_AGENT_REVIEW' or review.get('approved') is not True
+        or not all(review.get(k) is True for k in checks)):
+        raise DraftStopped('Actual canonical native-image identity/anatomy review required before dependent images')

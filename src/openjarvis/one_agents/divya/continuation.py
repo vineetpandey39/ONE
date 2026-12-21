@@ -73,7 +73,7 @@ def tick(enqueue):
  if policy.get('enabled') is not True:return
  for root in Path(policy['output_root']).glob('shloka-daily-*'):
   resume(root,enqueue)
-  if (root/'mission.json').exists() and read(root/'mission.json').get('native_image_review_required') is True:
+  if (root/'mission.json').exists() and (read(root/'mission.json').get('native_image_review_required') is True or (root/'runtime/production-stage-admissions.json').exists()):
    from .production_continuation import advance
    from openjarvis.one_agents import runtime
    advance(root,enqueue,runtime.get_job)

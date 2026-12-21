@@ -71,6 +71,8 @@ def scripture(root, mission):
 
 def images(root, config, mission, limit=None):
     if limit != 1:
+        from .daily_creative_provider import require_reference as require_daily_reference
+        require_daily_reference(root,mission)
         from .premium_visuals import require_reference
         require_reference(root,mission)
     from .visual_freshness import audit as visual_freshness

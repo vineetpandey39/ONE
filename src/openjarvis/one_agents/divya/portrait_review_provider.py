@@ -77,8 +77,9 @@ def review(root, payload, *, provider=None):
         begin, end = 'BEGIN_SHLOKA_ROI_JSON', 'END_SHLOKA_ROI_JSON'
         prompt = ('Inspect EXACT attached full-native image. Locate the principal devotional deity. '
                   'Return normalized ORIGINAL image coordinates [left,top,right,bottom] for complete head '
-                  'including crown/hair/crescent/ears, not face alone. Include all visible sacred faces/heads '
-                  'in protected_regions. Never infer hidden pixels; uncertain or source-clipped head verdict HOLD. '
+                  'including crown/hair/crescent/ears, not face alone. Include every visible deity, human devotee, '
+                  'child and animal face/head in protected_regions so overlays avoid each of them. '
+                  'Never infer hidden pixels; uncertain or source-clipped principal deity head verdict HOLD. '
                   'Do not provide anatomy approval or human approval. JSON between '+begin+' and '+end+
                   ': {verdict:"OBSERVED|HOLD",head_bounds:[0,0,1,1],protected_regions:[[0,0,1,1]],'
                   'complete_head_observed:true,evidence:"actual observed location and boundaries"}. '

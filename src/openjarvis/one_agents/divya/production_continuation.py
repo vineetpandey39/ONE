@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -63,6 +63,10 @@ def automatic(root,enqueue,get_job):
  except (Blocked,FileNotFoundError):return pause('WAITING_SOURCE_BOUND_OWNER_LYRICS_APPROVAL')
  action=None;extra={}
  if not (root/'review-package/suno-request.json').exists():action='music_plan'
+ elif not m.get('scenes'):
+  candidate=root/'review-package/daily-creative-candidate.json'
+  action='adopt_daily_creative_package' if candidate.exists() else 'daily_creative_package'
+  if candidate.exists():extra={'candidate_sha256':digest(candidate)}
  elif (root/'runtime/suno-downloads.json').exists() and not (root/'qa/suno-versions/summary.json').exists():action='music_versions_audit'
  elif not (root/'audio/master.wav').exists():
   create=root/'runtime/suno-create-request.json'
@@ -78,19 +82,39 @@ def automatic(root,enqueue,get_job):
    action='music_browser_generate' if form.exists() and read(form).get('request_sha256')==fingerprint(request(m)) else 'music_browser_prepare'
 
  else:
+  missing=[scene for scene in m.get('scenes',[]) if not (root/scene['image']).exists()]
+  first=m['scenes'][0] if m.get('scenes') else None
+  if first and not (root/first['image']).exists():return queue_automatic(root,m,state,statepath,'images',{'limit':1},enqueue,get_job)
   for scene in m.get('scenes',[]):
    source=root/scene['image']
    if source.exists():
     from .native_image_review import _files
     _,_,base=_files(root,scene['image'])
     if not base.with_suffix('.review.json').exists():action='native_image_review';extra={'image':scene['image'],'image_sha256':digest(source)};break
+  if not action and missing:
+   from .premium_visuals import require_reference
+   try:
+    require_reference(root,m)
+    from .daily_creative_provider import require_reference as require_daily_reference
+    require_daily_reference(root,m)
+   except (Blocked,FileNotFoundError):return pause('WAITING_ACTUAL_CANONICAL_PREMIUM_REFERENCE_REVIEW')
+   return queue_automatic(root,m,state,statepath,'images',{'limit':[i+1 for i,x in enumerate(m['scenes']) if not (root/x['image']).exists()][min(2,len(missing)-1)],'source_bank_fingerprint':fingerprint({x['image']:digest(root/x['image']) for x in m['scenes'] if (root/x['image']).exists()})},enqueue,get_job)
+  if not action and not (root/'reviews/framing-model-adoption.json').exists():
+   from .portrait_review_provider import files
+   for scene in m['scenes']:
+    _,base=files(root,scene['image'])
+    if not base.with_suffix('.response.json').exists():return queue_automatic(root,m,state,statepath,'portrait_framing_review',{'image':scene['image'],'image_sha256':digest(root/scene['image'])},enqueue,get_job)
+   return queue_automatic(root,m,state,statepath,'adopt_model_framing',{},enqueue,get_job)
   if not action:
    if not m.get('scenes'):return pause('WAITING_FRESH_REVIEWED_VISUAL_STORYBOARD')
    if not (root/'qa/music-timing-review.json').exists() or read(root/'qa/music-timing-review.json').get('automatic_render_allowed') is not True:
     if (root/'audio/local-transcript.json').exists() and not (root/'qa/caption-timing-candidate.json').exists():action='sequential_timing_candidate'
     else:return pause('WAITING_SEQUENTIAL_MEASURED_TIMING_REVIEW')
    if action:return queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job)
-   if not (root/'edit/v2/vocals-first-plan.json').exists():return pause('WAITING_REVIEWED_COMPLETE_SECTION_CUT_AND_FRAMING_RECIPE')
+   if not (root/'edit/v2/caption-cues.json').exists() or not (root/'edit/v2/beat-map.json').exists():return queue_automatic(root,m,state,statepath,'prepare_production_review',{'long_only':True},enqueue,get_job)
+   if not (root/'qa/word-marker-consumer-admission.json').exists():return queue_automatic(root,m,state,statepath,'word_marker_prepare',{},enqueue,get_job)
+   if not (root/'edit/v2/vocals-first-plan.json').exists():return queue_automatic(root,m,state,statepath,'shorts_plan',{},enqueue,get_job)
+   if not (root/'qa/moving-storyboard-production.json').exists():return queue_automatic(root,m,state,statepath,'moving_storyboard',{},enqueue,get_job)
    if not (root/'edit/unbranded/qa.json').exists():return pause('WAITING_SOURCE_BOUND_RENDER_PROOF_ADMISSION')
    if not (root/'publishing/seo.json').exists():
     try:
