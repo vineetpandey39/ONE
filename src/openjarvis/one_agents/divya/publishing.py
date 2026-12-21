@@ -1,5 +1,5 @@
 """Channel-bound reuse of the existing authorized uploader client."""
-import importlib.util,json
+import importlib.util,json,os
 from pathlib import Path
 from .core import read,write,digest,fingerprint,selected_music,require_review,Blocked
 from .floor12 import CHANNEL
@@ -29,6 +29,8 @@ def require_subscribe_cta(master):
             'master_sha256':report['master_sha256']}
 
 def client(root):
+    # Disable optional host key-log pipes only; retain secure TLS verification.
+    os.environ.pop("SSLKEYLOGFILE", None)
     config=read(root/'config.json')
     if config.get('channel_id')!=CHANNEL:
         raise Blocked('Publisher configuration is not bound to Shloka channel')
