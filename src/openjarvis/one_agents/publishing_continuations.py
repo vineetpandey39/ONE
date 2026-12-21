@@ -9,18 +9,27 @@ from pathlib import Path
 
 def resume_failed_kdp_poll(job_id: str, *, business_date: str):
     """Reserve the exact failed Bookshelf observation for a fresh worker."""
+    return _reserve_failed_kdp(job_id, business_date=business_date, phase="poll")
+
+
+def resume_failed_kdp_prepare(job_id: str, *, business_date: str):
+    """Retry an explicitly repaired packet that failed before browser access."""
+    return _reserve_failed_kdp(job_id, business_date=business_date, phase="prepare")
+
+
+def _reserve_failed_kdp(job_id: str, *, business_date: str, phase: str):
     from datetime import timedelta
 
     from openjarvis.one_agents import helios_repair_coordination, runtime
-    from openjarvis.tools.kdp_browser_publisher import load_submitted_packet
+    from openjarvis.tools.kdp_browser_publisher import load_submitted_packet, validate_packet
 
     ist = timezone(timedelta(hours=5, minutes=30))
     previous = runtime.get_job(job_id)
     if not previous or previous["agent_id"] != "imprimatur" or previous["status"] != "failed":
         raise ValueError("Expected a failed IMPRIMATUR job")
     payload = json.loads(previous["task"])
-    if payload.get("phase") != "poll":
-        raise ValueError("Only a failed KDP Bookshelf poll can be resumed here")
+    if payload.get("phase") != phase:
+        raise ValueError(f"Expected a failed KDP {phase} job")
     with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
         if (
             datetime.now(ist).date().isoformat() != business_date
@@ -30,8 +39,21 @@ def resume_failed_kdp_poll(job_id: str, *, business_date: str):
             raise ValueError("KDP poll recovery requires a current-day IST obligation")
         if runtime.get_job(job_id)["status"] != "failed":
             raise ValueError("Failed KDP poll changed during recovery")
-        load_submitted_packet(payload["run_dir"], approval_id=payload["approval_id"],
-                              scribe_job_id=payload["scribe_job_id"])
+        root = Path(payload["run_dir"]).resolve()
+        if phase == "poll":
+            load_submitted_packet(root, approval_id=payload["approval_id"],
+                                  scribe_job_id=payload["scribe_job_id"])
+        else:
+            if not previous["error"].startswith("KDP manuscript formatting QC failed:"):
+                raise ValueError("Prepare recovery requires a pre-browser manuscript QC failure")
+            if (root / "kdp_publish_state.json").exists():
+                raise ValueError("Existing KDP checkpoint requires reconciliation before preparation")
+            source = runtime.get_job(payload["scribe_job_id"])
+            if not source or source["agent_id"] != "scribe" or source["status"] != "awaiting_upload":
+                raise ValueError("SCRIBE must be awaiting upload")
+            if Path(json.loads(source["result"])["run_dir"]).resolve() != root:
+                raise ValueError("SCRIBE output directory does not match preparation")
+            validate_packet(root)
         with runtime._connect() as db:
             rows = db.execute(
                 "SELECT id, task FROM jobs WHERE agent_id='imprimatur' AND "
@@ -48,7 +70,7 @@ def resume_failed_kdp_poll(job_id: str, *, business_date: str):
                 raise ValueError(f"Reconcile existing KDP job {row['id']} before recovery")
         return runtime.enqueue_job(
             "imprimatur", previous["task"], mode=previous["mode"], tier=previous["tier"],
-            dedupe_key=f"kdp-poll-recovery:{job_id}", reserved=True,
+            dedupe_key=f"kdp-{phase}-recovery:{job_id}", reserved=True,
         )
 
 
