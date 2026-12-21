@@ -724,6 +724,44 @@ def _choose_categories(page: Any, packet: "SubmissionPacket") -> list[str]:
     button.click()
     page.wait_for_timeout(4000)
 
+    if re.search(r"\bWindows Server\b", packet.title, re.I):
+        # A linked print edition inherits the eBook's categories. The observed
+        # Windows Server draft inherited all three AI categories, disabling
+        # every other checkbox. Clear those selections inside the dialog,
+        # then use the actual Operating Systems > Windows leaf.
+        boxes = page.locator("input[type=checkbox]")
+        for index in range(boxes.count()):
+            box = boxes.nth(index)
+            if not box.is_visible() or not box.is_checked():
+                continue
+            name = " ".join((box.evaluate(
+                "e => (e.closest('label')||{}).innerText || ''") or "").split())
+            if name and not _is_book_attribute(name):
+                if not box.is_enabled():
+                    raise RuntimeError("Inherited KDP category cannot be cleared")
+                box.uncheck(force=True, timeout=5000)
+        for level, label in enumerate(("Computers & Technology", "Operating Systems", "Windows")):
+            handle = page.evaluate(
+                "level => { const s = Array.from(document.querySelectorAll('select')).find(x => {"
+                " try { return JSON.parse(x.value).level === level; } catch { return false; }"
+                " }); return s ? s.name : ''; }", level)
+            if not handle:
+                raise RuntimeError(f"KDP did not expose Windows Server category level {level}")
+            control = page.locator(f"select[name='{handle}']")
+            if label not in control.locator("option").all_text_contents():
+                raise RuntimeError(f"KDP did not offer the Windows Server category branch {label}")
+            control.select_option(label=str(label))
+            page.wait_for_timeout(2500)
+        leaf = page.get_by_role("checkbox", name="Windows Server", exact=True)
+        if leaf.count() != 1 or not leaf.is_enabled():
+            raise RuntimeError("KDP did not expose the Windows Server category")
+        leaf.check(force=True, timeout=5000)
+        if not leaf.is_checked():
+            raise RuntimeError("KDP did not retain the Windows Server category")
+        _click(page, (r"Save categories",))
+        page.wait_for_timeout(4000)
+        return ["Windows Server"]
+
     for label in _kdp_category_path(packet.categories):
         handle = page.evaluate(
             "() => { const s = Array.from(document.querySelectorAll('select'))"
@@ -763,7 +801,7 @@ def _choose_categories(page: Any, packet: "SubmissionPacket") -> list[str]:
     boxes = page.locator("input[type=checkbox]")
     for index in range(boxes.count()):
         box = boxes.nth(index)
-        if not box.is_visible() or box.is_checked():
+        if not box.is_visible() or box.is_checked() or not box.is_enabled():
             continue
         name = " ".join((box.evaluate(
             "e => (e.closest('label')||{}).innerText || ''") or "").split())
@@ -775,6 +813,8 @@ def _choose_categories(page: Any, packet: "SubmissionPacket") -> list[str]:
     for index, name in _rank_leaves(leaves, packet):
         if len(picked) >= 3:
             break
+        if not boxes.nth(index).is_enabled():
+            continue
         boxes.nth(index).check(force=True)
         picked.append(name)
         page.wait_for_timeout(500)

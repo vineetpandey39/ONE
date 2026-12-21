@@ -17,8 +17,8 @@ def resume_failed_kdp_prepare(job_id: str, *, business_date: str):
     return _reserve_failed_kdp(job_id, business_date=business_date, phase="prepare")
 
 
-def resume_failed_print_launch(job_id: str, *, business_date: str):
-    """Reserve a verified print child whose browser never opened."""
+def resume_failed_print_launch(job_id: str, *, business_date: str, original_job_id: str = ""):
+    """Reserve a verified print child that failed before saving details."""
     from datetime import timedelta
     from openjarvis.one_agents import helios_repair_coordination, runtime
     from openjarvis.tools.kdp_browser_publisher import validate_packet
@@ -28,9 +28,12 @@ def resume_failed_print_launch(job_id: str, *, business_date: str):
     if not previous or previous["agent_id"] != "imprimatur" or previous["status"] != "failed":
         raise ValueError("Expected failed IMPRIMATUR print child")
     task = json.loads(previous["task"])
+    category_failure = ("Locator.check: Clicking the checkbox did not change its state" in previous["error"]
+                        and "_choose_categories" in previous["error"] and bool(original_job_id))
     if (task.get("phase") != "print" or task.get("format") != "paperback"
-            or not previous["error"].startswith("BrowserType.launch_persistent_context:")):
-        raise ValueError("Only a pre-browser paperback launch failure can use this recovery")
+            or not (previous["error"].startswith("BrowserType.launch_persistent_context:") or category_failure)):
+        raise ValueError("Only a pre-save paperback launch or category failure can use this recovery")
+    anchor = original_job_id or job_id
     ist = timezone(timedelta(hours=5, minutes=30))
     if (datetime.now(ist).date().isoformat() != business_date
             or datetime.fromisoformat(previous["created_at"]).astimezone(ist).date().isoformat() != business_date):
@@ -44,6 +47,12 @@ def resume_failed_print_launch(job_id: str, *, business_date: str):
         if (state.get("checksums") != packet.checksums or state.get("asin") != task["ebook_asin"]
                 or state.get("scribe_job_id") != task["scribe_job_id"]):
             raise ValueError("Print child does not match the submitted book")
+        if category_failure and not (
+            state.get("stage") == "BLOCKED"
+            and str(state.get("url", "")).startswith("https://kdp.amazon.com/en_US/title-setup/paperback/new/details?")
+            and not (state.get("print_drafts") or {}).get("paperback")
+        ):
+            raise ValueError("Existing paperback details require reconciliation")
         checkpoint = json.loads((root / "paperback/print_checkpoint.json").read_text(encoding="utf-8"))
         preflight = json.loads((root / "paperback/preflight.json").read_text(encoding="utf-8"))
         outputs = {str(Path(task[key]).resolve()): digest(task[key]) for key in ("interior_path", "cover_path")}
@@ -52,20 +61,26 @@ def resume_failed_print_launch(job_id: str, *, business_date: str):
             raise ValueError("Print checkpoint or preflight changed")
         with runtime._connect() as db:
             rows = db.execute("SELECT id,status,task,result FROM jobs WHERE agent_id='imprimatur'").fetchall()
+            if category_failure:
+                linked = db.execute("SELECT job_id FROM handoff_keys WHERE key=?",
+                                    (f"kdp-print-launch-recovery:{anchor}",)).fetchone()
+                original = runtime.get_job(anchor)
+                if not linked or linked["job_id"] != job_id or not original or original["task"] != previous["task"]:
+                    raise ValueError("Category retry is not linked to the original print child")
         parent_found = False
         for row in rows:
             if row["status"] in {"running", "reserved", "queued", "awaiting_login"}:
                 raise ValueError(f"IMPRIMATUR already has active job {row['id']}")
             if row["status"] == "completed":
                 result = json.loads(row["result"] or "{}")
-                if any(child.get("job_id") == job_id and child.get("format") == "paperback"
+                if any(child.get("job_id") == anchor and child.get("format") == "paperback"
                        for child in (result.get("print_formats") or {}).get("queued", [])):
                     parent_found = True
         if not parent_found:
             raise ValueError("Print child has no completed packet parent")
         return runtime.enqueue_job("imprimatur", previous["task"], mode=previous["mode"],
                                    tier=previous["tier"], reserved=True,
-                                   dedupe_key=f"kdp-print-launch-recovery:{job_id}")
+                                   dedupe_key=f"kdp-print-launch-recovery:{anchor}")
 
 
 def _reserve_failed_kdp(job_id: str, *, business_date: str, phase: str):
