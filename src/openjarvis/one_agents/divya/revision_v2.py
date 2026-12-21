@@ -413,9 +413,10 @@ def short_audio_filters(duration,last_release,first_vocal=.04):
     lead=max(0.,float(first_vocal))
     if lead>0:filters.append(f'afade=t=in:d={min(.04,lead)}')
     tail=max(0.,duration-last_release)
-    fade=min(.65,tail) if tail>.01 else .006
-    filters.append(f'afade=t=out:st={max(0,duration-fade)}:d={fade}')
-    return ','.join(filters)
+    if tail>0:
+        fade=min(.65,tail)
+        filters.append(f'afade=t=out:st={max(last_release,duration-fade)}:d={fade}')
+    return ','.join(filters) or 'anull'
 
 def encode_frames(target,width,height,frames,seconds,log):
     cmd=['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{width}x{height}','-r','30','-i','-','-an','-t',f'{seconds:.6f}',*_encoder_args(),'-pix_fmt','yuv420p','-movflags','+faststart',str(target)]

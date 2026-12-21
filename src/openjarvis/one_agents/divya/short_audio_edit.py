@@ -62,6 +62,7 @@ def episode_recipe(root,name,indices,tempo):
             raise Blocked('Dec21 candidate review source/cue binding changed')
         recipe=next((v for v in r.get('recipes',[]) if v.get('name')==name),None)
         allowed={('antara3-candidate-v2',(20,21,22,23),1.19):('dec21-antara3-listening-candidate',(140.27125,162.32)),
+                 ('antara3-candidate-v3',(20,21,22,23),1.19):('dec21-antara3-listening-candidate',(140.42,162.32)),
                  ('mukhda1-candidate-v2',(0,1,2,3),1.30):('dec21-mukhda1-listening-candidate',(13.1575,36.62))}
         choice=allowed.get((name,tuple(indices),tempo))
         if not recipe or not choice or recipe.get('indices')!=indices or recipe.get('tempo')!=tempo or recipe.get('scope')!=choice[0]:
