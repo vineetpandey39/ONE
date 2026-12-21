@@ -274,6 +274,15 @@ def write_state(packet: SubmissionPacket, stage: str, **extra: Any) -> dict[str,
         "scribe_job_id", "approval_id", "poll_attempt", "next_check_seconds", "submitted_at",
         "asin", "format_repair"
     ) if key in previous and previous.get("checksums") == packet.checksums}
+    if previous.get("checksums") == packet.checksums:
+        drafts = dict(previous.get("print_drafts") or {})
+        for entry in (previous, extra):
+            url = str(entry.get("draft_url") or "")
+            for fmt in ("paperback", "hardcover"):
+                if f"https://kdp.amazon.com/en_US/print-setup/{fmt}/" in url:
+                    drafts[fmt] = url
+        if drafts:
+            carry["print_drafts"] = drafts
     state = {
         "schema_version": 1, "stage": stage, "updated_at": _now(),
         "title": packet.title, "checksums": packet.checksums,
@@ -1868,7 +1877,9 @@ def existing_print_draft(packet: SubmissionPacket, fmt: str) -> str:
     if prior.get("checksums") != packet.checksums:
         return ""               # the book changed; its old draft is not this one
     url = str(prior.get("draft_url") or "")
-    return url if f"/{fmt}/" in url else ""
+    if f"/{fmt}/" in url:
+        return url
+    return str((prior.get("print_drafts") or {}).get(fmt) or "")
 
 
 def finish_print_draft(packet: SubmissionPacket, fmt: str, draft_url: str, *,

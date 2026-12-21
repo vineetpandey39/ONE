@@ -812,6 +812,13 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         # when more than one worker process is polling the queue.
         from openjarvis.one_agents.youtube_admission import predicate
         planexium_available = '(' + predicate(AGENTS) + ')'
+        # Print editions share one persistent KDP profile and one book state.
+        # Parallel paperback/hardcover claims can close each other's browser.
+        planexium_available += (
+            " AND (jobs.agent_id != 'imprimatur' OR NOT EXISTS ("
+            "SELECT 1 FROM jobs kdp_active WHERE kdp_active.agent_id='imprimatur' "
+            "AND kdp_active.status='running'))"
+        )
         row = (db.execute(
                    "SELECT * FROM jobs WHERE status IN ('queued','reserved') AND id = ? AND "
                    + planexium_available, (job_id,)).fetchone()

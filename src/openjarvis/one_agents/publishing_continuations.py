@@ -17,6 +17,57 @@ def resume_failed_kdp_prepare(job_id: str, *, business_date: str):
     return _reserve_failed_kdp(job_id, business_date=business_date, phase="prepare")
 
 
+def resume_failed_print_launch(job_id: str, *, business_date: str):
+    """Reserve a verified print child whose browser never opened."""
+    from datetime import timedelta
+    from openjarvis.one_agents import helios_repair_coordination, runtime
+    from openjarvis.tools.kdp_browser_publisher import validate_packet
+    from openjarvis.tools.kdp_print_checkpoint import digest
+
+    previous = runtime.get_job(job_id)
+    if not previous or previous["agent_id"] != "imprimatur" or previous["status"] != "failed":
+        raise ValueError("Expected failed IMPRIMATUR print child")
+    task = json.loads(previous["task"])
+    if (task.get("phase") != "print" or task.get("format") != "paperback"
+            or not previous["error"].startswith("BrowserType.launch_persistent_context:")):
+        raise ValueError("Only a pre-browser paperback launch failure can use this recovery")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    if (datetime.now(ist).date().isoformat() != business_date
+            or datetime.fromisoformat(previous["created_at"]).astimezone(ist).date().isoformat() != business_date):
+        raise ValueError("Print recovery requires a current-day IST obligation")
+    with helios_repair_coordination.external_repair_guard(runtime._connect, previous):
+        if runtime.get_job(job_id)["status"] != "failed":
+            raise ValueError("Print child changed during recovery")
+        root = Path(task["run_dir"]).resolve()
+        packet = validate_packet(root)
+        state = json.loads((root / "kdp_publish_state.json").read_text(encoding="utf-8"))
+        if (state.get("checksums") != packet.checksums or state.get("asin") != task["ebook_asin"]
+                or state.get("scribe_job_id") != task["scribe_job_id"]):
+            raise ValueError("Print child does not match the submitted book")
+        checkpoint = json.loads((root / "paperback/print_checkpoint.json").read_text(encoding="utf-8"))
+        preflight = json.loads((root / "paperback/preflight.json").read_text(encoding="utf-8"))
+        outputs = {str(Path(task[key]).resolve()): digest(task[key]) for key in ("interior_path", "cover_path")}
+        if (checkpoint["outputs"] != outputs or any(digest(path) != sha for path, sha in checkpoint["inputs"].items())
+                or preflight["ready"] is not True or preflight["errors"]):
+            raise ValueError("Print checkpoint or preflight changed")
+        with runtime._connect() as db:
+            rows = db.execute("SELECT id,status,task,result FROM jobs WHERE agent_id='imprimatur'").fetchall()
+        parent_found = False
+        for row in rows:
+            if row["status"] in {"running", "reserved", "queued", "awaiting_login"}:
+                raise ValueError(f"IMPRIMATUR already has active job {row['id']}")
+            if row["status"] == "completed":
+                result = json.loads(row["result"] or "{}")
+                if any(child.get("job_id") == job_id and child.get("format") == "paperback"
+                       for child in (result.get("print_formats") or {}).get("queued", [])):
+                    parent_found = True
+        if not parent_found:
+            raise ValueError("Print child has no completed packet parent")
+        return runtime.enqueue_job("imprimatur", previous["task"], mode=previous["mode"],
+                                   tier=previous["tier"], reserved=True,
+                                   dedupe_key=f"kdp-print-launch-recovery:{job_id}")
+
+
 def _reserve_failed_kdp(job_id: str, *, business_date: str, phase: str):
     from datetime import timedelta
 
