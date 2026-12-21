@@ -125,13 +125,19 @@ def automatic(root,enqueue,get_job):
    if not (root/'qa/encoded-long-audio-source-binding.json').exists():return queue_automatic(root,m,state,statepath,'audit_long_encoded_audio',{},enqueue,get_job)
    if not (root/'reviews/long-final-encoded-model.json').exists():return queue_automatic(root,m,state,statepath,'review_long_encoded',{},enqueue,get_job)
    if not (root/'reviews/shorts-final-encoded-technical.json').exists():return queue_automatic(root,m,state,statepath,'review_shorts_encoded',{},enqueue,get_job)
-   if not (root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg').exists():return pause('WAITING_ACTUAL_THUMBNAIL_GENERATION_COMPOSITION_AND_QC')
+   thumb=read(root/'review-package/thumbnail-brief.json');art=root/thumb['art']
+   if not thumb.get('semantic_features_evidence'):return queue_automatic(root,m,state,statepath,'review_thumbnail_brief',{},enqueue,get_job)
+   if not art.exists():return queue_automatic(root,m,state,statepath,'thumbnail_art',{},enqueue,get_job)
+   if thumb['semantic_features_evidence'].get('visual_review_approved') is not True:return queue_automatic(root,m,state,statepath,'review_thumbnail_art',{},enqueue,get_job)
+   if not (root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg').exists():return queue_automatic(root,m,state,statepath,'thumbnails',{},enqueue,get_job)
+   if not (root/'reviews/thumbnail-creative-qc.json').exists():return queue_automatic(root,m,state,statepath,'review_thumbnail_encoded',{},enqueue,get_job)
+
    if not (root/'qa/v4-short-covers.json').exists():return queue_automatic(root,m,state,statepath,'model_encoded_covers',{},enqueue,get_job)
 
    if not (root/'publishing/seo.json').exists():
     try:
      from .packaging import _reviewed_copy
-     if _reviewed_copy(root,m,read(root/'review-package/metadata-brief.json')) is None:return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
+     if _reviewed_copy(root,m,read(root/'edit/v2/editorial-profile.json')) is None:return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
     except (Blocked,FileNotFoundError,KeyError):return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
     action='metadata'
    elif not (root/'publishing/package.json').exists():action='assemble'
@@ -161,7 +167,7 @@ def render_inputs(root):
  from .continuation import bindings
  values=bindings(root)
  for key in ('edit/unbranded/short-01-v2.mp4','edit/unbranded/short-02-v2.mp4'):values.pop(key,None)
- for key in ('edit/v2/word-marker-atlas.json','reviews/portrait-framing.json','review-package/metadata-brief.json'):
+ for key in ('edit/v2/word-marker-atlas.json','reviews/portrait-framing.json','edit/v2/editorial-profile.json'):
   if (root/key).exists():values[key]=digest(root/key)
  return values
 
@@ -179,3 +185,34 @@ def model_covers(root,payload=None):
   specs.append({'path':str(p.relative_to(root)),'sha256':digest(p)})
  from .short_v4_package import covers
  return covers(root,{'owner_style_approved':True,'style_authorization_basis':'Existing standing enrolled owner strategy, not a fresh owner image approval','protected_long_sha256':digest(root/'edit/unbranded/master.mp4'),'protected_thumbnail_sha256':digest(root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg'),'plan_sha256':digest(root/'edit/v2/vocals-first-plan.json'),'encoded_reviews':specs})
+
+
+def thumbnail_review(root,payload):
+ root=Path(root);phase=payload.get('phase','final');history=root/'qa/thumbnail-semantic-history.json'
+ if not history.exists():
+  snapshots=root/'qa/current-thumbnail-history-sources';snapshots.mkdir(parents=True,exist_ok=True);rows=[]
+  import shutil
+  for previous in sorted(root.parent.glob('shloka-daily-*'),reverse=True):
+   if previous==root:continue
+   receipts=[previous/'publishing'/name for name in ('public-release-long-receipt.json','public-release-receipt.json','manual-public-upload-receipt.json')]
+   published=any(p.exists() and (read(p).get('published') is True or read(p).get('status') in ('PUBLISHED_LONG_PUBLIC','PUBLISHED_PUBLIC')) for p in receipts)
+   if not published:continue
+   pointer=previous/'publishing/current-long-thumbnail.json'
+   source=Path(read(pointer)['thumbnail_path']) if pointer.exists() else previous/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg'
+   if not source.exists():continue
+   if pointer.exists() and digest(source)!=read(pointer)['thumbnail_sha256']:raise Blocked('Current published thumbnail pointer changed')
+   target=snapshots/(previous.name+'-'+digest(source)[:12]+'.jpg')
+   if not target.exists():shutil.copy2(source,target)
+   rows.append({'mission_id':previous.name,'art_path':str(target),'art_sha256':digest(target),'source_path':str(source),'feature_origin':'ACTUAL_CURRENT_SELECTED_ARTIFACT_NOT_VISUAL_REVIEW'})
+   if len(rows)==5:break
+  if len(rows)!=5:raise Blocked('Five current published thumbnail sources required for actual semantic review')
+  write(history,{'recent':rows})
+ from .thumbnail_review_provider import review
+ result=review(root,{**payload,'phase':phase})
+ adapter=Path(result['semantic_brief_path'])
+ if digest(adapter)!=result['semantic_brief_sha256']:raise Blocked('Observed semantic adapter changed')
+ brief=read(adapter);write(root/'review-package/thumbnail-brief.json',brief)
+ manifest=root/'publishing/thumbnails/golden-blue-thumbnail-manifest.json'
+ if manifest.exists() and phase=='final':
+  value=read(manifest);value['creative']=brief;write(manifest,value)
+ return result
