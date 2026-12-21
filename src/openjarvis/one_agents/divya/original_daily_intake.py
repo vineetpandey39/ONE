@@ -21,7 +21,7 @@ def prepare(payload,*,policy_path=None,today=None):
         if existing['draft_sha256']!=digest(draftpath):raise Blocked('Existing mission differs; preserve current run')
         return existing
     m={};sections=draft.get('lyric_sections') or [{'label':s['name'],'lines':s['lines']} for s in draft['sections']]
-    m.update(title=draft['title'],display_title=draft['display_title'],deity=draft['deity'],composition_type='original_bhajan',
+    m.update(title=draft['title'],display_title=draft['display_title'],deity=draft['deity'],composition_type='original_bhajan',word_highlighter_required=True,
         text_origin='Original Hindi devotional lyrics authored by RAAG; not a scripture quotation',scripture_sources=[],preset=draft.get('preset','LAKSHMI_GOLDEN' if draft['deity']=='Lakshmi' else None),vocal_style=draft.get('vocal_style','soft_male'),lyrics=[x for s in sections for x in s['lines']],lyric_sections=sections,
         sections=[{'name':s['label'],'lines':s['lines'],'duration':35} for s in sections],songwriting_review=draft['songwriting_review'],
         songwriting=commission_fields(addressee=draft.get('addressee') or {'Lakshmi':'माँ लक्ष्मी'}[draft['deity']],central_emotion=draft['songwriting']['main_emotion'],main_idea=draft['display_title'],emotional_arc=[x.strip() for x in draft['songwriting']['arc'].split(';')],hook_lines=sections[0]['lines']),
