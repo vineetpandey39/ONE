@@ -27,7 +27,9 @@ def approve_selected(root,payload):
     binding={'audio_sha256':row['sha256'],'lyrics_sha256':fingerprint(m['lyrics'])}
     write(root/'reviews/music-and-pronunciation.json',{'approved':True,'binding_sha256':fingerprint(binding),
         'reviewer':'Owner','authorization_reference':payload['authorization_reference'],
-        'pronunciation_verified':True,'lyrics_match_verified':True,'review_source':'Owner listened to the exact linked recording and accepted flagged words'})
+        'pronunciation_verified':True,'lyrics_match_verified':True,
+        'review_source':'Owner listened to the exact linked recording and approved the performance; source-bound ASR remains diagnostic and does not certify every phoneme',
+        'independent_phonetic_certification':False,'automated_pronunciation_certified':False})
     audit_path=root/'qa/suno-versions'/f"{row['song_id']}-audit.json"
     audit=read(audit_path)
     if audit.get('audio_sha256')!=row['sha256'] or audit.get('lyrics_sha256')!=binding['lyrics_sha256']:
