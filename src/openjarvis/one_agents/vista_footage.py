@@ -20,6 +20,10 @@ class ContextualFootageUnavailable(RuntimeError):
     """One illustrative beat needs same-topic replacement, not a new topic."""
 
 
+class SlotFootageReviewRequired(RuntimeError):
+    """Downloaded footage needs same-topic repair, never whole-topic fallback."""
+
+
 class EssentialFootageUnavailable(RuntimeError):
     """A location-proof beat exhausted grounded provider candidates."""
 
@@ -241,6 +245,8 @@ def review_manifest(spec, root, manifest):
     root = Path(root)
     sample_dir = root / "geography-review"
     sample_dir.mkdir(exist_ok=True)
+    from .vista_camera_slot_repair import repair_camera_styles
+    repair_camera_styles(spec, root, manifest)
     geo.validate(spec, manifest, visual=False)
     for row, requirement in zip(manifest["clips"], geo.requirements(spec)):
         if row.get("visual_geography_review", {}).get("verdict") == "approved":
@@ -286,9 +292,13 @@ def review_manifest(spec, root, manifest):
             "requirement": requirement, "media_sha256": row["sha256"], "samples": samples}
         (root / "footage-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         if verdict.get("verdict") != "approved" or not verdict.get("observations"):
+            # One rewrite of an unspoken camera preference; changed media bindings
+            # receive a new pixel review. Unrelated rows and paid narration stay intact.
+            if repair_camera_styles(spec, root, manifest):
+                return review_manifest(spec, root, manifest)
             failure = (ContextualFootageUnavailable
                        if geo.claim_scope(requirement) == geo.CONTEXTUAL
-                       else EssentialFootageUnavailable)
+                       else SlotFootageReviewRequired)
             raise failure(f"VISTA visual review held slot {row['slot']}: {verdict}")
     geo.validate(spec, manifest)
     return [Path(row["file"]) for row in manifest["clips"]]
