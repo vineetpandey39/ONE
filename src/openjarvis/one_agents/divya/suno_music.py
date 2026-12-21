@@ -66,7 +66,7 @@ def request(mission):
             raise Blocked('TOONLY_SUNO_MODEL_REQUIRED: reviewed v6 or v6.1 only')
         if not re.search(r"children|kids|child|choir",style,re.I) or re.search(r"adult male|male lead|male vocal",style,re.I):
             raise Blocked('TOONLY_KIDS_STYLE_REQUIRED: kids singing throughout; no adult male lead')
-        settings.update(model=model,vocal_gender='Female')
+        settings.update(model=model,vocal_gender='Female',variety='Off' if model=='v6.1' else 'Normal')
     text='\n\n'.join(chunks)
     if len(text)>5000:raise Blocked('Suno Lyrics exceed the current5000character editor limit')
     return {'schema':VERSION,'provider':'Suno','title':mission.get('title','Devotional bhajan'),

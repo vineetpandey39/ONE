@@ -334,7 +334,8 @@ def fill_and_verify(page,payload,account_handle):
         field.fill(str(payload['settings'][key]));field.press('Tab')
         if field.input_value()!=str(payload['settings'][key]):raise Blocked('SUNO_SETTING_READBACK: '+label)
     variety=page.get_by_role('combobox',name='Variety',exact=True)
-    if variety.inner_text().strip()!='Normal':raise Blocked('SUNO_SETTING_READBACK: Variety must be Normal')
+    if variety.inner_text().strip()!=payload['settings']['variety']:
+        raise Blocked('SUNO_SETTING_READBACK: Variety must be '+payload['settings']['variety'])
     actual=lyrics.inner_text().strip()
     if actual!=payload['lyrics'].strip() or page.get_by_label('Styles',exact=True).input_value()!=payload['styles']:
         raise Blocked('Suno Lyrics/Styles exact readback differs; refuse Create')
