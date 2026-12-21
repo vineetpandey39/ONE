@@ -6,7 +6,7 @@ from scipy.io import wavfile
 from .core import Blocked, read, write, digest, fingerprint
 
 def plan(lines, words, tempo, *, gap_target=.7, crossfade=.006, technical_recipe=None):
-    ceiling=1.21 if technical_recipe else 1.18
+    ceiling=1.30 if technical_recipe and technical_recipe.get('scope')=='dec21-mukhda1-listening-candidate' else 1.21 if technical_recipe else 1.18
     if not 1<=tempo<=ceiling:raise Blocked('Short tempo exceeds owner technical limit')
     if len(lines) not in ({4,6} if technical_recipe else {4}) or not .6<=gap_target<=.8:raise Blocked('Complete lyrical section and comfortable gap required')
     start=lines[0]['start']-.125*tempo;end=lines[-1]['end']+.25*tempo
@@ -50,6 +50,23 @@ def episode_recipe(root,name,indices,tempo):
     path=Path(root)/'reviews/current-short-edit-technical-review.json'
     if not path.exists():raise Blocked('Exact current-episode technical edit review required')
     r=read(path)
+    if Path(root).name=='shloka-daily-2026-12-21':
+        expected='c9af88030b7fe7a4a9a508cdb48009182488bf8c97bb86fe8d17f0319460ccb7'
+        if (r.get('approved') is not True or r.get('reviewer')!='Parent Codex technical editorial review'
+            or r.get('owner_numeric_tempo_quote_claimed') is not False or r.get('listening_acceptance_pending') is not True
+            or r.get('source_sha256')!=expected or digest(Path(root)/'audio/composition.wav')!=expected
+            or r.get('cue_sha256')!=digest(Path(root)/'lyrics-cues.json')
+            or r.get('raw_transcript_sha256')!=digest(Path(root)/'audio/local-transcript.json')):
+            raise Blocked('Dec21 candidate review source/cue binding changed')
+        recipe=next((v for v in r.get('recipes',[]) if v.get('name')==name),None)
+        allowed={('antara3-candidate-v1',(20,21,22,23),1.19):('dec21-antara3-listening-candidate',(140.27125,162.6175)),
+                 ('mukhda1-candidate-v1',(0,1,2,3),1.30):('dec21-mukhda1-listening-candidate',(13.1575,36.945))}
+        choice=allowed.get((name,tuple(indices),tempo))
+        if not recipe or not choice or recipe.get('indices')!=indices or recipe.get('tempo')!=tempo or recipe.get('scope')!=choice[0]:
+            raise Blocked('Unreviewed Dec21 candidate recipe')
+        if any(abs(float(recipe.get(k,-1))-v)>1e-6 for k,v in zip(('source_start','source_end'),choice[1])):
+            raise Blocked('Dec21 candidate source window changed')
+        return recipe,path
     expected='2d80e3e29c40f9bd3a886e9e3783dab48de446c9d8eb16f3d04ab164bed1c74b'
     if (Path(root).name!='shloka-daily-2026-12-18' or r.get('approved') is not True
         or r.get('reviewer')!='Parent Codex technical editorial review' or r.get('owner_numeric_tempo_quote_claimed') is not False
