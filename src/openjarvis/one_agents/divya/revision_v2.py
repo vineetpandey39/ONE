@@ -414,7 +414,7 @@ def short_audio_filters(duration,last_release,first_vocal=.04):
     if lead>0:filters.append(f'afade=t=in:d={min(.04,lead)}')
     tail=max(0.,duration-last_release)
     # Tiny atempo/mux padding is not measured instrumental release room.
-    if tail>.01:
+    if tail>.01+1e-9:
         fade=min(.65,tail)
         filters.append(f'afade=t=out:st={max(last_release,duration-fade)}:d={fade}')
     return ','.join(filters) or 'anull'
