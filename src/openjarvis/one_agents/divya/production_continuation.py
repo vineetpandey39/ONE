@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -116,12 +116,23 @@ def automatic(root,enqueue,get_job):
    if not (root/'qa/word-marker-consumer-admission.json').exists():return queue_automatic(root,m,state,statepath,'word_marker_prepare',{},enqueue,get_job)
    if not (root/'edit/v2/vocals-first-plan.json').exists():return queue_automatic(root,m,state,statepath,'shorts_plan',{},enqueue,get_job)
    if not (root/'qa/moving-storyboard-production.json').exists():return queue_automatic(root,m,state,statepath,'moving_storyboard',{},enqueue,get_job)
-   if not (root/'edit/unbranded/qa.json').exists():return pause('WAITING_SOURCE_BOUND_RENDER_PROOF_ADMISSION')
+   inputs=render_inputs(root)
+   proof=root/'qa/automatic-render-proof.json'
+   if not proof.exists() or read(proof).get('inputs')!=inputs:return queue_automatic(root,m,state,statepath,'proof',{},enqueue,get_job)
+   if not (root/'edit/unbranded/long-only-qa.json').exists():return queue_automatic(root,m,state,statepath,'render_review',{'long_only':True},enqueue,get_job)
+   if not (root/'edit/unbranded/qa.json').exists():return queue_automatic(root,m,state,statepath,'reframe_shorts',{},enqueue,get_job)
+   if not (root/'edit/unbranded/short-labels-qa.json').exists():return queue_automatic(root,m,state,statepath,'short_labels',{},enqueue,get_job)
+   if not (root/'qa/encoded-long-audio-source-binding.json').exists():return queue_automatic(root,m,state,statepath,'audit_long_encoded_audio',{},enqueue,get_job)
+   if not (root/'reviews/long-final-encoded-model.json').exists():return queue_automatic(root,m,state,statepath,'review_long_encoded',{},enqueue,get_job)
+   if not (root/'reviews/shorts-final-encoded-technical.json').exists():return queue_automatic(root,m,state,statepath,'review_shorts_encoded',{},enqueue,get_job)
+   if not (root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg').exists():return pause('WAITING_ACTUAL_THUMBNAIL_GENERATION_COMPOSITION_AND_QC')
+   if not (root/'qa/v4-short-covers.json').exists():return queue_automatic(root,m,state,statepath,'model_encoded_covers',{},enqueue,get_job)
+
    if not (root/'publishing/seo.json').exists():
     try:
      from .packaging import _reviewed_copy
-     if _reviewed_copy(root,m,read(root/'review-package/metadata-brief.json')) is None:return pause('WAITING_CURRENT_REVIEWED_ARES_COPY')
-    except (Blocked,FileNotFoundError,KeyError):return pause('WAITING_CURRENT_REVIEWED_ARES_COPY')
+     if _reviewed_copy(root,m,read(root/'review-package/metadata-brief.json')) is None:return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
+    except (Blocked,FileNotFoundError,KeyError):return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
     action='metadata'
    elif not (root/'publishing/package.json').exists():action='assemble'
    elif not (root/'runtime/floor12-naad-audit.json').exists():action='audit'
@@ -130,7 +141,8 @@ def automatic(root,enqueue,get_job):
 
 def queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job):
  from .core import fingerprint
- key=action+':'+fingerprint({'mission':digest(root/'mission.json'),'payload':extra})
+ inputs=render_inputs(root)
+ key=action+':'+fingerprint({'inputs':inputs,'payload':extra})
  row=state['requests'].get(key)
  if row:
   job=get_job(row['head']);result=job.get('result') or '{}';result=json.loads(result) if isinstance(result,str) else result
@@ -138,7 +150,32 @@ def queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job):
   if job['status']=='blocked':
    pending=root/'runtime/provider-continuations'/(job['id']+'.json')
    if pending.exists() and read(pending).get('consumption_job_id'):job=get_job(read(pending)['consumption_job_id'])
+  if action=='proof' and job['status']=='completed':write(root/'qa/automatic-render-proof.json',{'status':'ACTUAL_REGISTERED_PROOF_COMPLETE_NOT_MODEL_CERTIFICATION','inputs':inputs,'actual_job_id':job['id']})
   state.update(status='WAITING_REGISTERED_ACTION' if job['status'] in ('reserved','running','queued') else 'REVIEW_REGISTERED_ACTION_RESULT',actual_job_id=job['id']);write(statepath,state);return state
  payload={'brand':'shloka_by_shloka','channel_id':m['channel_id'],'root':str(root.resolve()),'mission_id':m['mission_id'],'action':action,'execution_lane':'shloka_daemon_v1',**extra}
  job=enqueue('helios',json.dumps(payload,ensure_ascii=False),mode='execute',reserved=True,dedupe_key='shloka:auto-production:'+m['mission_id']+':'+key)
  state['requests'][key]={'head':job['id'],'action':action};state.update(status='REGISTERED_ACTION_QUEUED',actual_job_id=job['id']);write(statepath,state);return state
+
+
+def render_inputs(root):
+ from .continuation import bindings
+ values=bindings(root)
+ for key in ('edit/unbranded/short-01-v2.mp4','edit/unbranded/short-02-v2.mp4'):values.pop(key,None)
+ for key in ('edit/v2/word-marker-atlas.json','reviews/portrait-framing.json','review-package/metadata-brief.json'):
+  if (root/key).exists():values[key]=digest(root/key)
+ return values
+
+def model_covers(root,payload=None):
+ root=Path(root);m=read(root/'mission.json');r=read(root/'reviews/shorts-final-encoded-technical.json')
+ if r.get('approved') is not True or not r.get('provider_job_id') or (m.get('native_image_review_required') and r.get('gold_word_marker_visible') is not True):raise Blocked('Actual encoded model/gold review required')
+ if r['source_binding']['plan_sha256']!=digest(root/'edit/v2/vocals-first-plan.json') or r['source_binding']['hook_package_sha256']!=digest(root/'review-package/devotional-emotion-hooks.json'):raise Blocked('Model cover review source changed')
+ from .shorts_delivery import enrollment
+ enrollment(root,required=True)
+ specs=[]
+ for n,row in enumerate(r['outputs'],1):
+  movie=root/f'edit/unbranded/short-0{n}-v2.mp4'
+  if row['sha256']!=digest(movie):raise Blocked('Encoded review media changed')
+  p=root/f'reviews/model-short{n}-cover-admission.json';write(p,{'status':'VISUAL_PASS','reviewer':r['reviewer'],'media_sha256':row['sha256'],'source_model_review_sha256':digest(root/'reviews/shorts-final-encoded-technical.json'),'scope':r['scope'],'human_owner_approval_claimed':False})
+  specs.append({'path':str(p.relative_to(root)),'sha256':digest(p)})
+ from .short_v4_package import covers
+ return covers(root,{'owner_style_approved':True,'style_authorization_basis':'Existing standing enrolled owner strategy, not a fresh owner image approval','protected_long_sha256':digest(root/'edit/unbranded/master.mp4'),'protected_thumbnail_sha256':digest(root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg'),'plan_sha256':digest(root/'edit/v2/vocals-first-plan.json'),'encoded_reviews':specs})

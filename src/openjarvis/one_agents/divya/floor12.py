@@ -25,6 +25,24 @@ def _run_local(job):
         if job.get('agent_id')!='raag':raise ValueError('Daily lyrics belong to RAAG')
         from .continuation import draft
         return draft(payload)
+    if payload.get('action') in {'review_shorts_encoded','review_long_encoded','audit_long_encoded_audio'}:
+        if job.get('agent_id')!='naad':raise ValueError('Encoded quality belongs to NAAD')
+        if payload['action']=='review_shorts_encoded':
+            from .hook_creative_provider import review_encoded
+            return review_encoded(root)
+        if payload['action']=='review_long_encoded':
+            from .long_encoded_review import review
+            return review(root,payload)
+        from .encoded_long_audio_audit import audit
+        return audit(root,payload)
+    if payload.get('action')=='measured_metadata_copy':
+        if job.get('agent_id')!='ares':raise ValueError('Measured copy belongs to ARES')
+        from .measured_copy_provider import run
+        return run(root,payload)
+    if payload.get('action')=='model_encoded_covers':
+        if job.get('agent_id')!='alankaar':raise ValueError('Encoded covers belong to ALANKAAR')
+        from .production_continuation import model_covers
+        return model_covers(root,payload)
     if payload.get('action')=='review_daily_canonical_reference':
         if job.get('agent_id')!='alankaar':raise ValueError('Canonical review belongs to ALANKAAR')
         from .canonical_reference_provider import review
@@ -551,7 +569,7 @@ def head_job(job,enqueue):
         from .shorts_policy import active_review
         hold=active_review(Path(payload['root']))
         if hold:return {**hold,'_blocked':True,'blocked_reason':'Unchanged-source Short opening review hold; owner/source decision required','handed_to':None}
-    seat={'review_daily_canonical_reference':'alankaar','daily_creative_package':'alankaar','adopt_daily_creative_package':'alankaar','portrait_framing_review':'naad','adopt_model_framing':'alankaar','moving_storyboard':'alankaar','sequential_timing_candidate':'naad','native_image_review':'naad','daily_lyrics_draft':'raag','shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
+    seat={'review_shorts_encoded':'naad','review_long_encoded':'naad','audit_long_encoded_audio':'naad','measured_metadata_copy':'ares','model_encoded_covers':'alankaar','review_daily_canonical_reference':'alankaar','daily_creative_package':'alankaar','adopt_daily_creative_package':'alankaar','portrait_framing_review':'naad','adopt_model_framing':'alankaar','moving_storyboard':'alankaar','sequential_timing_candidate':'naad','native_image_review':'naad','daily_lyrics_draft':'raag','shorts_plan':'raag','shorts_qa':'naad','scripture':'raag','songwriting_audit':'raag','audio_audit':'raag','images':'alankaar','render':'alankaar','proof':'alankaar','short_labels':'alankaar','status':'naad','audit':'naad','verify_pipeline':'naad','private_upload':'echo','public_release':'echo','refresh_thumbnails':'echo'}.get(action)
     seat=seat or {'shorts_encoded_covers':'alankaar','thumbnail_spacing_candidate':'alankaar','thumbnail_freshness_candidate':'alankaar','thumbnail_freshness_apply':'echo','long_publish':'echo','prepare_short_derivatives':'alankaar','shorts_release_schedule':'echo','reposition_long_cta':'alankaar','short_layout_proof':'alankaar','adopt_caption_candidate':'alankaar','hanuman_production_assets':'alankaar','hanuman_reference_intake':'alankaar','hanuman_visual_preproduction':'alankaar','preview_short_openings':'alankaar','verify_public_uploads':'echo','thumbnail_anatomy_intake':'alankaar','apply_long_thumbnail_anatomy':'echo','thumbnail_anatomy_candidate':'alankaar','verify_private_uploads':'echo','original_shiva_visual_package':'alankaar','word_marker_prepare':'alankaar','repair_premium_scene_pose':'alankaar','repair_premium_scene_skin':'alankaar','premium_overlay_plan':'alankaar','repair_premium_thumbnail':'alankaar','repair_premium_scene':'alankaar','premium_visual_brief':'alankaar','approve_premium_reference':'alankaar','surya_visual_brief':'alankaar','prepare_production_review':'alankaar','prepare_thumbnail_revision':'alankaar','apply_portrait_review':'alankaar','finalize_metadata':'ares','approve_lyric_expansion':'raag','mobile_status':'echo','mobile_control':'echo','mobile_push':'echo','mobile_music_select':'echo','library_seo_verify':'echo','meta_crosspost_daily':'echo','meta_crosspost_status':'echo',
                   'music_browser_status':'raag','music_browser_inspect':'raag','music_browser_download':'raag','music_versions_audit':'raag','approve_selected_music':'raag',
                   'lyric_audit':'raag','music_compose':'raag','music_plan':'raag','music_pilot':'raag','music_browser_prepare':'raag','music_browser_generate':'raag','publisher_preflight':'echo','analytics':'echo',

@@ -59,7 +59,9 @@ def audit(root,payload=None):
         if abs(row['scheduled_output_at']-(starts[n]+offset))>.001:raise Blocked('Measured expected bell/click clock changed')
     result.update(receipt_sha256=digest(receipt),bell_asset_sha256=digest(bell))
     if (digest(movie)!=expected or digest(source)!=native_sha or digest(master)!=binding['master_sha256']
-        or digest(receipt)!=binding['cta_sha256'] or digest(cuepath)!=binding['cue_sha256'] or digest(beatpath)!=binding['beat_plan_sha256']):raise Blocked('Long source/plan changed during audit')
+        or digest(receipt)!=binding['cta_sha256'] or digest(cuepath)!=binding['cue_sha256'] or digest(beatpath)!=binding['beat_plan_sha256']
+        or digest(bell)!=binding['bell_sha256'] or digest(mastering)!=binding['mastering_sha256']
+        or fingerprint(read(root/'mission.json')['lyrics'])!=binding['lyrics_sha256']):raise Blocked('Long source/plan changed during audit')
     value={'status':'FINAL_LONG_SOURCE_AND_THREE_BELLS_TECHNICALLY_VERIFIED','version':VERSION,'binding_sha256':key,'source_binding':binding,
            'source_sha256':native_sha,'master_audio_sha256':binding['master_sha256'],'mastering_receipt_sha256':binding['mastering_sha256'],
            'native_to_master_samples':samples,'long':result,'normal_agent_physical_audit':True,'actual_audible_listening_performed':False,
