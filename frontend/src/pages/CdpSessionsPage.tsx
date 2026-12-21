@@ -14,12 +14,16 @@ type CdpSession = {
   self_heal?: 'auto' | 'partial' | 'manual';
   heal?: { result: 'healed' | 'failed'; detail: string; at: string };
   checked_at?: string;
+  stale?: boolean;
+  login_status?: string;
+  api_auth_health?: { status: string; reason?: string };
 };
 
 type CdpStatus = {
   updated_at: string | null;
   sessions: CdpSession[];
   counts: Record<string, number>;
+  social_health?: { status: string; checked_at_utc?: string; phone?: { status: string }; platforms?: Record<string, {status: string; blockers?: string[]}> };
 };
 
 const LABEL: Record<CdpSession['state'], string> = {
@@ -69,7 +73,7 @@ export function CdpSessionsPage() {
     return () => window.clearInterval(t);
   }, [load]);
 
-  const bad = (data.counts.logged_out || 0) + (data.counts.error || 0);
+  const bad = data.sessions.filter(s => s.state === 'logged_out' || s.state === 'error' || s.state === 'unclear' || s.stale || (s.api_auth_health && s.api_auth_health.status !== 'API_AUTH_READY')).length;
   const stale = !data.updated_at || (Date.now() - new Date(data.updated_at).getTime()) / 3600000 > STALE_HOURS;
 
   return (
@@ -94,6 +98,7 @@ export function CdpSessionsPage() {
           </span>
         </div>
         {error && <p style={{ color: COLOR.logged_out }}>{error}</p>}
+        {data.social_health && <p style={{ color: COLOR.unclear }}>Shloka social: {data.social_health.status} · {data.social_health.phone?.status} · {Object.entries(data.social_health.platforms || {}).map(([key, value]) => `${key}: ${value.status} (${(value.blockers || []).join(', ')})`).join(' · ')} · checked {ageText(data.social_health.checked_at_utc)}</p>}
         {stale && !error && (
           <p style={{ color: COLOR.unclear }}>Status is older than {STALE_HOURS} hours (or missing). The monitor may not be running.</p>
         )}
@@ -105,6 +110,7 @@ export function CdpSessionsPage() {
               <th>Port</th>
               <th>Status</th>
               <th>Self-heal</th>
+              <th>API authorization</th>
               <th>Page</th>
               <th>Checked</th>
             </tr>
@@ -119,7 +125,7 @@ export function CdpSessionsPage() {
                   <td>{s.port}</td>
                   <td>
                     <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 9, background: COLOR[s.state], marginRight: 8 }} />
-                    <strong style={{ color: COLOR[s.state] }}>{LABEL[s.state]}</strong>
+                    <strong style={{ color: COLOR[s.state] }}>{s.login_status || LABEL[s.state]}</strong>
                     {s.in_use ? <span style={{ opacity: 0.6 }}> (in use)</span> : null}
                   </td>
                   <td title={s.heal ? s.heal.detail : s.self_heal === 'auto' ? 'Monitor signs this session back in by itself' : s.self_heal === 'partial' ? 'Heals only while Google still offers the right account without a password' : 'No auto-fix yet: you must log in'}>
@@ -130,6 +136,7 @@ export function CdpSessionsPage() {
                       </span>
                     ) : null}
                   </td>
+                  <td title={s.api_auth_health?.reason} style={{ color: s.api_auth_health?.status === 'API_AUTH_READY' ? COLOR.logged_in : COLOR.unclear }}>{s.api_auth_health?.status || 'Separate check not configured'}</td>
                   <td style={{ opacity: 0.8 }} title={s.detail || s.title}>{s.url || s.detail || '-'}</td>
                   <td style={{ opacity: 0.7 }}>{ageText(s.checked_at)}</td>
                 </tr>

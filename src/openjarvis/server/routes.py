@@ -175,11 +175,13 @@ async def one_cdp_sessions():
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return {"updated_at": None, "sessions": [], "counts": {}}
-    sessions = data.get("sessions", []) or []
-    counts: dict[str, int] = {}
-    for s in sessions:
-        counts[s.get("state", "unclear")] = counts.get(s.get("state", "unclear"), 0) + 1
-    return {"updated_at": data.get("updated_at"), "sessions": sessions, "counts": counts}
+    from openjarvis.server.cdp_health import project, social_projection
+    result = project(data)
+    social = get_data_dir() / "shloka-crosspost/health.json"
+    if social.is_file():
+        try: result["social_health"] = social_projection(json.loads(social.read_text(encoding="utf-8")))
+        except (ValueError, OSError): pass
+    return result
 
 
 def _voice_bridge_config() -> dict[str, Any]:

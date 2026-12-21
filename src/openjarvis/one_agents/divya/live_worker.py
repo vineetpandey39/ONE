@@ -22,7 +22,11 @@ def run():
         kwargs['reserved']=True
         return original(*args,**kwargs)
     runtime.enqueue_job=enqueue
-    with resource_lease(home,'worker'):
+    from filelock import FileLock
+    with FileLock(str(home/'worker.instance.lock'),timeout=0):
+        import hashlib,marshal,subprocess
+        from . import continuation
+        write(home/'loaded-runtime.json',{'pid':os.getpid(),'started_at':time.time(),'source_revision':subprocess.check_output(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parents[4],text=True).strip(),'continuation_module_sha256':hashlib.sha256(Path(continuation.__file__).read_bytes()).hexdigest(),'imported_tick_code_sha256':hashlib.sha256(marshal.dumps(continuation.tick.__code__)).hexdigest(),'imported_resume_code_sha256':hashlib.sha256(marshal.dumps(continuation.resume.__code__)).hexdigest(),'lane':LANE})
         while not (home/'stop.request').exists():
             write(home/'status.json',{'pid':os.getpid(),'state':'IDLE','heartbeat':time.time(),'lane':LANE})
             try:
