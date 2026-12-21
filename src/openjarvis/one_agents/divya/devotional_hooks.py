@@ -68,15 +68,28 @@ def hook_tile_spec(hook):
 
 
 def build_atlas(root,shorts,page,atlas):
-    """Use approved semantic copy; never silently replace it with a template."""
+    """One real editorial repair on shaped overflow; fixed fonts/style, no truncation."""
+    cues=read(root/'edit/v2/caption-cues.json')
     for cut in shorts:
-        hooks=resolve(root,cut,read(root/'edit/v2/caption-cues.json'))
-        for hook in hooks:
-            spec=hook_tile_spec(hook);path=root/spec['file'];path.parent.mkdir(parents=True,exist_ok=True)
-            page.set_content(spec['html']);page.evaluate('document.fonts.ready')
-            if page.locator('#tile').evaluate('(el)=>el.scrollWidth>el.clientWidth || el.scrollHeight>el.clientHeight'):
-                raise Blocked('Emotional hook glyphs overflow; creative agent must shorten copy')
-            page.locator('#tile').screenshot(path=str(path),omit_background=True)
-            atlas[:]=[row for row in atlas if row['text']!=spec['text']]
-            atlas.append({k:v for k,v in spec.items() if k!='html'} | {'sha256':digest(path),'renderer':'Chromium complex-script shaping'})
+        hooks=resolve(root,cut,cues)
+        for attempt in range(2):
+            specs=[];measurements=[]
+            for hook in hooks:
+                spec=hook_tile_spec(hook)
+                page.set_content(spec['html']);page.evaluate('document.fonts.ready')
+                measured=page.locator('#tile').evaluate('(el)=>({scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,overflow:el.scrollWidth>el.clientWidth || el.scrollHeight>el.clientHeight})')
+                measurements.append({'text':hook['text'],**measured});specs.append(spec)
+            if any(x['overflow'] for x in measurements):
+                if attempt:raise Blocked('REVIEW_REQUIRED: single editorial repair still overflows; no further provider request')
+                from .hook_creative_provider import repair_shaped_overflow
+                hooks=repair_shaped_overflow(root,cut,cues,hooks,measurements)
+                cut['hook_overlays']=hooks
+                continue
+            for spec in specs:
+                path=root/spec['file'];path.parent.mkdir(parents=True,exist_ok=True)
+                page.set_content(spec['html']);page.evaluate('document.fonts.ready')
+                page.locator('#tile').screenshot(path=str(path),omit_background=True)
+                atlas[:]=[row for row in atlas if row['text']!=spec['text']]
+                atlas.append({k:v for k,v in spec.items() if k!='html'} | {'sha256':digest(path),'renderer':'Chromium complex-script shaping'})
+            break
     return atlas

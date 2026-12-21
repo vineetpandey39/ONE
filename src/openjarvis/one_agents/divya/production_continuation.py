@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -86,7 +86,10 @@ def automatic(root,enqueue,get_job):
     if not base.with_suffix('.review.json').exists():action='native_image_review';extra={'image':scene['image'],'image_sha256':digest(source)};break
   if not action:
    if not m.get('scenes'):return pause('WAITING_FRESH_REVIEWED_VISUAL_STORYBOARD')
-   if not (root/'qa/music-timing-review.json').exists():return pause('WAITING_SEQUENTIAL_MEASURED_TIMING_REVIEW')
+   if not (root/'qa/music-timing-review.json').exists() or read(root/'qa/music-timing-review.json').get('automatic_render_allowed') is not True:
+    if (root/'audio/local-transcript.json').exists() and not (root/'qa/caption-timing-candidate.json').exists():action='sequential_timing_candidate'
+    else:return pause('WAITING_SEQUENTIAL_MEASURED_TIMING_REVIEW')
+   if action:return queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job)
    if not (root/'edit/v2/vocals-first-plan.json').exists():return pause('WAITING_REVIEWED_COMPLETE_SECTION_CUT_AND_FRAMING_RECIPE')
    if not (root/'edit/unbranded/qa.json').exists():return pause('WAITING_SOURCE_BOUND_RENDER_PROOF_ADMISSION')
    if not (root/'publishing/seo.json').exists():
@@ -98,6 +101,10 @@ def automatic(root,enqueue,get_job):
    elif not (root/'publishing/package.json').exists():action='assemble'
    elif not (root/'runtime/floor12-naad-audit.json').exists():action='audit'
    else:return pause('QUALITY_PACKAGE_READY_RELEASE_AUTH_OR_OPERATOR_REVIEW_REQUIRED')
+ return queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job)
+
+def queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job):
+ from .core import fingerprint
  key=action+':'+fingerprint({'mission':digest(root/'mission.json'),'payload':extra})
  row=state['requests'].get(key)
  if row:

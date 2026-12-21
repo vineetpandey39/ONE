@@ -27,11 +27,18 @@ def run():
         import hashlib,marshal,subprocess
         from . import continuation
         write(home/'loaded-runtime.json',{'pid':os.getpid(),'started_at':time.time(),'source_revision':subprocess.check_output(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parents[4],text=True).strip(),'continuation_module_sha256':hashlib.sha256(Path(continuation.__file__).read_bytes()).hexdigest(),'imported_tick_code_sha256':hashlib.sha256(marshal.dumps(continuation.tick.__code__)).hexdigest(),'imported_resume_code_sha256':hashlib.sha256(marshal.dumps(continuation.resume.__code__)).hexdigest(),'lane':LANE})
+        import importlib
+        loaded={}
+        for name in ('production_continuation','floor12','daily_lyrics_provider','native_image_review','sequential_timing'):
+            module=importlib.import_module('.'+name,__package__)
+            loaded[name]={'sha256':hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest(),'callables':{k:hashlib.sha256(marshal.dumps(v.__code__)).hexdigest() for k,v in vars(module).items() if callable(v) and hasattr(v,'__code__') and v.__module__==module.__name__}}
+        write(home/'loaded-production-modules.json',{'pid':os.getpid(),'loaded_at':time.time(),'modules':loaded})
         while not (home/'stop.request').exists():
             write(home/'status.json',{'pid':os.getpid(),'state':'IDLE','heartbeat':time.time(),'lane':LANE})
             try:
                 from .continuation import tick
                 tick(runtime.enqueue_job)
+                write(home/'continuation-health.json',{'status':'READY','heartbeat':time.time()})
             except Exception as exc:
                 write(home/'continuation-health.json',{'status':'BLOCKED','error_type':type(exc).__name__,'heartbeat':time.time()})
             with runtime._connect() as db:

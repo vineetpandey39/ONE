@@ -188,3 +188,64 @@ def review_encoded(root,*,audit_only=False,provider=None):
              'auditory_listening':False,'provider_job_id':job_id,'actual_verdict':verdict,'contact_sheet':str(sheet),'contact_sha256':digest(sheet),'model_response_sha256':digest(response_file),'scope':'Actual sampled encoded frames; not all-frame anatomy or audio certification'}
     write(work/'audit-only-review.json' if audit_only else root/'reviews/shorts-final-encoded-technical.json',receipt)
     return receipt
+
+
+def repair_shaped_overflow(root,cut,cues,hooks,measurements,*,provider=None):
+    """One editorial shortening request for actual shaped overflow; never shrink fonts."""
+    import copy
+    from .devotional_hooks import binding,HOOK_STYLE,validate,hook_tile_spec
+    from .daily_lyrics_provider import _ready
+    root=Path(root);source=digest(selected_music(root));key=fingerprint({'source':source,'cut':binding(cut,cues),'style':HOOK_STYLE})
+    base=root/'runtime/providers'/('SHLOKA-HOOK-OVERFLOW-'+key[:24]);checkpoint=base.with_suffix('.json');intent=base.with_suffix('.intent.json');response_file=base.with_suffix('.response.json');done=base.with_suffix('.applied.json')
+    if done.exists():raise HookCopyStopped('REVIEW_REQUIRED: repaired hook still overflows; bounded editorial attempt exhausted')
+    if not measurements or not any(x.get('overflow') is True for x in measurements):raise Blocked('Actual shaped overflow evidence required before editorial repair')
+    context={'audio_sha256':source,'cut_binding':binding(cut,cues),'original_hooks':hooks,'measurements':measurements,'style':HOOK_STYLE,'lyrics':[c['text'] for c in cues if c['end']>cut['start'] and c['start']<cut['end']]}
+    if not intent.exists() and not response_file.exists():_ready(Path('E:/ONE-Suite/data/cdp_session_status.json'))
+    if intent.exists():
+        saved=read(intent)
+        if saved['context']!=context:raise HookCopyStopped('Overflow source/copy/measurements changed; preserve checkpoint and review')
+        if not checkpoint.exists() and not response_file.exists():raise HookCopyStopped('Overflow dispatch ambiguous; no duplicate editorial request')
+    else:
+        intent.parent.mkdir(parents=True,exist_ok=True)
+        try:
+            with intent.open('x',encoding='utf-8') as f:json.dump({'context':context,'automatic_retry':False},f,ensure_ascii=False)
+        except FileExistsError:raise HookCopyPending('Another actor owns bounded overflow repair',checkpoint=checkpoint)
+    begin='BEGIN_SHLOKA_HOOK_REPAIR_JSON';end='END_SHLOKA_HOOK_REPAIR_JSON'
+    prompt=('Shorten BOTH original emotionally devotional hooks ONLY to fix actual measured Chromium glyph overflow. Keep meaning/prayer and exact supplied lyrics/deity grounding; do not add miracles/guarantees/PART/guilt. No generic truncation. Keep two distinct hooks, each maxTWO compact lines and <=30 chars perline incl🙏, emphasis_words exactsubstrings. Do not alter font/style/placement/audio. ReturnJSON between '+begin+' and '+end+' schema {hooks:[{text,emphasis_words},{text,emphasis_words}],review:{lyrics_supported:true,no_guaranteed_outcome:true,rationale:"specific editorial reasoning"}}. Measuredcontext '+json.dumps(context,ensure_ascii=False))
+    steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_hook_overflow','url':'https://chatgpt.com/'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':180000,'as':'hook_repair'}}]
+    if response_file.exists():record=read(response_file)
+    else:
+        _ready(Path('E:/ONE-Suite/data/cdp_session_status.json'))
+        if checkpoint.exists() and read(checkpoint).get('terminal_status'):raise HookCopyStopped('Overflow provider terminal; no automatic regeneration')
+        if provider is None:
+            from openjarvis.one_agents.planexium_adapters import LaoDraft
+            from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
+            provider=LaoDraft(LaoOrchestratorTool(),'446427d7-5722-4d59-a487-8de321325cbc',(Path('E:/ONE-Suite/lao-robot/worker'),))
+        try:result,job=provider.run('SHLOKA - shaped hook repair '+key[:12],steps,{},checkpoint,timeout=45)
+        except TimeoutError as e:raise HookCopyPending('Overflow repair WAITING same persisted checkpoint',checkpoint=checkpoint) from e
+        except Exception as e:raise HookCopyStopped('Overflow provider stopped/ambiguous; preserve checkpoint') from e
+        raw=str(result.get('hook_repair') or '');write(base.with_suffix('.raw.json'),{'job_id':job,'raw_response':raw,'context_sha256':fingerprint(context)})
+        from openjarvis.one_agents.planexium_adapters import _marked_json
+        try:response=_marked_json(raw,begin,end)
+        except Exception as e:raise HookCopyStopped('Malformed hookrepair response archived; no new request') from e
+        record={'job_id':job,'response':response};write(response_file,record)
+    response=record['response'];review=response.get('review') or {}
+    if review.get('lyrics_supported') is not True or review.get('no_guaranteed_outcome') is not True or not review.get('rationale'):raise HookCopyStopped('Real editorial repair lacks grounded review')
+    edits=response.get('hooks') or []
+    if len(edits)!=2:raise HookCopyStopped('Repair must return exactly two hooks')
+    repaired=copy.deepcopy(hooks)
+    for h,e in zip(repaired,edits):
+        text=e.get('text','')
+        if len(text.splitlines())>2:raise HookCopyStopped('Repaired hook exceeds two lines')
+        h['text']=text;h['emphasis_words']=e.get('emphasis_words')
+        for layout in h['scene_layouts']:layout['atlas_text']=text
+        hook_tile_spec(h)
+    validate(repaired)
+    path=root/'review-package/devotional-emotion-hooks.json';package=read(path)
+    if package.get('audio_sha256')!=source or digest(selected_music(root))!=source:raise Blocked('Audio changed during hookrepair')
+    row=next(x for x in package['shorts'] if x.get('source_binding')==binding(cut,cues))
+    if row['hook_overlays']!=hooks:raise Blocked('Hookcopy changed during editorial repair')
+    row['hook_overlays']=repaired;row['overflow_repair_provenance']={'job_id':record['job_id'],'actual_response_sha256':digest(response_file),'original_hook_sha256':fingerprint(hooks),'measured_constraints':measurements,'one_attempt_only':True,'human_approval_claimed':False}
+    # Receipt before package change prevents another paid/text request after uncertain crash.
+    write(done,{'status':'EDITORIAL_REPAIR_APPLIED_RESHAPE_REQUIRED','repaired_hooks':repaired,'response_sha256':digest(response_file)})
+    write(path,package);return repaired
