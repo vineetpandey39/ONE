@@ -26,7 +26,8 @@ def draft(payload):
  from .autonomy import load_policy
  from .daily_lyrics_provider import generate
  from .original_daily_intake import prepare
- policy=load_policy();validate_request(payload,policy)
+ policy=load_policy();root=validate_request(payload,policy)
+ if (root/'mission.json').exists():return {'status':'EXISTING_MISSION_PRESERVED','root':str(root),'mission_id':root.name,'new_provider_requests':0,'published':False}
  result=generate(payload)
  return prepare({**payload,**result,'manual_preproduction_authorized':True})
 
