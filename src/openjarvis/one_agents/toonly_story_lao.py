@@ -16,7 +16,7 @@ def validate(b):
    if len(interval)!=2 or any(type(t) is not int for t in interval) or not 0<=interval[0]<interval[1]<=b['duration_ms']:raise ValueError('Cue outside selected clip')
  else:
   if b.get('phase') not in ('concept_lyrics','final_audio'):raise ValueError('Long-form phase required')
-  if b['phase']=='final_audio' and not b.get('approved_audio_sha256'):raise ValueError('Final timing needs actual approved audio hash')
+  if b['phase']=='final_audio' and not re.fullmatch('[a-fA-F0-9]{64}',b.get('approved_audio_sha256','')):raise ValueError('Final timing needs actual approved audio hash')
  return mode
 
 def prompt(b):
@@ -24,25 +24,18 @@ def prompt(b):
  base='''Act as preschool Hindi nursery-rhyme story director for ages2-5. Author ORIGINAL simple connected story grounded in the actual supplied words/cues, child viewpoint, clear goal/cause/reaction/payoff and gentle recognizable actions. Avoid abstract difficult moral puzzles. Do not copy CoComelon characters/art. Owner2-3second meaningful visual-development target is not an officialCoComelon rule. Every beat needs purposeful action, gaze/reaction, dimensional prop interaction, motivated camera/dolly/angle or parallax with consistent geography; no random unrelated sets or static bobbing. Use the episode hero named in INPUT. Only for SHORT, that hero leads and no ToonlyMoonly appear; supporting characters only if cue needed. Species-specific movement and safety follow that actual hero and source words; only a fish episode needs its fish to remain in water. For LONG_FORM, ToonlyMoonly V6 support the actual episode story when motivated. Distinct workflows: SHORT exactselected library audio and cue locks first, then story/timedplan; LONG_FORM concept plus simple rhyming Hindi age2-5lyrics and story co-develop, owner approval, SUNO generates two versions one approved download within shared quota, actual approvedaudio locks final timing. Never claim final timedstory before realaudio. No asset production/render/upload/publication. Use CoComelon-style preschool engagement as a high-level reference only. Narration: mime verbs and follow nouns with gaze. Counting: one distinct gesture per number. Percussion: prepare, contact on accent, settle. Call-response: leave a listening gap. Lullaby: gentle breath and small changes. Bridges: travel along established paths. No random spins, arbitrary set swaps, teleportation, repeated idle dance or static duet. No new lyrics or story changes on final_audio. Return compact JSON only then ===END===. Include title,synopsis_hi,story_hi,goal,cause,reaction,payoff,mode,phase,uncertainties and asset_manifest array. Each asset object has id (short ASCII),kind (hero/character/prop/environment),source (generate_meshy for ALL new visible assets including props and environment kits, reuse_verified_meshy only with verified input records, reuse_approved_v6 only for exact ids toonly and moonly),style,scale,materials,pivot,rig,interactions,meshy_prompt,acceptance (all strings, prompt empty for V6). Cover everything visible. Never invent evidence. No procedural assets. '''
  if b.get('phase')=='concept_lyrics':
   return base+' Include original lyrics_hi and preliminary director_cut, no final timestamps. INPUT '+json.dumps(b,ensure_ascii=False)
- return base+''' Director Cut: return shots as compact ARRAYS in exact order [slot_number,[visible asset ids],goal,anticipation,action,reaction,contact,path,gaze,expression,camera,angle,target,continuity]. All 12 direction fields are short concrete English strings (2-5 words each). Path includes entry/exit or retained position, name movers. Camera motivated by action. Each slot inherits exact lyrics/music and timing by index from slots_ms, no skipped slots. Use the environment id in every shot. No prose outside JSON. INPUT '''+json.dumps(dict(b,slots_ms=slots(b)),ensure_ascii=False)
+ for _,x,y in slots(b):
+  from openjarvis.one_agents.toonly_director import cues
+  cues(b,x,y)
+ return base+''' Director Cut: return shots as compact ARRAYS in exact order [slot_number,[visible asset ids],goal,anticipation,action,reaction,contact,path,gaze,expression,camera,angle,target,continuity]. All 12 direction fields are short concrete English strings (2-5 words each). Path includes entry/exit or retained position, name movers. Camera motivated by action. Each slot inherits exact lyrics/music and timing by index from slots_ms, no skipped slots. Append a 15th string giving a concrete readability justification for each slot outside 2000–3000 ms. Use lowercase toonly and moonly as character ids only. Require hero and environment. Use strings even for acceptance and rig. Describe all entrance/exit marks within path. Use the environment id in every shot. No prose outside JSON. INPUT '''+json.dumps(dict(b,slots_ms=slots(b)),ensure_ascii=False)
 
-def slots(b):
- duration=b['duration_ms']
- if type(duration)!=int or duration<=0 or not b.get('cues'):raise ValueError('Require measured duration and cues')
- n=round(duration/2400)
- if b['mode']=='short':n=max(20,min(30,n))
- n=max(1,n)
- points=[round(i*duration/n) for i in range(n+1)]
- if b.get('phase')=='final_audio':
-  for cue in b['cues']:
-   at=cue[0] if isinstance(cue,list) else cue['clip_ms'][0]
-   i=round(at*n/duration)
-   if 0<i<n and 2000<=at-points[i-1]<=3000 and 2000<=points[i+1]-at<=3000:points[i]=at
- return [[i+1,x,y] for i,(x,y) in enumerate(zip(points,points[1:]))]
+from openjarvis.one_agents.toonly_director import slots
 
 def story(brief,output):
  b=json.loads(Path(brief).read_text(encoding='utf-8-sig'));p=prompt(b)
- out=Path(output);out.mkdir(exist_ok=True,parents=True)
+ out=Path(output)
+ if (out/'receipt.json').exists():raise FileExistsError('Preserve previous job evidence. Use a fresh output directory.')
+ out.mkdir(exist_ok=True,parents=True)
  (out/'input.json').write_text(json.dumps(b,ensure_ascii=False,indent=2),encoding='utf8')
  (out/'prompt.txt').write_text(p,encoding='utf8')
  steps=LOGIN+[{'action':'ask_chatgpt','args':{'prompt':p,'timeout_ms':600000,'settle_ms':4000,'expected_markers':['===END==='],'as':'story'}},{'action':'save_tracker','args':{'filename':'toonly_story','data':[{'output':'{{story}}'}]}}]
@@ -55,7 +48,7 @@ def story(brief,output):
  (out/'response.txt').write_text(text,encoding='utf8')
  body=text.split('===END===')[0].strip();body=re.sub(r'^```(?:json)?\s*|\s*```$','',body)
  data=json.loads(body)
- for key in ('synopsis_hi','story_hi','goal','cause','reaction','payoff','shots'):
+ for key in ('synopsis_hi','story_hi','goal','cause','reaction','payoff'):
   if not data.get(key):raise ValueError('LAO story missing '+key)
  from openjarvis.one_agents.toonly_director import deliver
  deliver(b,data,out,slots(b) if b.get('phase')!='concept_lyrics' else [])
