@@ -108,6 +108,11 @@ def require_continuous_lyrics_release(root):
 def require_private_review_source(root):
     """Permit Studio review of an exact owner-selected take, never public release."""
     root=Path(root)
+    mission=read(root/'mission.json')
+    planpath=root/'edit/v2/vocals-first-plan.json'
+    if mission.get('native_image_review_required') is True and planpath.exists() and read(planpath).get('local_derivative_sources') is True:
+        from .encoded_short_transport import require_current
+        require_current(root)
     qa_path=root/'edit/unbranded/qa.json'
     qa=read(qa_path) if qa_path.is_file() else {}
     if qa.get('review_export') is not True:
