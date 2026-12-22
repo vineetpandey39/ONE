@@ -10,14 +10,19 @@ def adopt_framing(root,payload=None):
  with mission_lock(root):
   m=read(root/'mission.json')
   if m.get('native_image_review_required') is not True:raise Blocked('Existing missions are not auto-reframed')
+  from .source_extent_guard import observed_fullframe_sources
+  extents=observed_fullframe_sources(root,m)
   for scene in m['scenes']:
    row=rows[scene['image']]
    if digest(root/scene['image'])!=row['image_sha256']:raise Blocked('Observed framing source changed')
   for scene in m['scenes']:
-   row=rows[scene['image']];tight=row['head_bounds'][1]<.10
+   row=rows[scene['image']];tight=row['head_bounds'][1]<.10 or scene.get('id') in extents
    scene.update(reviewed_source_face_regions=row['protected_regions'],overlay_face_regions=row['protected_regions'],landscape_preserve_full_frame=tight,landscape_max_zoom=1.0 if tight else 1.04,safe_landscape_deity_camera=True)
   write(root/'mission.json',m)
  result={'status':'OBSERVED_FRAMING_ADOPTED','reviewer':review['reviewer'],'portrait_review_sha256':digest(root/'reviews/portrait-framing.json'),'mission_sha256':digest(root/'mission.json'),'human_owner_approval_claimed':False}
+ if extents:
+  result['essential_source_extent_review_sha256']=digest(root/'qa/landscape-essential-extent-observations.json')
+  write(root/'qa/landscape-essential-extent-adoption.json',{'status':'SOURCE_BOUND_FULL_FRAME_FLAGS_APPLIED_NOT_ENCODED_QC','observations_sha256':result['essential_source_extent_review_sha256'],'scene_ids':list(extents),'mission_sha256':result['mission_sha256'],'actual_encoded_qc_claimed':False})
  write(root/'reviews/framing-model-adoption.json',result);return result
 
 def build(root,payload=None):
