@@ -180,7 +180,10 @@ class Revision(Motion):
             scene=self.portrait_scenes[self.order[index]]
             if scene.get('portrait_preserve_full_frame'):return self.images[self.order[index]].copy()
             from .portrait_follow import landscape_camera
-            return landscape_camera(self.images[self.order[index]],self.portrait_follow.get(scene['image']),*self.bounds[index:index+2],t,index)
+            options={}
+            if scene.get('landscape_max_zoom') is not None:
+                options={'max_zoom':scene['landscape_max_zoom'],'protected_regions':scene.get('reviewed_source_face_regions')}
+            return landscape_camera(self.images[self.order[index]],self.portrait_follow.get(scene['image']),*self.bounds[index:index+2],t,index,**options)
         if self.profile and self.profile.get('camera_modes',['motion']*len(self.images))[self.order[index]]=='preserve_full_frame':
             return self.images[self.order[index]].copy()
         if not self.profile and self.order[index]==6:
@@ -201,7 +204,23 @@ class Revision(Motion):
 
     def _scene_overlay_context(self,asset,index,t,selection):
         if not self._portrait_follow_active:
-            return asset,self.overlay_scenes[asset],t-self.bounds[index],self.bounds[index+1]-self.bounds[index]
+            context=self.overlay_scenes[asset]
+            scene=self.portrait_scenes[asset]
+            identity=(scene.get('landscape_preserve_full_frame') is True or scene.get('landscape_max_zoom')==1.0 or scene.get('portrait_preserve_full_frame') is True)
+            if self.profile and self.mission.get('safe_landscape_deity_camera') and scene.get('landscape_max_zoom') is not None and not identity:
+                from .portrait_follow import landscape_affine
+                from .core import Blocked
+                head=self.portrait_follow.get(scene['image']);regions=scene.get('reviewed_source_face_regions') or ([head] if head else [])
+                if not head or not regions:raise Blocked('Capped landscape overlays require observed head regions')
+                height,width=self.images[asset].shape[:2]
+                z,tx,ty=map(float,np.float32(landscape_affine(head,width,height,*self.bounds[index:index+2],t,index,max_zoom=scene['landscape_max_zoom'],protected_regions=regions)))
+                projected=[]
+                for a,b,c,d in regions:
+                    box=[max(0.,min(1.,(a*(width-1)*z+tx)/(width-1))),max(0.,min(1.,(b*(height-1)*z+ty)/(height-1))),max(0.,min(1.,(c*(width-1)*z+tx)/(width-1))),max(0.,min(1.,(d*(height-1)*z+ty)/(height-1)))]
+                    if not box[0]<box[2] or not box[1]<box[3]:raise Blocked('Landscape projection lost an observed head')
+                    projected.append(box)
+                context={**context,'overlay_face_regions':projected}
+            return asset,context,t-self.bounds[index],self.bounds[index+1]-self.bounds[index]
         from .portrait_follow import project_protected_regions
         from .core import Blocked
         hook=self._active_portrait_hook(t)
