@@ -37,15 +37,27 @@ def inspect(movie,reference,schedule,source_offset=0.,bell=None):
     for p in schedule['placements']:
         t=float(p['start'])+float(schedule['bell_click_offset_seconds'])
         result,residual=compare(segment(reference,source_offset+t,.95),segment(output,t,.95))
-        baseline,_=compare(segment(reference,source_offset+max(.2,t-2),.8),segment(output,max(.2,t-2),.8))
+        # Measure equal-length, bell-free windows on both sides. A single
+        # transient in the music is not a representative codec noise floor.
+        baseline_samples=[]
+        for start in (t-4,t-3,t-2,t-1,t+1.2,t+2.2,t+3.2):
+            if start<0 or start+.95>duration:continue
+            if any(start< float(p['start'])+float(schedule['bell_click_offset_seconds'])+1.15
+                   and start+.95>float(p['start'])+float(schedule['bell_click_offset_seconds'])
+                   for p in schedule['placements']):continue
+            baseline,_=compare(segment(reference,source_offset+start,.95),segment(output,start,.95))
+            baseline_samples.append({'output_at':start,**baseline})
+        if len(baseline_samples)<3:raise Blocked('Insufficient bell-free baseline windows')
+        baseline_rms=float(np.median([x['residual_rms'] for x in baseline_samples]))
         # This detects an additional local signal. Correlation with the original
         # generated bell asset is stronger evidence than receipt flags alone.
         bell_match=None
         if bell is not None:
             bell_match,_=compare(bell[:len(residual)],residual)
         ctas.append({'scheduled_output_at':t,'source_difference':result,
-            'nearby_codec_baseline_rms':baseline['residual_rms'],
-            'residual_to_baseline_ratio':result['residual_rms']/max(baseline['residual_rms'],1e-10),
+            'nearby_codec_baseline_rms':baseline_rms,
+            'nearby_codec_baseline_samples':baseline_samples,
+            'residual_to_baseline_ratio':result['residual_rms']/max(baseline_rms,1e-10),
             'bell_asset_match':bell_match})
     if sha(movie)!=final_hash:raise Blocked('Encoded file changed during QA')
     source=segment(reference,source_offset,duration)
