@@ -291,6 +291,11 @@ def activate_engine(*, revision: str = ""):
 
 def _check_browser_open_failure(api, parent, previous, payload):
     """Prove that retrying the original inputs will not repeat generation."""
+    if (previous.get("agent_id") == "muse"
+            and payload.get("brand") == "imagineindia"
+            and payload.get("creative_bible") == "V10"):
+        _check_v10_preflight_failure(api, parent, previous)
+        return
     if (previous.get("agent_id") != "fabula" or previous.get("status") != "failed"
             or payload.get("brand") != "sonia_travel_vlogs" or payload.get("stage")
             or parent.get("status") != "Failed" or parent.get("output_result")):
@@ -306,6 +311,29 @@ def _check_browser_open_failure(api, parent, previous, payload):
                        for message in messages)
             or api.get(f"/jobs/{parent['id']}/artifacts")):
         raise RuntimeError("LAO logs or artifacts do not support a pre-generation browser retry")
+
+
+def _check_v10_preflight_failure(api, parent, previous):
+    """Allow only a failed read-only Leonardo preflight before any media work."""
+    if (previous.get("status") not in {"blocked", "failed"}
+            or parent.get("status") != "Failed" or parent.get("output_result")):
+        raise RuntimeError("Expected failed V10 preflight with no saved outputs")
+    process = api.get(f"/processes/{parent['process_id']}")
+    if (process.get("name") != "ImagineIndia Reel - Twice Daily Production"
+            or not process.get("enabled")):
+        raise RuntimeError("Original V10 production process is unavailable")
+    logs = api.get(f"/jobs/{parent['id']}/logs")
+    messages = [str(entry.get("message") or "") for entry in logs]
+    steps = [re.match(r"Step (\d+): (\w+)", message).groups()
+             for message in messages if re.match(r"Step (\d+): (\w+)", message)]
+    artifacts = api.get(f"/jobs/{parent['id']}/artifacts")
+    if (steps != [("1", "open_browser"), ("2", "get_credential"),
+                  ("3", "leonardo_capacity_preflight")]
+            or not any(message.startswith("Step 3 failed: Page.goto: Timeout")
+                       and "https://app.leonardo.ai/auth/login" in message
+                       for message in messages)
+            or any(artifact.get("artifact_type") != "screenshot" for artifact in artifacts)):
+        raise RuntimeError("LAO logs or artifacts do not support a V10 pre-generation browser retry")
 
 
 def _complete_yatra_scene_checkpoint(parent, checkpoint, scene):
