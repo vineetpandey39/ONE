@@ -335,8 +335,8 @@ def fill_and_verify(page,payload,account_handle):
         raise Blocked('SUNO_ACCOUNT_REQUIRED: sign in to the persistent Suno create session')
     _account(page,account_handle).wait_for(state='visible',timeout=45000)
     model=payload['settings']['model']
-    if not page.get_by_role('button',name=model+' Model',exact=True).is_visible():
-        raise Blocked('SUNO_MODEL_REQUIRED: select '+model+'; no model fallback')
+    from .suno_model_picker import ensure_exact_model
+    ensure_exact_model(page,model)
     if page.get_by_role('tab',name='Advanced',exact=True).get_attribute('aria-selected')!='true':
         page.get_by_role('tab',name='Advanced',exact=True).click()
     lyrics=page.locator('[contenteditable="true"][aria-label="Lyrics editor"]')

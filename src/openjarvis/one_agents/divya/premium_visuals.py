@@ -122,8 +122,17 @@ def focused_edit_scene(root,payload):
     from .core import artifact
     from .providers import generate_image
     root=Path(root);m=read(root/'mission.json');n=int(payload['scene_number'])
-    if n<2 or n>len(m['scenes']) or payload.get('technical_repair_authorized') is not True:
-        raise Blocked('Authorized noncanonical exact-source scene correction required')
+    if n<1 or n>len(m['scenes']) or payload.get('technical_repair_authorized') is not True:
+        raise Blocked('Authorized exact-source scene correction required')
+    if n==1:
+        hold=root/'reviews/native-source-hold.json'
+        h=read(hold) if hold.exists() else {}
+        if (payload.get('canonical_before_dependents') is not True or h.get('active') is not True
+            or h.get('source_sha256')!=payload.get('source_sha256')
+            or h.get('image')!=m['scenes'][0]['image']
+            or (root/'reviews/daily-canonical-reference.json').exists()
+            or any((root/s['image']).exists() for s in m['scenes'][1:])):
+            raise Blocked('Canonical edit requires matching actual source hold before dependent images')
     old=m['scenes'][n-1];source=artifact(root,old['image'])
     if digest(source)!=payload.get('source_sha256') or not payload.get('edit_instruction') or not payload.get('rejection_reason'):
         raise Blocked('Inspected source hash, concrete defect and focused edit instruction required')
@@ -251,3 +260,39 @@ def revise_scene_pose(root,payload):
         'Use a wide medium camera, retain the rich river pavilion, sunset and gold materials.'}
     write(root/'mission.json',m)
     return {'status':'BOUNDED_POSE_REVISION_READY','scene':number,'image':m['scenes'][number-1]['image'],'new_provider_requests':0}
+
+
+def adopt_focused_canonical(root,payload):
+    """Select a technically inspected correction; image/model approval stays separate."""
+    from .core import artifact
+    root=Path(root);m=read(root/'mission.json');edit=read(root/'reviews/focused-scene-01-edit.json')
+    review_path=artifact(root,payload['review_path']);review=read(review_path)
+    old=edit['original_scene'];candidate=edit['candidate_scene'];source=root/old['image'];target=root/candidate['image']
+    if (digest(review_path)!=payload.get('review_sha256') or review.get('approved') is not True
+        or review.get('image_sha256')!=digest(target) or not review.get('reviewer')
+        or edit.get('candidate_sha256')!=digest(target) or edit.get('source_sha256')!=digest(source)
+        or m['scenes'][0]['image']!=old['image'] or any((root/s['image']).exists() for s in m['scenes'][1:])):
+        raise Blocked('Exact reviewed canonical correction before dependents required')
+    hold=read(root/'reviews/native-source-hold.json')
+    if hold.get('active') is not True or hold.get('source_sha256')!=digest(source):raise Blocked('Matching rejected canonical source hold required')
+    m['scenes'][0]={**candidate,'image_review_status':'QC_PENDING'}
+    for scene in m['scenes'][1:]:scene.update(reference_image=candidate['image'],force_reference_image=True)
+    write(root/'mission.json',m)
+    receipt={'status':'CORRECTED_CANONICAL_SELECTED_MODEL_REVIEWS_PENDING','old_source_sha256':digest(source),'candidate_sha256':digest(target),'technical_review_sha256':digest(review_path),'human_owner_approval_claimed':False,'native_model_approval_claimed':False}
+    write(root/'reviews/focused-canonical-adoption.json',receipt)
+    write(root/'reviews/native-source-hold.json',{**hold,'active':True,'resolution':'Corrected candidate selected; actual native and canonical model reviews REQUIRED before resolving source hold','selected_candidate_sha256':digest(target),'adoption_receipt_sha256':digest(root/'reviews/focused-canonical-adoption.json')})
+    return receipt
+
+
+def resolve_canonical_source_hold(root,payload):
+    from .native_image_review import _files,validate
+    from .daily_creative_provider import require_reference
+    root=Path(root);m=read(root/'mission.json');image=m['scenes'][0]['image'];source,sha,base=_files(root,image)
+    hold=read(root/'reviews/native-source-hold.json')
+    if hold.get('active') is not True or payload.get('image_sha256')!=sha or hold.get('selected_candidate_sha256')!=sha:raise Blocked('Exact corrected source hold required')
+    row=read(base.with_suffix('.review.json'));response=base.with_suffix('.response.json');actual=read(response)
+    if (row.get('source_sha256')!=sha or row.get('image')!=image or row.get('response_sha256')!=digest(response)
+        or actual.get('source_sha256')!=sha or actual.get('verdict')!=row.get('verdict') or actual.get('job_id')!=row.get('provider_job_id')):raise Blocked('Actual corrected native model lineage required')
+    validate(row['verdict']);require_reference(root,m)
+    write(root/'reviews/native-source-hold.json',{**hold,'active':False,'resolution':'Exact corrected source passed bound actual native and canonical model reviews','native_review_sha256':digest(base.with_suffix('.review.json')),'canonical_review_sha256':digest(root/'reviews/daily-canonical-reference.json')})
+    return {'status':'CORRECTED_CANONICAL_MODEL_REVIEWS_QUALIFIED','image_sha256':sha,'owner_image_approval_claimed':False}

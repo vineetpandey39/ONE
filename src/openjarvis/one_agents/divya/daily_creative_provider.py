@@ -73,6 +73,63 @@ def validate_package(value,mission):
     if any(k in value for k in ('approved','owner_approved','parent_approved','visual_review','source_image_verified')):raise DraftStopped('A provider draft cannot grant image or owner review')
     return {'scene_count':24,'declared_variety_checked':True,'image_anatomy_verified':False,'measured_timing_available':False}
 
+def repair_structured_bible(record, mission):
+    """Losslessly render a provider's labeled textual directions as one string."""
+    value = record['response']
+    bible = value.get('visual_consistency_bible')
+    if not isinstance(bible, dict) or not bible or not all(
+        isinstance(key, str) and key.strip() and isinstance(direction, str) and direction.strip()
+        for key, direction in bible.items()
+    ):
+        raise DraftStopped('Expected a structured textual consistency bible')
+    revised = {**value, 'visual_consistency_bible': '\n'.join(
+        f'{key}: {direction}' for key, direction in bible.items())}
+    validate_package(revised, mission)
+    return revised
+
+def resume_structured_bible(job_id):
+    from openjarvis.one_agents import runtime
+    from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+    from .autonomy import load_policy
+    from zoneinfo import ZoneInfo
+
+    job = runtime.get_job(job_id)
+    payload = json.loads(job['task'])
+    result = json.loads(job['result'])
+    root = Path(payload['root']).resolve()
+    policy = load_policy()
+    day = datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()
+    if (job['agent_id'] != 'alankaar' or job['status'] not in ('completed','blocked','failed')
+            or payload.get('action') != 'daily_creative_package' or result.get('_blocked') is not True
+            or (result.get('blocked_reason') != 'Identity and native-frame direction required'
+                and not (payload.get('creative_bible_repair') and result.get('blocked_reason') == 'Prior creative dispatch/response stopped; explicit reconciliation required'))
+            or root != Path(policy['output_root']).resolve()/('shloka-daily-'+day)):
+        raise DraftStopped('Exact current-day rejected creative package required')
+    original = runtime.get_job(payload['provider_result_consumption_of'])
+    head = runtime.get_job(payload['parent_job'])
+    folder = root/'runtime/daily-creative-provider'
+    response = folder/'response.json'
+    stopped = folder/'stopped.json'
+    record = read(response)
+    if (head['agent_id'] != 'helios' or json.loads(head['result'])['handed_to']['job_id'] != original['id']
+            or json.loads(original['task'])['mission_id'] != payload['mission_id']
+            or json.loads(original['result'])['provider_job_id'] != record['provider_job_id']
+            or read(stopped).get('reason') != 'CREATIVE_SCHEMA_REVIEW_REQUIRED'):
+        raise DraftStopped('Original HELIOS and provider result binding required')
+    repair_structured_bible(record, read(root/'mission.json'))
+    revision = {'response_sha256':digest(response), 'stop_sha256':digest(stopped)}
+    if payload.get('creative_bible_repair') and payload['creative_bible_repair'] != revision:
+        raise DraftStopped('Previously admitted creative repair source changed')
+    with external_repair_guard(runtime._connect, job):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE status IN ('running','queued','reserved') AND (agent_id='alankaar' AND status='running' OR json_extract(CASE WHEN json_valid(task) THEN task ELSE '{}' END,'$.mission_id')=?)", (payload['mission_id'],)).fetchone()
+        if active:
+            raise DraftStopped('Existing active work must be reconciled')
+        for stop in (root/'stop.request',root/'runtime/stop.request',root/'runtime/owner-stop-pilot.json',root/'reviews/release-hold.json'):
+            if stop.exists():
+                raise DraftStopped('Operator hold: '+str(stop))
+        return runtime.enqueue_job('alankaar',json.dumps({**payload,'creative_bible_repair':revision,'repair_of':job_id,'execution_lane':'shloka_manual_production_v1'},ensure_ascii=False),mode='execute',reserved=True,dedupe_key=f'shloka:creative-bible:{job_id}:{revision["response_sha256"]}')
+
 def run(root,payload=None,*,policy_path=None,provider=None):
     from .autonomy import load_policy
     from .worker import lyrics_binding
@@ -84,7 +141,9 @@ def run(root,payload=None,*,policy_path=None,provider=None):
     source={'mission_id':m['mission_id'],'deity':m['deity'],'title':m['title'],'lyrics':m['lyrics'],'lyric_sections':m['lyric_sections'],'lyrics_sha256':fingerprint(m['lyrics']),'lyrics_review_sha256':digest(root/'reviews/lyrics.json')}
     binding=fingerprint({'source':source,'version':VERSION})
     folder=root/'runtime/daily-creative-provider';folder.mkdir(parents=True,exist_ok=True)
-    if (folder/'stopped.json').exists():raise DraftStopped('Prior creative dispatch/response stopped; explicit reconciliation required')
+    stopped=folder/'stopped.json'
+    repair=payload.get('creative_bible_repair')
+    if stopped.exists() and not repair:raise DraftStopped('Prior creative dispatch/response stopped; explicit reconciliation required')
     context=folder/'context.json';checkpoint=folder/'provider.json';intent=folder/'intent.json';responsepath=folder/'response.json'
     if context.exists():saved=read(context)
     else:saved={'binding':binding,'source':source,'recent_artifact_history':_history(root)};write(context,saved)
@@ -99,7 +158,16 @@ def run(root,payload=None,*,policy_path=None,provider=None):
       'metadata_brief:{keyword,proposed_search_title,description,tags:[],source_classification:"Original Hindi bhajan, not scripture"}}. At least6camera choices,6poses,8settings,18actions; cover every zero-based authored-line occurrence using source_line_indices. '
       'Use actual zero-based lyric_section_ids derived from source_line_indices, roles antara/mukhda/closing and concrete source_story_relevance; at least6 distinct scenes genuinely suitable for each Antara/Mukhda theme across bank, preferably each verse. Never invent story relevance to meet counts; later measured geometry/Short eligibility is separate. Thumbnail eachline1–16characters, maximum2lines, large right-side Hindi hook, fresh story-firstcomposition vs recent declaredfeatures. Metadata source-grounded; no fabricated chapter timestamps, Short cuts, image/art SHA or audio approvals. ARES will finalize after measured audio/cuts. SOURCE:'+json.dumps(source,ensure_ascii=False)+' HISTORICAL_METADATA_NOT_NEW_VISUAL_REVIEW:'+json.dumps(saved['recent_artifact_history'],ensure_ascii=False))
     steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_daily_creative','url':'https://chatgpt.com/'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':180000,'as':'daily_creative'}}]
-    if responsepath.exists():record=read(responsepath)
+    if repair:
+        if (not stopped.exists() or read(stopped).get('reason')!='CREATIVE_SCHEMA_REVIEW_REQUIRED'
+                or read(stopped).get('binding')!=binding or digest(responsepath)!=repair.get('response_sha256')
+                or digest(stopped)!=repair.get('stop_sha256')):
+            raise DraftStopped('Exact rejected creative checkpoint required')
+        record=read(responsepath)
+        if record.get('provider_job_id')!=read(checkpoint).get('job_id'):
+            raise DraftStopped('Creative response provider checkpoint mismatch')
+        record={**record,'response':repair_structured_bible(record,m)}
+    elif responsepath.exists():record=read(responsepath)
     else:
         status=Path(policy.get('chatgpt_readiness_path','E:/ONE-Suite/data/cdp_session_status.json'));_ready(status)
         data=read(status);rows=data.get('sessions',data);row=next((x for x in rows if x.get('key')==SESSION),{}) if isinstance(rows,list) else rows.get(SESSION,{})
@@ -135,13 +203,15 @@ def run(root,payload=None,*,policy_path=None,provider=None):
         raise
     target=root/'review-package/daily-creative-candidate.json'
     candidate={**record['response'],'status':'MODEL_CREATIVE_DRAFT_REVIEW_REQUIRED','provider_provenance':{'session':SESSION,'provider_job_id':record['provider_job_id'],'response_sha256':digest(responsepath),'context_sha256':digest(context),'source_binding_sha256':binding},'required_reviews':['canonical native image anatomy/identity','all native scene frames and human/deity faces/limbs','source-bound face/head ROI and portrait follow','actual audio timing and Short cuts','actual thumbnail/mobile readability and semantic freshness','ARES final measured copy'],'owner_approved':False,'mission_adopted':False}
+    if repair:
+        candidate['provider_provenance']['structured_bible_repair']={**repair,'normalized_response_sha256':fingerprint(record['response'])}
     if target.exists() and fingerprint(read(target))!=fingerprint(candidate):raise DraftStopped('Existing creative candidate changed; no overwrite')
     write(target,candidate)
     receipt={'status':'CREATIVE_PACKAGE_DRAFT_REVIEW_REQUIRED','candidate_path':str(target),'candidate_sha256':digest(target),'provider_job_id':record['provider_job_id'],'checkpoint':str(checkpoint),'source_binding_sha256':binding,'validation':audit,'images_generated':0,'paid_music_attempts':0,'mission_changed':False,'owner_review_claimed':False}
     write(folder/'receipt.json',receipt);return receipt
 
-def adopt(root,payload):
-    """Adopt authored text only through the agent; actual images remain unreviewed."""
+def adoption_inputs(root,payload):
+    """Verify the original provider response and any admitted deterministic normalization."""
     root=Path(root).resolve();m=read(root/'mission.json')
     from .autonomy import load_policy
     policy=load_policy(None)
@@ -159,12 +229,33 @@ def adopt(root,payload):
     if (raw.get('provider_job_id')!=record.get('provider_job_id') or checkpoint.get('job_id')!=record.get('provider_job_id')
         or raw.get('binding')!=record.get('binding') or fingerprint(_marked_json(raw['raw_response'],'BEGIN_SHLOKA_DAILY_CREATIVE_JSON','END_SHLOKA_DAILY_CREATIVE_JSON'))!=fingerprint(record['response'])):
         raise DraftStopped('Creative raw response/provider checkpoint lineage changed')
-    if (c['provider_provenance']['response_sha256']!=digest(response) or c['provider_provenance']['context_sha256']!=digest(context)
+    provenance = c['provider_provenance']
+    value = record['response']
+    repair = provenance.get('structured_bible_repair')
+    if repair is not None:
+        stopped = response.parent/'stopped.json'
+        if (not stopped.exists() or read(stopped).get('reason') != 'CREATIVE_SCHEMA_REVIEW_REQUIRED'
+                or read(stopped).get('binding') != record['binding']
+                or repair.get('response_sha256') != digest(response)
+                or repair.get('stop_sha256') != digest(stopped)):
+            raise DraftStopped('Creative normalization checkpoint changed')
+        value = repair_structured_bible(record, m)
+        if repair.get('normalized_response_sha256') != fingerprint(value):
+            raise DraftStopped('Creative normalized response changed')
+    if (provenance['response_sha256']!=digest(response) or provenance['context_sha256']!=digest(context)
+        or provenance.get('provider_job_id')!=record['provider_job_id']
+        or provenance.get('source_binding_sha256')!=record['binding']
         or record['binding']!=saved['binding'] or source['lyrics_sha256']!=fingerprint(m['lyrics'])
         or source['lyrics_review_sha256']!=digest(root/'reviews/lyrics.json') or source['deity']!=m['deity']
         or source['mission_id']!=m['mission_id'] or source['title']!=m['title']
-        or any(c.get(k)!=v for k,v in record['response'].items())):raise DraftStopped('Creative real-response/source lineage changed')
-    validate_package(record['response'],m)
+        or any(c.get(k)!=v for k,v in value.items())):raise DraftStopped('Creative real-response/source lineage changed')
+    validate_package(value,m)
+    return root, m, target, c
+
+
+def adopt(root,payload):
+    """Adopt authored text only through the agent; actual images remain unreviewed."""
+    root, m, target, c = adoption_inputs(root,payload)
     receipt=root/'runtime/daily-creative-provider/adoption.json'
     if receipt.exists():
         prior=read(receipt)
@@ -184,6 +275,38 @@ def adopt(root,payload):
         write(root/f'review-package/{name}.json',{**value,'draft_review_status':'AGENT_TEXT_DRAFT_NOT_IMAGE_REVIEW','creative_candidate_sha256':digest(target)})
     result={'status':'CREATIVE_TEXT_ADOPTED_CANONICAL_IMAGE_REVIEW_PENDING','candidate_sha256':digest(target),'scenes_sha256':fingerprint(scenes),'source_lyrics_sha256':fingerprint(m['lyrics']),'images_generated':0,'image_approvals_granted':False,'owner_image_review_claimed':False,'native_ROI_and_measured_timing_required':True}
     write(receipt,result);return result
+
+def resume_creative_adoption(job_id):
+    """Reserve the same current-day adoption under its original HELIOS handoff."""
+    from openjarvis.one_agents import runtime
+    from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+    from zoneinfo import ZoneInfo
+
+    job = runtime.get_job(job_id)
+    payload = json.loads(job['task'])
+    result = json.loads(job['result'])
+    day = datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()
+    if (job['agent_id'] != 'alankaar' or job['status'] not in ('completed','blocked','failed')
+            or payload.get('action') != 'adopt_daily_creative_package'
+            or payload.get('mission_id') != 'shloka-daily-'+day
+            or result.get('_blocked') is not True
+            or result.get('blocked_reason') != 'Creative real-response/source lineage changed'):
+        raise DraftStopped('Exact current-day failed creative adoption required')
+    head = runtime.get_job(payload['parent_job'])
+    if (head['agent_id'] != 'helios' or json.loads(head['result'])['handed_to']['job_id'] != job_id
+            or json.loads(head['task']).get('mission_id') != payload['mission_id']):
+        raise DraftStopped('Original HELIOS adoption handoff required')
+    root, _, target, _ = adoption_inputs(payload['root'], payload)
+    with external_repair_guard(runtime._connect, job):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE status IN ('running','queued','reserved') AND (agent_id='alankaar' AND status='running' OR json_extract(CASE WHEN json_valid(task) THEN task ELSE '{}' END,'$.mission_id')=?)", (payload['mission_id'],)).fetchone()
+        if active:
+            raise DraftStopped('Existing active work must be reconciled')
+        for stop in (root/'stop.request',root/'runtime/stop.request',root/'runtime/owner-stop-pilot.json',root/'reviews/release-hold.json'):
+            if stop.exists():
+                raise DraftStopped('Operator hold: '+str(stop))
+        return runtime.enqueue_job('alankaar',json.dumps({**payload,'repair_of':job_id,'execution_lane':'shloka_manual_production_v1'},ensure_ascii=False),mode='execute',reserved=True,dedupe_key=f'shloka:creative-adoption:{job_id}:{digest(target)}')
+
 
 def require_reference(root,mission):
     """Call before images limit>1; a textual anatomy promise is never image QC."""

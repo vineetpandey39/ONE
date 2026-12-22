@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'resolve_canonical_source_hold','adopt_focused_canonical','repair_premium_scene','approve_owner_lyrics','recover_daily_creative_schema','adopt_daily_creative_schema','authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -13,8 +13,13 @@ def advance(root,enqueue,get_job):
   if a.get('approved') is not True or not a.get('reviewer') or a.get('mission_id')!=m['mission_id'] or Path(a.get('root','')).resolve()!=root:raise Blocked('Reviewed current-mission stage admission required')
   path=root/'runtime/production-continuation.json';state=read(path) if path.exists() else {'admission_sha256':digest(packet),'steps':{}}
   if state['admission_sha256']!=digest(packet):raise Blocked('Stage admission changed; explicit reconciliation required')
+  hold=root/'reviews/native-source-hold.json'
+  if hold.exists() and read(hold).get('active') is True and not a.get('steps'):
+   state.update(status='BLOCKED_NATIVE_SOURCE_REVIEW_REQUIRED',source_hold_sha256=digest(hold));write(path,state);return state
   for i,step in enumerate(a.get('steps') or []):
    action=step['action']
+   if hold.exists() and read(hold).get('active') is True and not source_hold_allows(root,m,read(hold),step):
+    state.update(status='BLOCKED_NATIVE_SOURCE_REVIEW_REQUIRED',stage=i,source_hold_sha256=digest(hold));write(path,state);return state
    if action not in ALLOWED:raise Blocked('Unsupported production stage')
    if not step.get('bindings'):raise Blocked('Every stage requires reviewed source bindings')
    for name,h in step['bindings'].items():
@@ -34,11 +39,13 @@ def advance(root,enqueue,get_job):
      seen.add(job['id']);status=job['status'];result=job.get('result') or '{}';result=json.loads(result) if isinstance(result,str) else result
      if status=='completed' and result.get('handed_to'):
       job=get_job(result['handed_to']['job_id']);continue
-     if status=='blocked' and result.get('provider_pending'):
+     if status in ('blocked','completed') and result.get('provider_pending'):
       pending=root/'runtime/provider-continuations'/(job['id']+'.json')
       if pending.exists() and read(pending).get('consumption_job_id'):
        job=get_job(read(pending)['consumption_job_id']);continue
       state.update(status='WAITING_EXISTING_PROVIDER_RESULT',stage=i);write(path,state);return state
+     if result.get('_blocked'):
+      state.update(status='BLOCKED_STAGE_REVIEW_REQUIRED',stage=i,actual_job_id=job['id']);write(path,state);return state
      if status=='completed':row.update(status='COMPLETE',actual_terminal_job=job['id']);break
      state.update(status='WAITING_CHILD' if status in ('reserved','running','queued') else 'BLOCKED_STAGE_REVIEW_REQUIRED',stage=i,actual_job_id=job['id']);write(path,state);return state
     continue
@@ -240,3 +247,14 @@ def server_ready(root,role,state,path,index):
   captions=module._json('https://www.googleapis.com/youtube/v3/captions?part=snippet&videoId='+ids[0],headers={'Authorization':'Bearer '+access}).get('items') or []
   ready=any(c.get('snippet',{}).get('language')=='hi' and c['snippet'].get('status')=='serving' for c in captions)
  state.update(status='SERVER_READY' if ready else 'WAITING_READONLY_SERVER_PROCESSING',stage=index);write(path,state);return ready
+
+
+def source_hold_allows(root,mission,hold,step):
+ """Only source-bound readonly QA and its verified resolution can run under hold."""
+ if step.get('action') not in {'native_image_review','review_daily_canonical_reference','resolve_canonical_source_hold'}:return False
+ source=Path(root)/mission['scenes'][0]['image'];sha=digest(source);payload=step.get('payload',{})
+ adoption=Path(root)/'reviews/focused-canonical-adoption.json'
+ return (hold.get('selected_candidate_sha256')==sha and payload.get('image_sha256')==sha
+         and (step['action']!='native_image_review' or payload.get('image')==mission['scenes'][0]['image'])
+         and adoption.exists() and hold.get('adoption_receipt_sha256')==digest(adoption)
+         and read(adoption).get('candidate_sha256')==sha)
