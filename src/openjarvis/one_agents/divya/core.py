@@ -5,6 +5,7 @@ import json
 import math
 import os
 import time
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,9 +20,30 @@ def read(path):
 def write(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.tmp')
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
-    os.replace(temporary, path)
+    # Serialize before opening any file; invalid values cannot damage prior state.
+    data = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
+    temporary = None
+    try:
+        # A unique same-directory file prevents concurrent writers sharing a .tmp.
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix=path.name + '.', suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Windows readers can briefly deny replacement; never truncate to work around it.
+        for attempt in range(8):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.005 * (attempt + 1))
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()).hexdigest()
