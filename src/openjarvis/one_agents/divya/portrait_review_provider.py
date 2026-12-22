@@ -5,7 +5,7 @@ from pathlib import Path
 from .core import Blocked, artifact, digest, fingerprint, read, write
 from .daily_lyrics_provider import DraftPending, DraftStopped, _ready
 
-VERSION = 'shloka-native-roi-v1'
+VERSION = 'shloka-native-roi-visible-local-source-v2'
 
 
 def rectangle(value):
@@ -78,8 +78,17 @@ def review(root, payload, *, provider=None):
         prompt = ('Inspect EXACT attached full-native image. Locate the principal devotional deity. '
                   'Return normalized ORIGINAL image coordinates [left,top,right,bottom] for complete head '
                   'including crown/hair/crescent/ears, not face alone. Include every visible deity, human devotee, '
-                  'child and animal face/head in protected_regions so overlays avoid each of them. '
-                  'Never infer hidden pixels; uncertain or source-clipped principal deity head verdict HOLD. '
+                  'child and animal face/head in protected_regions so overlays avoid each of them, including '
+                  'clearly depicted deity heads in paintings, framed pictures and statues. '
+                  'Complete head means the complete VISIBLE crown/finial/hair outer silhouette and principal face '
+                  'are inside the native frame. An opposite ear naturally hidden by hair, ornaments or head angle '
+                  'remains unverified; do not invent its geometry or reject an otherwise complete visible silhouette '
+                  'solely for that natural occlusion. A genuinely cropped crown/face, obstructed principal identity '
+                  'or uncertain visible boundary MUST remain HOLD. '
+                  'The source SHA is local correlation metadata only. Uploads may be transcoded/resized: do not '
+                  'compute or certify original byte equality from a mounted attachment, and do not reject visible '
+                  'ROI merely for processed-image byte differences. Local code independently verifies the original '
+                  'source SHA before and after review and binds the actual upload/job/response. '
                   'Do not provide anatomy approval or human approval. JSON between '+begin+' and '+end+
                   ': {verdict:"OBSERVED|HOLD",head_bounds:[0,0,1,1],protected_regions:[[0,0,1,1]],'
                   'complete_head_observed:true,evidence:"actual observed location and boundaries"}. '
