@@ -290,7 +290,9 @@ def resolve_canonical_source_hold(root,payload):
     root=Path(root);m=read(root/'mission.json');image=m['scenes'][0]['image'];source,sha,base=_files(root,image)
     hold=read(root/'reviews/native-source-hold.json')
     if hold.get('active') is not True or payload.get('image_sha256')!=sha or hold.get('selected_candidate_sha256')!=sha:raise Blocked('Exact corrected source hold required')
-    row=read(base.with_suffix('.review.json'));response=base.with_suffix('.response.json');actual=read(response)
+    row=read(base.with_suffix('.review.json'))
+    from .core import artifact
+    response=artifact(root,row['provider_response_path']) if row.get('provider_response_path') else base.with_suffix('.response.json');actual=read(response)
     if (row.get('source_sha256')!=sha or row.get('image')!=image or row.get('response_sha256')!=digest(response)
         or actual.get('source_sha256')!=sha or actual.get('verdict')!=row.get('verdict') or actual.get('job_id')!=row.get('provider_job_id')):raise Blocked('Actual corrected native model lineage required')
     validate(row['verdict']);require_reference(root,m)
