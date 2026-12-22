@@ -60,6 +60,14 @@ def advance(root,enqueue,get_job):
    if payload['root']!=str(root) or payload['channel_id']!=m['channel_id'] or payload['mission_id']!=m['mission_id']:raise Blocked('Stage payload changes scope')
    job=enqueue('helios',json.dumps(payload,ensure_ascii=False),mode='execute',reserved=True,dedupe_key='shloka:production-stage:'+m['mission_id']+':'+digest(packet)+':'+str(i))
    row.update(head=job['id'],status='QUEUED');state.update(status='WAITING_CHILD',stage=i);write(path,state);return state
+  if a.get('continue_automatic_after_complete') is True:
+   for i in range(len(a.get('steps') or [])):
+    row=state['steps'].get(str(i),{});terminal=row.get('actual_terminal_job')
+    if row.get('status')!='COMPLETE' or not terminal:raise Blocked('Automatic handoff requires actual terminal jobs for every admitted stage')
+    job=get_job(terminal);result=job.get('result') or '{}';result=json.loads(result) if isinstance(result,str) else result
+    if job.get('status')!='completed' or result.get('provider_pending') or result.get('_blocked') or result.get('handed_to'):raise Blocked('Automatic handoff cannot accept pending, negative or unconsumed stage results')
+   state['status']='ADMITTED_PRODUCTION_STAGES_COMPLETE';write(path,state)
+   return {**state,'automatic_continuation':automatic(root,enqueue,get_job)}
   state['status']='ADMITTED_PRODUCTION_STAGES_COMPLETE';write(path,state);return state
 
 

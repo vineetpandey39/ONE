@@ -11,7 +11,7 @@ def adopt(root,payload):
  if digest(audio)!=c['audio_sha256'] or digest(rawpath)!=c['raw_transcript_sha256']:raise Blocked('Caption source changed')
  if receipt.exists():
   prior=read(receipt)
-  if prior['candidate_sha256']==digest(path) and prior['cue_sha256']==digest(canonical) and digest(archive)==c['canonical_input_cue_sha256']:return prior
+  if prior['candidate_sha256']==digest(path) and prior['cue_sha256']==digest(canonical) and digest(archive)==c['canonical_input_cue_sha256']:return project_timing_review(root,payload,prior)
   raise Blocked('Existing caption adoption differs; review required')
  if digest(canonical)!=c['canonical_input_cue_sha256']:raise Blocked('Canonical input cues changed')
  old=read(canonical);expected_count=len(m.get('lyrics') or [])
@@ -45,4 +45,17 @@ def adopt(root,payload):
  effective=root/'qa/effective-word-timing.json';write(effective,{'status':'TECHNICALLY_ADOPTED_RAW_TIMING_NOT_INDEPENDENT_VERIFICATION','audio_sha256':digest(audio),'raw_transcript_sha256':digest(rawpath),'candidate_sha256':digest(path),'canonical_input_cues_path':'lineage/captions-before-timing-correction/lyrics-cues.json','canonical_input_cue_sha256':digest(archive),'authorization_reference':payload['authorization_reference'],'human_listening_claim':False,'new_asr_performed':False,'cues':out,'segments':[{'start':x['start'],'end':x['end'],'text':x['text'],'words':x['measured_words'],'timing_provenance':'UNCONDITIONED_LOCAL_ASR_RAW_WORD_UNIONS'} for x in out]})
  write(canonical,[{k:x[k] for k in ('start','end','text','timing_source','word_groups')} for x in out])
  write(root/'qa/caption-alignment-diagnostic.json',{'status':'TECHNICALLY_ADOPTED_RAW_TIMING_NOT_INDEPENDENT_VERIFICATION','audio_sha256':digest(audio),'transcript_sha256':digest(rawpath),'raw_transcript_sha256':digest(rawpath),'effective_word_timing_path':'qa/effective-word-timing.json','effective_word_timing_sha256':digest(effective),'candidate_sha256':digest(path),'human_listening_claim':False,'independent_pronunciation_verification':False,'occurrences':[{'occurrence':x['occurrence'],'expected':x['text'],'start':x['start'],'end':x['end'],'observed_asr':' '.join(w['word'] for w in x['measured_words']),'character_similarity':x['similarity'],'status':'TECHNICAL_TIMING_ADOPTED_UNCERTAINTY_RETAINED'} for x in out]})
- result={'status':'RAW_CAPTION_TIMING_TECHNICALLY_ADOPTED','candidate_sha256':digest(path),'cue_sha256':digest(canonical),'audio_sha256':digest(audio),'raw_transcript_sha256':digest(rawpath),'archived_input_cue_sha256':digest(archive),'lines':expected_count,'groups':sum(len(x['word_groups']) for x in out),'independent_phonetic_pass':False};write(receipt,result);return result
+ result={'status':'RAW_CAPTION_TIMING_TECHNICALLY_ADOPTED','candidate_sha256':digest(path),'cue_sha256':digest(canonical),'audio_sha256':digest(audio),'raw_transcript_sha256':digest(rawpath),'archived_input_cue_sha256':digest(archive),'lines':expected_count,'groups':sum(len(x['word_groups']) for x in out),'independent_phonetic_pass':False};write(receipt,result);return project_timing_review(root,payload,result)
+
+
+def project_timing_review(root,payload,result):
+ """Project a consumed technical decision; no onset, phonetic or encoded QC claim."""
+ if not payload.get('reviewer'):return result
+ from .core import require_review,fingerprint
+ root=Path(root);m=read(root/'mission.json')
+ if payload.get('technical_adoption_authorized') is not True or not payload.get('authorization_reference'):raise Blocked('Explicit technical timing reviewer required')
+ if result.get('candidate_sha256')!=payload.get('candidate_sha256') or result.get('cue_sha256')!=digest(root/'lyrics-cues.json') or result.get('audio_sha256')!=digest(selected_music(root)):raise Blocked('Consumed timing adoption source changed')
+ owner=require_review(root,'music-and-pronunciation',{'audio_sha256':result['audio_sha256'],'lyrics_sha256':fingerprint(m['lyrics'])})
+ if owner.get('reviewer')!='Owner':raise Blocked('Actual source-bound owner audio review required')
+ write(root/'qa/music-timing-review.json',{'status':'SOURCE_BOUND_MEASURED_TIMING_TECHNICALLY_ADOPTED','reviewer':payload['reviewer'],'authorization_reference':payload['authorization_reference'],'candidate_sha256':result['candidate_sha256'],'cue_sha256':result['cue_sha256'],'audio_sha256':result['audio_sha256'],'raw_transcript_sha256':result['raw_transcript_sha256'],'owner_audio_review_sha256':digest(root/'reviews/music-and-pronunciation.json'),'automatic_render_allowed':True,'scope':'Measured timing input gate only; all image, crop, onset, gold-marker and encoded quality gates remain required','first_word_prefix_certified':False,'independent_phonetic_pass':False,'encoded_sync_approved':False})
+ return result
