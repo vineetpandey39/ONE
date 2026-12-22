@@ -18,6 +18,16 @@ VOCAL_STYLES = {
  'energetic_festival': {'direction':'joyous devotional ensemble, dhol, mridangam, cymbals, energetic sung chorus', 'tts_voice_id':'xXkBR6e4rJbGFb4Y0JLx'},
 }
 
+def visual_preset(mission):
+    """Resolve an omitted preset only from an unambiguous declared deity."""
+    key = mission.get('preset')
+    if key is None:
+        matches = [name for name, preset in PRESETS.items() if preset['deity'] == mission.get('deity')]
+        if len(matches) != 1:
+            raise ValueError('Missing visual preset for declared deity')
+        key = matches[0]
+    return PRESETS[{'HANUMAN': 'HANUMAN_DIVINE_POWER'}.get(key, key)]
+
 VISUAL_BIBLE = ('Respectful cinematic devotional painting of Shiva meditating at Mount Kailash. '
  'Consistent calm face, ash-blue skin, matted hair with crescent moon, visible third eye, rudraksha beads, '
  'serpent around neck, modest traditional seated attire. Two anatomically correct arms. '

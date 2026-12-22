@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'audit_short_encoded_transport','refine_short_hook_sources','adopt_focused_scene','private_delivery','private_delivery_finalize','authorize_private_delivery','audit_short_derivative_transport','build_derived_storyboard','apply_curated_overlays','amend_short_hook_sources','create_short_audio_derivative','resolve_canonical_source_hold','adopt_focused_canonical','repair_premium_scene','approve_owner_lyrics','recover_daily_creative_schema','adopt_daily_creative_schema','authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'recover_render_preset','audit_short_encoded_transport','refine_short_hook_sources','adopt_focused_scene','private_delivery','private_delivery_finalize','authorize_private_delivery','audit_short_derivative_transport','build_derived_storyboard','apply_curated_overlays','amend_short_hook_sources','create_short_audio_derivative','resolve_canonical_source_hold','adopt_focused_canonical','repair_premium_scene','approve_owner_lyrics','recover_daily_creative_schema','adopt_daily_creative_schema','authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -137,6 +137,7 @@ def automatic(root,enqueue,get_job):
     if (root/'audio/local-transcript.json').exists() and not (root/'qa/caption-timing-candidate.json').exists():action='sequential_timing_candidate'
     else:return pause('WAITING_SEQUENTIAL_MEASURED_TIMING_REVIEW')
    if action:return queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job)
+   if m.get('preset') is None:return queue_automatic(root,m,state,statepath,'recover_render_preset',{'mission_sha256':digest(root/'mission.json')},enqueue,get_job)
    if not (root/'edit/v2/caption-cues.json').exists() or not (root/'edit/v2/beat-map.json').exists():return queue_automatic(root,m,state,statepath,'prepare_production_review',{'long_only':True},enqueue,get_job)
    if not (root/'qa/word-marker-consumer-admission.json').exists():return queue_automatic(root,m,state,statepath,'word_marker_prepare',{},enqueue,get_job)
    derived=any((root/'audio/short-derivatives').glob('*/agent-preparation.json'))
@@ -149,6 +150,10 @@ def automatic(root,enqueue,get_job):
      return queue_automatic(root,m,state,statepath,'prepare_short_derivatives',read(prepared),enqueue,get_job)
     return queue_automatic(root,m,state,statepath,'shorts_plan',{},enqueue,get_job)
    local=read(planpath).get('local_derivative_sources') is True
+   if local and not (root/'qa/derived-short-render-admission.json').exists():
+    prepared=root/'runtime/derived-storyboard-prepare-payload.json'
+    if not prepared.exists():return pause('WAITING_ACTUAL_SOURCE_BOUND_DERIVATIVE_PREPARATION_PAYLOAD')
+    return queue_automatic(root,m,state,statepath,'prepare_short_derivatives',read(prepared),enqueue,get_job)
    proofname='qa/derived-moving-storyboard-production.json' if local else 'qa/moving-storyboard-production.json'
    if not (root/proofname).exists():return queue_automatic(root,m,state,statepath,'build_derived_storyboard' if local else 'moving_storyboard',{},enqueue,get_job)
    inputs=render_inputs(root)
