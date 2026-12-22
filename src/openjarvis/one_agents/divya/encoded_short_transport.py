@@ -10,7 +10,7 @@ def _binding(root):
     if len(plan.get('shorts',[]))!=2:raise Blocked('Two local derivative cuts required')
     paths=[pp,selected_music(root),root/'lyrics-cues.json',root/'audio/local-transcript.json',root/'edit/v2/caption-cues.json',root/'reviews/short-derivative-caption-mapping.json',root/'qa/short-tempo-transport-measurements.json',root/'qa/encoded-audio-source-binding.json',root/'audio/master.wav',root/'audio/mastering.json']
     for n,cut in enumerate(plan['shorts'],1):
-        mp=artifact(root,cut['audio_edit_map']);paths += [mp,mp.parent/'audio.wav']
+        mp=artifact(root,cut['audio_edit_map']);paths += [mp,mp.parent/'audio.wav',mp.parent/'gap-edited.wav']
         for name in (f'short-0{n}-v2',f'part-{n}'):
             movie=root/'edit/unbranded'/(name+'.mp4');paths += [movie,movie.with_suffix('.subscribe.json')]
     return {'applicable':True,'files':{str(p.resolve()):digest(p) for p in paths}},plan
@@ -58,7 +58,7 @@ def audit(root,payload=None):
         old=read(target)
         if old.get('status')=='FINAL_ENCODED_SHORT_TRANSPORT_AND_ALIAS_IDENTITY_PASS' and old.get('binding')==binding:return old
     physical=read(root/'qa/encoded-audio-source-binding.json');transport=read(root/'qa/short-tempo-transport-measurements.json')
-    if physical.get('normal_agent_physical_audit') is not True or physical.get('source_sha256')!=digest(selected_music(root)) or len(physical.get('shorts',[]))!=2:raise Blocked('Actual current physical producer receipt required')
+    if physical.get('normal_agent_physical_audit') is not True or physical.get('source_sha256')!=digest(selected_music(root)) or len(physical.get('shorts',[]))!=2 or physical.get('master_audio_sha256')!=digest(root/'audio/master.wav') or physical.get('mastering_receipt_sha256')!=digest(root/'audio/mastering.json'):raise Blocked('Actual current physical producer receipt required')
     rows=[]
     for n,cut in enumerate(plan['shorts'],1):
         checked=verify(root,cut);edit=checked['edit'];movie=root/f'edit/unbranded/short-0{n}-v2.mp4';alias=root/f'edit/unbranded/part-{n}.mp4';mp=artifact(root,cut['audio_edit_map'])
@@ -69,7 +69,7 @@ def audit(root,payload=None):
         for path in (movie,alias):
             if read(path.with_suffix('.subscribe.json')).get('master_sha256')!=digest(path):raise Blocked('Final CTA receipt hash changed')
         records=[r for r in transport['records'] if r.get('output_sha256')==edit['output_sha256'] and r.get('edit_map_sha256')==digest(mp)]
-        if len(records)!=1 or records[0].get('source_reconstruction_exact_pcm') is not True or records[0].get('peak_identifiability_policy')!='single-lobe-v1' or records[0].get('source_sha256')!=digest(selected_music(root)):raise Blocked('Exact PCM single-lobe transport proof required')
+        if len(records)!=1 or records[0].get('source_reconstruction_exact_pcm') is not True or records[0].get('peak_identifiability_policy')!='single-lobe-v1' or records[0].get('source_sha256')!=digest(selected_music(root)) or records[0].get('intermediate_sha256')!=digest(mp.parent/'gap-edited.wav'):raise Blocked('Exact PCM single-lobe transport proof required')
         measured=_bounds(edit,records[0],row);original_packets=_packets(movie);alias_packets=_packets(alias)
         if original_packets!=alias_packets:raise Blocked('Canonical alias ordered audio/video payload or clocks differ')
         rows.append({'id':cut['id'],'final_sha256':digest(movie),'alias_sha256':digest(alias),'ordered_av_packet_identity_sha256':fingerprint(original_packets),'measurements':measured,'complete_section_verified':True})

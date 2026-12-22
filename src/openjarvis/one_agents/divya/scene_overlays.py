@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 VERSION='devotional-scene-rich-v2'
+MAX_REVIEWED_FACE_REGIONS=32
 
 SUPPORTED_LAYERS=frozenset({'golden_rays','cloud_drift','sun_pollen','low_mist',
     'water_glints','incense_ribbons','rising_embers','flower_petals','diya_bloom','floating_chaff'})
@@ -58,8 +59,8 @@ def protection(scene):
     regions=scene.get('overlay_face_regions')
     if regions is None:
         regions=[scene.get('overlay_face_region',(.18,.02,.82,.67))]
-    if not isinstance(regions,(list,tuple)) or not 1<=len(regions)<=8:
-        raise ValueError('One to eight reviewed face regions required')
+    if not isinstance(regions,(list,tuple)) or not 1<=len(regions)<=MAX_REVIEWED_FACE_REGIONS:
+        raise ValueError('One to thirty-two reviewed face regions required')
     validated=[]
     for bounds in regions:
         if (not isinstance(bounds,(list,tuple)) or len(bounds)!=4
