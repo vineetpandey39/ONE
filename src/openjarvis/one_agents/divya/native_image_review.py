@@ -3,7 +3,8 @@ from pathlib import Path
 from .core import read,write,digest,fingerprint,artifact,Blocked
 from .daily_lyrics_provider import _ready,DraftPending,DraftStopped
 
-REVIEW_PROTOCOL='visible-head-occlusion-qualified-v2'
+LEGACY_HEAD_REVIEW_PROTOCOL='visible-head-occlusion-qualified-v2'
+REVIEW_PROTOCOL='visible-transition-local-source-v4'
 VALIDATOR_VERSION='partial-visible-occlusion-qualified-v3'
 TRANSITION_REVIEW_PROTOCOL='visible-transition-occlusion-qualified-v3'
 
@@ -54,17 +55,22 @@ def review(root,payload,*,provider=None):
         if saved.get('response_sha256')!=digest(actual_path) or actual.get('source_sha256')!=sha or actual.get('job_id')!=saved.get('provider_job_id') or actual.get('verdict')!=saved.get('verdict'):raise Blocked('Cached native actual response lineage changed')
         return {**saved,'audit':validate(saved['verdict']),'cache_consumer_validator_version':VALIDATOR_VERSION,'new_provider_requests':0}
     protocol=payload.get('review_protocol',REVIEW_PROTOCOL)
-    if protocol not in {REVIEW_PROTOCOL,TRANSITION_REVIEW_PROTOCOL}:raise Blocked('Unsupported native image review protocol')
+    if protocol not in {REVIEW_PROTOCOL,LEGACY_HEAD_REVIEW_PROTOCOL,TRANSITION_REVIEW_PROTOCOL}:raise Blocked('Unsupported native image review protocol')
     base=base.parent/sha/protocol/'assessment'
     response=base.with_suffix('.response.json');checkpoint=base.with_suffix('.provider.json');intent=base.with_suffix('.intent.json')
     if payload.get('consume_existing_only') is True and not response.exists():raise Blocked('Saved native model response required; no new provider dispatch authorized')
     begin='BEGIN_SHLOKA_NATIVE_REVIEW_JSON';end='END_SHLOKA_NATIVE_REVIEW_JSON'
     prompt=('Inspect this EXACT attached FULL NATIVE image, not a contact sheet. Trace each visible hip→knee→calf→ankle→foot separately; two visible feet alone is NOT approval. Check impossible foot placement, disconnected legs, proportions, extra fingers, deity skin incl innerpalms/feet, complete hair/crescent/ears, humans and animals. Bovine hooves must not be human toes. Natural cloth/body occlusion is NOT missing leg; do not certify invisible joints. WHOLE_HEAD means the complete VISIBLE outer crown/finial/hair silhouette and face lie inside the native frame with no clipped edge. A naturally hidden opposite ear behind hair, ornaments or head angle does NOT by itself fail whole_head: use clear for the visible framing and explicitly qualify the hidden ear as unverified. Cropped crown/finial/face, obstructed deity identity, or genuinely ambiguous visible framing MUST remain uncertain/contradictory and HOLD. Never certify unseen ear geometry or perfect anatomy. If a critical visible connection is uncertain HOLD, contradiction REJECT. No perfect anatomy claim. Return JSON between '+begin+' and '+end+' schema {verdict:"PASS_QUALIFIED|HOLD|REJECT",observations:"specific source observations",perfect_anatomy_claimed:false,leg_chains:{left:{hip_to_knee:{visible:true,state:"connected|naturally_occluded|not_visible|contradictory|unknown",evidence:"specific"},knee_to_calf:{...},calf_to_ankle:{...},ankle_to_foot:{...}},right:{same four fields}},checks:{hands_digits:{state:"clear|naturally_occluded|not_applicable|uncertain|contradictory",evidence:"specific"},body_proportions:{...},skin_consistency:{...},whole_head:{...},animal_hooves:{...}}}. Ground all observations in actual attachment. SourceSHA '+sha)
-    if protocol==TRANSITION_REVIEW_PROTOCOL:
+    if protocol in {TRANSITION_REVIEW_PROTOCOL,REVIEW_PROTOCOL}:
         prompt += (' VISIBILITY IS PER TRANSITION: visible=true means the actual connecting segment between the two named joints is traceable, not merely that either endpoint is visible. '
                    'When an opaque garment or foreground object hides the connecting segment, even if both endpoints are visible, record visible=false and naturally_occluded only when the visible endpoints and occluder are anatomically plausible. '
                    'Describe the occluder, visible endpoints and unverified connection explicitly. If visible geometry is contradictory, record contradictory and REJECT regardless of occlusion. If a visible transition cannot be traced or the occlusion explanation is uncertain, HOLD. '
                    'Before responding, cross-check every row: connected requires visible=true; naturally_occluded and not_visible require visible=false; a visible unknown or contradictory row cannot coexist with PASS_QUALIFIED.')
+    if protocol==REVIEW_PROTOCOL:
+        prompt += (' SOURCE PROVENANCE IS ENFORCED LOCALLY: the supplied source SHA is correlation metadata for the original native file, not a byte-equality test for a mounted ChatGPT attachment. '
+                   'The upload service may transcode or resize the visual attachment. You must not compute or certify source byte equality, and must not reject visual quality merely because processed attachment bytes differ. '
+                   'The local agent independently checks the original file SHA before and after review and binds the actual upload/job/response. Assess only the actual visible image here. '
+                   'Naturally concealed connecting segments are unverified, not certified connected. A plausible cloth-occluded connection with no visible contradiction may be qualified; genuine visible extra/fused/disconnected limbs, uncertain visible transitions, clipped crown/face or obstructed identity MUST remain HOLD/REJECT.')
     steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_native_anatomy','url':'https://chatgpt.com/'}},{'action':'upload_image_to_chatgpt','args':{'path':str(source),'as':'full_native_attached'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':240000,'as':'native_review'}}]
     if response.exists():record=read(response)
     else:
