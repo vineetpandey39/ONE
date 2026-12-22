@@ -4,6 +4,8 @@ from .core import read,write,digest,fingerprint,artifact,Blocked
 from .daily_lyrics_provider import _ready,DraftPending,DraftStopped
 
 REVIEW_PROTOCOL='visible-head-occlusion-qualified-v2'
+VALIDATOR_VERSION='partial-visible-occlusion-qualified-v3'
+TRANSITION_REVIEW_PROTOCOL='visible-transition-occlusion-qualified-v3'
 
 CHAIN_STATES={'connected','naturally_occluded','not_visible','contradictory','unknown'}
 PARTS=('hip_to_knee','knee_to_calf','calf_to_ankle','ankle_to_foot')
@@ -14,12 +16,13 @@ def validate(verdict):
     if not isinstance(verdict.get('observations'),str) or not verdict['observations'].strip():raise Blocked('Native review observations required')
     chains=verdict.get('leg_chains') or {}
     if set(chains)!={'left','right'}:raise Blocked('Separate left/right native joint tracing required')
-    critical=[]
+    critical=[];partial=[]
     for side,parts in chains.items():
         if set(parts)!=set(PARTS):raise Blocked('Complete hip/knee/calf/ankle/foot trace required')
         for part,row in parts.items():
             if row.get('state') not in CHAIN_STATES or type(row.get('visible')) is not bool or not row.get('evidence'):raise Blocked('Each joint needs visible/occlusion evidence')
-            if row['state']=='contradictory' or (row['visible'] and row['state'] in {'unknown','not_visible','naturally_occluded'}):critical.append(side+':'+part)
+            if row['state']=='contradictory' or (row['visible'] and row['state'] in {'unknown','not_visible'}):critical.append(side+':'+part)
+            if row['visible'] and row['state']=='naturally_occluded':partial.append(side+':'+part)
             if row['state']=='connected' and row['visible'] is not True:raise Blocked('Invisible joint cannot be certified connected')
     checks=verdict.get('checks') or {}
     if set(checks)!=set(CHECKS):raise Blocked('Native head/skin/hands/proportion/animal checks required')
@@ -30,7 +33,7 @@ def validate(verdict):
     if verdict.get('perfect_anatomy_claimed') is not False:raise Blocked('No perfect anatomy claim permitted')
     if critical and verdict['verdict']=='PASS_QUALIFIED':raise Blocked('Positive native review contradicts unresolved visible joints/checks: '+','.join(critical))
     if verdict['verdict']!='PASS_QUALIFIED':raise Blocked('Native anatomy operator review required: '+verdict['verdict'])
-    return {'qualified':True,'critical_unresolved':False,'occluded_joints_certified':False}
+    return {'qualified':True,'critical_unresolved':False,'occluded_joints_certified':False,'partially_visible_occluded_connections_unverified':partial,'validator_version':VALIDATOR_VERSION}
 
 def _files(root,image):
     selected={x['image'] for x in read(root/'mission.json')['scenes']}
@@ -47,10 +50,17 @@ def review(root,payload,*,provider=None):
         saved=read(receipt)
         if saved['source_sha256']!=sha:raise Blocked('Native review stale')
         validate(saved['verdict']);return saved
-    base=base.parent/sha/REVIEW_PROTOCOL/'assessment'
+    protocol=payload.get('review_protocol',REVIEW_PROTOCOL)
+    if protocol not in {REVIEW_PROTOCOL,TRANSITION_REVIEW_PROTOCOL}:raise Blocked('Unsupported native image review protocol')
+    base=base.parent/sha/protocol/'assessment'
     response=base.with_suffix('.response.json');checkpoint=base.with_suffix('.provider.json');intent=base.with_suffix('.intent.json')
     begin='BEGIN_SHLOKA_NATIVE_REVIEW_JSON';end='END_SHLOKA_NATIVE_REVIEW_JSON'
     prompt=('Inspect this EXACT attached FULL NATIVE image, not a contact sheet. Trace each visible hip→knee→calf→ankle→foot separately; two visible feet alone is NOT approval. Check impossible foot placement, disconnected legs, proportions, extra fingers, deity skin incl innerpalms/feet, complete hair/crescent/ears, humans and animals. Bovine hooves must not be human toes. Natural cloth/body occlusion is NOT missing leg; do not certify invisible joints. WHOLE_HEAD means the complete VISIBLE outer crown/finial/hair silhouette and face lie inside the native frame with no clipped edge. A naturally hidden opposite ear behind hair, ornaments or head angle does NOT by itself fail whole_head: use clear for the visible framing and explicitly qualify the hidden ear as unverified. Cropped crown/finial/face, obstructed deity identity, or genuinely ambiguous visible framing MUST remain uncertain/contradictory and HOLD. Never certify unseen ear geometry or perfect anatomy. If a critical visible connection is uncertain HOLD, contradiction REJECT. No perfect anatomy claim. Return JSON between '+begin+' and '+end+' schema {verdict:"PASS_QUALIFIED|HOLD|REJECT",observations:"specific source observations",perfect_anatomy_claimed:false,leg_chains:{left:{hip_to_knee:{visible:true,state:"connected|naturally_occluded|not_visible|contradictory|unknown",evidence:"specific"},knee_to_calf:{...},calf_to_ankle:{...},ankle_to_foot:{...}},right:{same four fields}},checks:{hands_digits:{state:"clear|naturally_occluded|not_applicable|uncertain|contradictory",evidence:"specific"},body_proportions:{...},skin_consistency:{...},whole_head:{...},animal_hooves:{...}}}. Ground all observations in actual attachment. SourceSHA '+sha)
+    if protocol==TRANSITION_REVIEW_PROTOCOL:
+        prompt += (' VISIBILITY IS PER TRANSITION: visible=true means the actual connecting segment between the two named joints is traceable, not merely that either endpoint is visible. '
+                   'When an opaque garment or foreground object hides the connecting segment, even if both endpoints are visible, record visible=false and naturally_occluded only when the visible endpoints and occluder are anatomically plausible. '
+                   'Describe the occluder, visible endpoints and unverified connection explicitly. If visible geometry is contradictory, record contradictory and REJECT regardless of occlusion. If a visible transition cannot be traced or the occlusion explanation is uncertain, HOLD. '
+                   'Before responding, cross-check every row: connected requires visible=true; naturally_occluded and not_visible require visible=false; a visible unknown or contradictory row cannot coexist with PASS_QUALIFIED.')
     steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_native_anatomy','url':'https://chatgpt.com/'}},{'action':'upload_image_to_chatgpt','args':{'path':str(source),'as':'full_native_attached'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':240000,'as':'native_review'}}]
     if response.exists():record=read(response)
     else:
@@ -73,10 +83,10 @@ def review(root,payload,*,provider=None):
         from openjarvis.one_agents.planexium_adapters import _marked_json
         try:verdict=_marked_json(raw,begin,end)
         except Exception as e:raise DraftStopped('Malformed native review archived; no new request') from e
-        record={'job_id':job,'source_sha256':sha,'review_protocol':REVIEW_PROTOCOL,'verdict':verdict};write(response,record)
+        record={'job_id':job,'source_sha256':sha,'review_protocol':protocol,'verdict':verdict};write(response,record)
     if digest(source)!=sha or record['source_sha256']!=sha:raise Blocked('Native source changed during review')
     audit=validate(record['verdict'])
-    result={'status':'MODEL_NATIVE_REVIEW_PASS_QUALIFIED','image':image,'source_sha256':sha,'verdict':record['verdict'],'audit':audit,'provider_job_id':record['job_id'],'response_sha256':digest(response),'provider_response_path':str(response.relative_to(root)),'review_protocol':REVIEW_PROTOCOL,'reviewer':'Dedicated Shloka ChatGPT model full-native review','human_owner_approval_claimed':False,'scope':'Full-native model assessment, not perfect anatomy or encoded crop certification'}
+    result={'status':'MODEL_NATIVE_REVIEW_PASS_QUALIFIED','image':image,'source_sha256':sha,'verdict':record['verdict'],'audit':audit,'provider_job_id':record['job_id'],'response_sha256':digest(response),'provider_response_path':str(response.relative_to(root)),'review_protocol':protocol,'reviewer':'Dedicated Shloka ChatGPT model full-native review','human_owner_approval_claimed':False,'scope':'Full-native model assessment, not perfect anatomy or encoded crop certification'}
     write(receipt,result);return result
 
 def require_all(root):

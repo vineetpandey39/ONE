@@ -96,6 +96,8 @@ def configured_image_steps(config, scene, filename, marker, reference):
 
 
 def generate_image(root, config, scene, reference=None):
+    from .hook_source_direction import prepare_scene
+    scene=prepare_scene(scene)
     """Reuse LAO queue, browser ownership, action, receipt and artifact resolver."""
     from openjarvis.one_agents.planexium_adapters import LaoDraft
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
