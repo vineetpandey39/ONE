@@ -49,11 +49,15 @@ def review(root,payload,*,provider=None):
     if receipt.exists():
         saved=read(receipt)
         if saved['source_sha256']!=sha:raise Blocked('Native review stale')
-        validate(saved['verdict']);return saved
+        actual_path=artifact(root,saved['provider_response_path']) if saved.get('provider_response_path') else response
+        actual=read(actual_path)
+        if saved.get('response_sha256')!=digest(actual_path) or actual.get('source_sha256')!=sha or actual.get('job_id')!=saved.get('provider_job_id') or actual.get('verdict')!=saved.get('verdict'):raise Blocked('Cached native actual response lineage changed')
+        return {**saved,'audit':validate(saved['verdict']),'cache_consumer_validator_version':VALIDATOR_VERSION,'new_provider_requests':0}
     protocol=payload.get('review_protocol',REVIEW_PROTOCOL)
     if protocol not in {REVIEW_PROTOCOL,TRANSITION_REVIEW_PROTOCOL}:raise Blocked('Unsupported native image review protocol')
     base=base.parent/sha/protocol/'assessment'
     response=base.with_suffix('.response.json');checkpoint=base.with_suffix('.provider.json');intent=base.with_suffix('.intent.json')
+    if payload.get('consume_existing_only') is True and not response.exists():raise Blocked('Saved native model response required; no new provider dispatch authorized')
     begin='BEGIN_SHLOKA_NATIVE_REVIEW_JSON';end='END_SHLOKA_NATIVE_REVIEW_JSON'
     prompt=('Inspect this EXACT attached FULL NATIVE image, not a contact sheet. Trace each visible hip→knee→calf→ankle→foot separately; two visible feet alone is NOT approval. Check impossible foot placement, disconnected legs, proportions, extra fingers, deity skin incl innerpalms/feet, complete hair/crescent/ears, humans and animals. Bovine hooves must not be human toes. Natural cloth/body occlusion is NOT missing leg; do not certify invisible joints. WHOLE_HEAD means the complete VISIBLE outer crown/finial/hair silhouette and face lie inside the native frame with no clipped edge. A naturally hidden opposite ear behind hair, ornaments or head angle does NOT by itself fail whole_head: use clear for the visible framing and explicitly qualify the hidden ear as unverified. Cropped crown/finial/face, obstructed deity identity, or genuinely ambiguous visible framing MUST remain uncertain/contradictory and HOLD. Never certify unseen ear geometry or perfect anatomy. If a critical visible connection is uncertain HOLD, contradiction REJECT. No perfect anatomy claim. Return JSON between '+begin+' and '+end+' schema {verdict:"PASS_QUALIFIED|HOLD|REJECT",observations:"specific source observations",perfect_anatomy_claimed:false,leg_chains:{left:{hip_to_knee:{visible:true,state:"connected|naturally_occluded|not_visible|contradictory|unknown",evidence:"specific"},knee_to_calf:{...},calf_to_ankle:{...},ankle_to_foot:{...}},right:{same four fields}},checks:{hands_digits:{state:"clear|naturally_occluded|not_applicable|uncertain|contradictory",evidence:"specific"},body_proportions:{...},skin_consistency:{...},whole_head:{...},animal_hooves:{...}}}. Ground all observations in actual attachment. SourceSHA '+sha)
     if protocol==TRANSITION_REVIEW_PROTOCOL:
