@@ -26,9 +26,21 @@ def sources(root,payload):
  if remote!=expected or not remote.is_relative_to(root):raise Blocked('Saved CDN thumbnail must be exact episode Long evidence path')
  local=root/'publishing/thumbnails/thumbnail-golden-blue-v2.jpg';body=root/'publishing/upload-long.json'
  if digest(remote)!=row.get('remote_thumbnail_sha256') or digest(body)!=row.get('upload_body_sha256'):raise Blocked('CDN image/upload-body binding changed')
- auth=read(root/'reviews/long-public-owner-authorization.json')
- if auth.get('thumbnail_sha256')!=digest(local) or auth.get('channel_id')!=CHANNEL:raise Blocked('Approved local thumbnail binding changed')
+ authorization_binding={}
+ public_auth=root/'reviews/long-public-owner-authorization.json'
+ if public_auth.exists():
+  auth=read(public_auth)
+  if auth.get('thumbnail_sha256')!=digest(local) or auth.get('channel_id')!=CHANNEL:raise Blocked('Approved local thumbnail binding changed')
+ else:
+  private_auth=root/'runtime/owner-private-upload-authorization.json'
+  if not private_auth.exists():raise Blocked('Source-bound private thumbnail review authorization required')
+  from .private_delivery import _validate
+  _,ap,auth,package=_validate(root,{'authorization_sha256':digest(private_auth)})
+  package_key=next((k for k in package['outputs'] if Path(k).as_posix().replace('\\','/')==local.relative_to(root).as_posix()),None)
+  if not package_key or package['outputs'][package_key]!=digest(local):raise Blocked('Private local Long thumbnail is not sealed-package bound')
+  authorization_binding={'private_authorization_sha256':digest(ap),'authorization_scope':'PRIVATE_THUMBNAIL_VISUAL_REVIEW_ONLY'}
  binding={'role':'long','video_id':row['video_id'],'channel_id':CHANNEL,'private_readback_sha256':digest(rbpath),'remote_thumbnail_sha256':digest(remote),'local_thumbnail_sha256':digest(local),'upload_body_sha256':digest(body),'remote_thumbnail_url':row['remote_thumbnail_url']}
+ binding.update(authorization_binding)
  return binding,remote,local
 
 def review(root,payload=None,*,provider=None):

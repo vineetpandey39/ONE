@@ -35,6 +35,8 @@ def initialize(root,payload):
            {'action':'private_upload','payload':{'output_role':'shorts','private_upload_authorized':True}},
            {'action':'verify_private_uploads','payload':{'output_role':'long'},'wait_for_server':'long'},
            {'action':'verify_private_uploads','payload':{'output_role':'shorts'},'wait_for_server':'shorts'},
+           {'action':'review_remote_thumbnail','payload':{'role':'long'}},
+           {'action':'review_remote_thumbnail','payload':{'role':'shorts'}},
            {'action':'private_delivery_finalize','payload':{'authorization_path':str(ap.relative_to(root)),'authorization_sha256':digest(ap)}}]
     for step in steps:step['bindings']=bindings
     value={'approved':True,'reviewer':'Owner private authorization validated by ECHO','mission_id':auth['mission_id'],'root':str(root),'scope':'OWNER_AUTHORIZED_PRIVATE_DELIVERY_ONLY','owner_authorization_path':str(ap.relative_to(root)),'owner_authorization_sha256':digest(ap),'steps':steps}
@@ -64,11 +66,12 @@ def finalize(root,payload):
             rows.append(row)
     ids=[x['video_id'] for x in rows]
     if len(set(ids))!=3:raise Blocked('Three distinct private video IDs required')
+    remote_reviews=_remote_reviews(root)
     module,access,_,channel=client(root)
     if channel['id']!=CHANNEL:raise Blocked('Publisher channel differs')
     actual=module._json('https://www.googleapis.com/youtube/v3/videos?part=snippet,status,processingDetails&id='+','.join(ids),headers={'Authorization':'Bearer '+access}).get('items',[])
     if len(actual)!=3 or {v['id'] for v in actual}!=set(ids) or any(v['snippet']['channelId']!=CHANNEL or v['status']['privacyStatus']!='private' or v['status'].get('publishAt') or v.get('processingDetails',{}).get('processingStatus')!='succeeded' for v in actual):raise Blocked('Private unscheduled processing-complete remote proof required')
-    result={'status':'PRIVATE_PREVIEWS_READY','package_sha256':digest(root/'publishing/package.json'),'owner_authorization_sha256':digest(ap),'items':rows,'uploaded':True,'published':False,'public_authorized':False,'server_processing_verified':True}
+    result={'status':'PRIVATE_PREVIEWS_READY','package_sha256':digest(root/'publishing/package.json'),'owner_authorization_sha256':digest(ap),'items':rows,'uploaded':True,'published':False,'public_authorized':False,'server_processing_verified':True,'remote_thumbnail_reviews':remote_reviews}
     write(root/'publishing/private-delivery-receipt.json',result);return result
 
 
@@ -105,3 +108,25 @@ def authorize(root,payload):
     if target.exists() and read(target)!=auth:raise Blocked('Existing private authorization differs; reconcile without replacement')
     if not target.exists():write(target,auth)
     return {'status':'SEALED_PACKAGE_PRIVATE_AUTHORIZATION_BOUND','authorization_path':str(target.relative_to(root)),'authorization_sha256':digest(target),'source_intent_sha256':digest(ip),'public_authorized':False,'provider_calls':0}
+
+
+def _remote_reviews(root):
+    """Validate current exact CDN/local binding and actual saved model evidence."""
+    from .remote_thumbnail_review import sources,validate
+    from .core import fingerprint
+    from openjarvis.one_agents.planexium_adapters import _marked_json
+    result=[]
+    for role,filename in [('long','long-remote-thumbnail.json'),('shorts','shorts-remote-thumbnail-technical.json')]:
+        binding,_,_=sources(root,{'role':role});path=Path(root)/'reviews'/filename
+        if not path.is_file():raise Blocked('Actual CDN model comparison receipt missing')
+        q=read(path);work=Path(root)/'qa/remote-thumbnail-review'/fingerprint(binding)[:24]
+        response=work/'actual-response.json';rawpath=work/'raw-response.json';checkpoint=work/'provider.json'
+        if not response.is_file() or not rawpath.is_file() or not checkpoint.is_file():raise Blocked('Actual CDN model response lineage missing')
+        actual=read(response);raw=read(rawpath)
+        if q.get('approved') is not True or q.get('human_owner_approval_claimed') is not False or any(q.get(k)!=v for k,v in binding.items()) or not q.get('provider_job_id') or q.get('actual_response_sha256')!=digest(response) or actual.get('binding')!=binding or raw.get('binding')!=binding or actual.get('job_id')!=q['provider_job_id'] or raw.get('job_id')!=q['provider_job_id'] or read(checkpoint).get('job_id')!=q['provider_job_id'] or actual.get('verdict')!=q.get('actual_verdict'):
+            raise Blocked('Current CDN/local/video hashes or actual model provenance changed')
+        verdict=_marked_json(raw.get('raw_response',''),'BEGIN_SHLOKA_REMOTE_THUMB_JSON','END_SHLOKA_REMOTE_THUMB_JSON')
+        if verdict!=q['actual_verdict']:raise Blocked('Actual CDN raw response differs')
+        validate(verdict)
+        result.append({'role':role,'review_sha256':digest(path),'actual_response_sha256':digest(response),'raw_response_sha256':digest(rawpath),'provider_job_id':q['provider_job_id'],'binding_sha256':fingerprint(binding)})
+    return result
