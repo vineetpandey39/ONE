@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from .core import read, write, digest, fingerprint
-from .presets import visual_preset
+from .presets import PRESETS
 from .render import loudness
 from openjarvis.one_agents.chandan_render import _run, _probe, _timestamp, _ffmpeg_env
 
@@ -72,7 +72,7 @@ def cues(root,mission):
 
 class Motion:
     def __init__(self,root,mission,cues):
-        self.root=root; self.cues=cues; self.preset=visual_preset(mission)
+        self.root=root; self.cues=cues; self.preset=PRESETS[{'HANUMAN':'HANUMAN_DIVINE_POWER'}.get(mission['preset'],mission['preset'])]
         self.intro_fade_seconds=float(mission.get('intro_fade_seconds',1.5))
         self.images=[]
         for s in mission['scenes']:
