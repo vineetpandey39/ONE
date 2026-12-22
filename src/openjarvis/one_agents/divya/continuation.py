@@ -50,10 +50,13 @@ def pending(job,payload,exc):
 
 def resume(root,enqueue,inspect=None,now=None):
  root=Path(root);now=time.time() if now is None else now;results=[]
- for path in sorted((root/'runtime/provider-continuations').glob('*.json'))[:20]:
+ polled=0
+ for path in sorted((root/'runtime/provider-continuations').glob('*.json')):
   with FileLock(str(path)+'.lock',timeout=0):
    v=read(path)
    if v['status']!='WAITING_PROVIDER' or v['next_poll']>now:continue
+   if polled>=20:break
+   polled+=1
    if bindings(root)!=v['bindings']:v['status']='SOURCE_CHANGED_REVIEW_REQUIRED';write(path,v);continue
    v['next_poll']=now+120;write(path,v)
    if inspect is None:
