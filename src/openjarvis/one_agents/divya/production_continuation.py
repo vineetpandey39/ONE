@@ -103,8 +103,6 @@ def automatic(root,enqueue,get_job):
    action='music_browser_generate' if form.exists() and read(form).get('request_sha256')==fingerprint(request(m)) else 'music_browser_prepare'
 
  else:
-  if not (root/'qa/hook-source-direction.json').exists() and not any((root/x['image']).exists() for x in m.get('scenes',[])):
-   return pause('WAITING_DECLARED_SHORT_HOOK_SOURCE_SEEDS') if not any(x.get('short_hook_headroom_seed') is True for x in m.get('scenes',[])) else queue_automatic(root,m,state,statepath,'amend_short_hook_sources',{'mission_sha256':digest(root/'mission.json')},enqueue,get_job)
   missing=[scene for scene in m.get('scenes',[]) if not (root/scene['image']).exists()]
   first=m['scenes'][0] if m.get('scenes') else None
   if first and not (root/first['image']).exists():return queue_automatic(root,m,state,statepath,'images',{'limit':1},enqueue,get_job)
