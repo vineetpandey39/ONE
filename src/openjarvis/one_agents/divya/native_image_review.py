@@ -48,7 +48,8 @@ def _candidate_files(root,payload):
     root=Path(root);number=int(payload['focused_edit_scene_number']);m=read(root/'mission.json')
     if number<2 or number>len(m['scenes']):raise Blocked('Focused candidate review cannot replace canonical gates')
     rp=root/f'reviews/focused-scene-{number:02d}-edit.json';r=read(rp);old=m['scenes'][number-1]
-    if (payload.get('edit_receipt_sha256')!=digest(rp) or r.get('actual_provider_edit') is not True
+    receipt_bound=(payload.get('edit_receipt_sha256')==digest(rp) if 'edit_receipt_sha256' in payload else payload.get('focused_edit_source_sha256')==r.get('source_sha256'))
+    if (not receipt_bound or r.get('actual_provider_edit') is not True
         or r.get('mission_adopted') is not False or r.get('original_scene')!=old
         or digest(artifact(root,old['image']))!=r.get('source_sha256')
         or r.get('candidate_scene',{}).get('image')!=payload.get('image')):
@@ -117,7 +118,7 @@ def review(root,payload,*,provider=None):
         if candidate_sha!=sha:raise Blocked('Focused candidate/source changed during review')
     audit=validate(record['verdict'])
     result={'status':'MODEL_NATIVE_REVIEW_PASS_QUALIFIED','image':image,'source_sha256':sha,'verdict':record['verdict'],'audit':audit,'provider_job_id':record['job_id'],'response_sha256':digest(response),'provider_response_path':str(response.relative_to(root)),'review_protocol':protocol,'reviewer':'Dedicated Shloka ChatGPT model full-native review','human_owner_approval_claimed':False,'scope':'Full-native model assessment, not perfect anatomy or encoded crop certification'}
-    if candidate:result['focused_edit_receipt_sha256']=payload['edit_receipt_sha256']
+    if candidate:result['focused_edit_receipt_sha256']=digest(root/f'reviews/focused-scene-{int(payload["focused_edit_scene_number"]):02d}-edit.json')
     write(receipt,result);return result
 
 def require_all(root):

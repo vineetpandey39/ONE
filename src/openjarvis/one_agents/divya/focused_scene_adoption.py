@@ -21,7 +21,7 @@ def adopt(root,payload):
   checkpoint=root/'runtime/providers'/('DIVYA-'+fingerprint(request)[:16]+'.json')
   if read(checkpoint).get('job_id')!=side['provider_job']:raise Blocked('Focused edit provider checkpoint differs')
   qp=root/'qa/native-image-review'/(sha+'.review.json');q=read(qp);responsepath=artifact(root,q.get('provider_response_path',''));response=read(responsepath);rawpath=qp.with_name(sha+'.raw.json');raw=read(rawpath)
-  if q.get('status')!='MODEL_NATIVE_REVIEW_PASS_QUALIFIED' or q.get('image')!=candidate['image'] or q.get('source_sha256')!=sha or q.get('human_owner_approval_claimed') is not False or digest(responsepath)!=q.get('response_sha256') or response.get('source_sha256')!=sha or response.get('job_id')!=q.get('provider_job_id') or response.get('verdict')!=q.get('verdict') or raw.get('source_sha256')!=sha or raw.get('job_id')!=q.get('provider_job_id'):raise Blocked('Fresh candidate native QC provenance required')
+  if q.get('focused_edit_receipt_sha256')!=digest(ep) or q.get('status')!='MODEL_NATIVE_REVIEW_PASS_QUALIFIED' or q.get('image')!=candidate['image'] or q.get('source_sha256')!=sha or q.get('human_owner_approval_claimed') is not False or digest(responsepath)!=q.get('response_sha256') or response.get('source_sha256')!=sha or response.get('job_id')!=q.get('provider_job_id') or response.get('verdict')!=q.get('verdict') or raw.get('source_sha256')!=sha or raw.get('job_id')!=q.get('provider_job_id'):raise Blocked('Fresh candidate native QC provenance required')
   verdict=_marked_json(raw.get('raw_response',''),'BEGIN_SHLOKA_NATIVE_REVIEW_JSON','END_SHLOKA_NATIVE_REVIEW_JSON')
   if verdict!=q['verdict']:raise Blocked('Native raw response differs from verdict')
   validate(verdict)
