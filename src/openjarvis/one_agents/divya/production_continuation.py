@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from filelock import FileLock
 from .core import read,write,digest,Blocked
-ALLOWED={'create_short_audio_derivative','resolve_canonical_source_hold','adopt_focused_canonical','repair_premium_scene','approve_owner_lyrics','recover_daily_creative_schema','adopt_daily_creative_schema','authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
+ALLOWED={'private_delivery','private_delivery_finalize','authorize_private_delivery','audit_short_derivative_transport','build_derived_storyboard','apply_curated_overlays','amend_short_hook_sources','create_short_audio_derivative','resolve_canonical_source_hold','adopt_focused_canonical','repair_premium_scene','approve_owner_lyrics','recover_daily_creative_schema','adopt_daily_creative_schema','authorized_publication_finalize','review_remote_thumbnail','authorized_publication','private_upload','verify_private_uploads','shorts_release_schedule','review_thumbnail_brief','review_thumbnail_art','review_thumbnail_encoded','model_encoded_covers','review_shorts_encoded','review_long_encoded','audit_long_encoded_audio','measured_metadata_copy','review_daily_canonical_reference','daily_creative_package','adopt_daily_creative_package','portrait_framing_review','adopt_model_framing','moving_storyboard','music_plan','music_browser_prepare','music_browser_inspect','music_browser_generate','music_browser_download','music_versions_audit','approve_selected_music','premium_visual_brief','thumbnail_art','images','approve_premium_reference','native_image_review','shorts_plan','sequential_timing_candidate','adopt_caption_candidate','word_marker_prepare','apply_portrait_review','prepare_production_review','prepare_short_derivatives','proof','render_review','reframe_shorts','short_labels','thumbnails','shorts_encoded_covers','metadata','assemble','audit','long_publish','shorts_delivery'}
 
 def advance(root,enqueue,get_job):
  root=Path(root).resolve();packet=root/'runtime/production-stage-admissions.json'
@@ -103,6 +103,8 @@ def automatic(root,enqueue,get_job):
    action='music_browser_generate' if form.exists() and read(form).get('request_sha256')==fingerprint(request(m)) else 'music_browser_prepare'
 
  else:
+  if not (root/'qa/hook-source-direction.json').exists() and not any((root/x['image']).exists() for x in m.get('scenes',[])):
+   return pause('WAITING_DECLARED_SHORT_HOOK_SOURCE_SEEDS') if not any(x.get('short_hook_headroom_seed') is True for x in m.get('scenes',[])) else queue_automatic(root,m,state,statepath,'amend_short_hook_sources',{'mission_sha256':digest(root/'mission.json')},enqueue,get_job)
   missing=[scene for scene in m.get('scenes',[]) if not (root/scene['image']).exists()]
   first=m['scenes'][0] if m.get('scenes') else None
   if first and not (root/first['image']).exists():return queue_automatic(root,m,state,statepath,'images',{'limit':1},enqueue,get_job)
@@ -128,6 +130,10 @@ def automatic(root,enqueue,get_job):
     if not base.with_suffix('.response.json').exists():return queue_automatic(root,m,state,statepath,'portrait_framing_review',{'image':scene['image'],'image_sha256':digest(root/scene['image'])},enqueue,get_job)
    return queue_automatic(root,m,state,statepath,'adopt_model_framing',{},enqueue,get_job)
   if not action:
+   if not (root/'qa/curated-scene-overlay-adoption.json').exists():
+    proposal=root/'qa/scene-overlay-plan-proposal.json'
+    if not proposal.exists():return pause('WAITING_SOURCE_BOUND_CURATED_OVERLAY_DIRECTIONS')
+    return queue_automatic(root,m,state,statepath,'apply_curated_overlays',{'proposal_path':'qa/scene-overlay-plan-proposal.json','proposal_sha256':digest(proposal)},enqueue,get_job)
    if not m.get('scenes'):return pause('WAITING_FRESH_REVIEWED_VISUAL_STORYBOARD')
    if not (root/'qa/music-timing-review.json').exists() or read(root/'qa/music-timing-review.json').get('automatic_render_allowed') is not True:
     if (root/'audio/local-transcript.json').exists() and not (root/'qa/caption-timing-candidate.json').exists():action='sequential_timing_candidate'
@@ -135,8 +141,18 @@ def automatic(root,enqueue,get_job):
    if action:return queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job)
    if not (root/'edit/v2/caption-cues.json').exists() or not (root/'edit/v2/beat-map.json').exists():return queue_automatic(root,m,state,statepath,'prepare_production_review',{'long_only':True},enqueue,get_job)
    if not (root/'qa/word-marker-consumer-admission.json').exists():return queue_automatic(root,m,state,statepath,'word_marker_prepare',{},enqueue,get_job)
-   if not (root/'edit/v2/vocals-first-plan.json').exists():return queue_automatic(root,m,state,statepath,'shorts_plan',{},enqueue,get_job)
-   if not (root/'qa/moving-storyboard-production.json').exists():return queue_automatic(root,m,state,statepath,'moving_storyboard',{},enqueue,get_job)
+   derived=any((root/'audio/short-derivatives').glob('*/agent-preparation.json'))
+   if derived and not (root/'qa/short-tempo-transport-measurements.json').exists():return queue_automatic(root,m,state,statepath,'audit_short_derivative_transport',{},enqueue,get_job)
+   planpath=root/'edit/v2/vocals-first-plan.json'
+   if not planpath.exists():
+    if derived:
+     prepared=root/'runtime/derived-storyboard-prepare-payload.json'
+     if not prepared.exists():return queue_automatic(root,m,state,statepath,'build_derived_storyboard',{},enqueue,get_job)
+     return queue_automatic(root,m,state,statepath,'prepare_short_derivatives',read(prepared),enqueue,get_job)
+    return queue_automatic(root,m,state,statepath,'shorts_plan',{},enqueue,get_job)
+   local=read(planpath).get('local_derivative_sources') is True
+   proofname='qa/derived-moving-storyboard-production.json' if local else 'qa/moving-storyboard-production.json'
+   if not (root/proofname).exists():return queue_automatic(root,m,state,statepath,'build_derived_storyboard' if local else 'moving_storyboard',{},enqueue,get_job)
    inputs=render_inputs(root)
    proof=root/'qa/automatic-render-proof.json'
    if not proof.exists() or read(proof).get('inputs')!=inputs:return queue_automatic(root,m,state,statepath,'proof',{},enqueue,get_job)
@@ -163,7 +179,14 @@ def automatic(root,enqueue,get_job):
     action='metadata'
    elif not (root/'publishing/package.json').exists():action='assemble'
    elif not (root/'runtime/floor12-naad-audit.json').exists():action='audit'
-   else:return pause('QUALITY_PACKAGE_READY_RELEASE_AUTH_OR_OPERATOR_REVIEW_REQUIRED')
+   else:
+    intent=root/'reviews/private-upload-standing-intent.json'
+    if not intent.exists():return pause('QUALITY_PACKAGE_READY_RELEASE_AUTH_OR_OPERATOR_REVIEW_REQUIRED')
+    authorization=root/'runtime/owner-private-upload-authorization.json'
+    if not authorization.exists():return queue_automatic(root,m,state,statepath,'authorize_private_delivery',{'intent_sha256':digest(intent)},enqueue,get_job)
+    receipt=root/'publishing/private-delivery-receipt.json'
+    if receipt.exists() and read(receipt).get('status')=='PRIVATE_PREVIEWS_READY':return pause('PRIVATE_PREVIEWS_READY_PUBLIC_AUTHORIZATION_GATE_UNCHANGED')
+    return queue_automatic(root,m,state,statepath,'private_delivery',{'authorization_sha256':digest(authorization)},enqueue,get_job)
  return queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job)
 
 def queue_automatic(root,m,state,statepath,action,extra,enqueue,get_job):
