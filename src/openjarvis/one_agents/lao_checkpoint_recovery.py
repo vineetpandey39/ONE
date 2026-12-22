@@ -329,8 +329,9 @@ def _check_v10_preflight_failure(api, parent, previous):
     artifacts = api.get(f"/jobs/{parent['id']}/artifacts")
     if (steps != [("1", "open_browser"), ("2", "get_credential"),
                   ("3", "leonardo_capacity_preflight")]
-            or not any(message.startswith("Step 3 failed: Page.goto: Timeout")
-                       and "https://app.leonardo.ai/auth/login" in message
+            or not any((message.startswith("Step 3 failed: Page.goto: Timeout")
+                        and "https://app.leonardo.ai/auth/login" in message)
+                       or message.startswith("Step 3 failed: Page.screenshot: Timeout")
                        for message in messages)
             or any(artifact.get("artifact_type") != "screenshot" for artifact in artifacts)):
         raise RuntimeError("LAO logs or artifacts do not support a V10 pre-generation browser retry")
