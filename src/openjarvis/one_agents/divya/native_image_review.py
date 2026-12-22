@@ -43,8 +43,25 @@ def _files(root,image):
     base=root/'qa/native-image-review'/sha
     return source,sha,base
 
+def _candidate_files(root,payload):
+    """Review an actual focused-edit output before selecting it in the mission."""
+    root=Path(root);number=int(payload['focused_edit_scene_number']);m=read(root/'mission.json')
+    if number<2 or number>len(m['scenes']):raise Blocked('Focused candidate review cannot replace canonical gates')
+    rp=root/f'reviews/focused-scene-{number:02d}-edit.json';r=read(rp);old=m['scenes'][number-1]
+    if (payload.get('edit_receipt_sha256')!=digest(rp) or r.get('actual_provider_edit') is not True
+        or r.get('mission_adopted') is not False or r.get('original_scene')!=old
+        or digest(artifact(root,old['image']))!=r.get('source_sha256')
+        or r.get('candidate_scene',{}).get('image')!=payload.get('image')):
+        raise Blocked('Exact unadopted focused edit/current source receipt required for candidate review')
+    source=artifact(root,payload['image']);sha=digest(source)
+    if sha!=r.get('candidate_sha256') or payload.get('image_sha256',sha)!=sha:
+        raise Blocked('Focused candidate image changed')
+    return source,sha,root/'qa/native-image-review'/sha
+
+
 def review(root,payload,*,provider=None):
-    root=Path(root);image=payload['image'];source,sha,base=_files(root,image)
+    root=Path(root);image=payload['image'];candidate=payload.get('focused_edit_scene_number') is not None
+    source,sha,base=_candidate_files(root,payload) if candidate else _files(root,image)
     if payload.get('image_sha256',sha)!=sha:raise Blocked('Requested native source hash changed')
     receipt=base.with_suffix('.review.json');response=base.with_suffix('.response.json');checkpoint=base.with_suffix('.provider.json');intent=base.with_suffix('.intent.json')
     if receipt.exists():
@@ -95,8 +112,12 @@ def review(root,payload,*,provider=None):
         except Exception as e:raise DraftStopped('Malformed native review archived; no new request') from e
         record={'job_id':job,'source_sha256':sha,'review_protocol':protocol,'verdict':verdict};write(response,record)
     if digest(source)!=sha or record['source_sha256']!=sha:raise Blocked('Native source changed during review')
+    if candidate:
+        _,candidate_sha,_=_candidate_files(root,payload)
+        if candidate_sha!=sha:raise Blocked('Focused candidate/source changed during review')
     audit=validate(record['verdict'])
     result={'status':'MODEL_NATIVE_REVIEW_PASS_QUALIFIED','image':image,'source_sha256':sha,'verdict':record['verdict'],'audit':audit,'provider_job_id':record['job_id'],'response_sha256':digest(response),'provider_response_path':str(response.relative_to(root)),'review_protocol':protocol,'reviewer':'Dedicated Shloka ChatGPT model full-native review','human_owner_approval_claimed':False,'scope':'Full-native model assessment, not perfect anatomy or encoded crop certification'}
+    if candidate:result['focused_edit_receipt_sha256']=payload['edit_receipt_sha256']
     write(receipt,result);return result
 
 def require_all(root):
