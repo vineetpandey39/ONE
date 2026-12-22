@@ -569,7 +569,7 @@ def run_job(job):
         if shorts_delivery_pipeline and agent=='naad' and dispatch_allowed(payload['root']):
             follow=handoff(job,{**payload,'action':'shorts_delivery_pipeline'},'echo',runtime.enqueue_job)
             result['handed_to']={'agent':'ECHO','job_id':follow['id']};handed=True
-        if action=='audit' and agent=='naad' and not pipeline and not shorts_delivery_pipeline and is_enrolled(payload['root']) and dispatch_allowed(payload['root']):
+        if action=='audit' and agent=='naad' and not pipeline and not shorts_delivery_pipeline and payload.get('private_delivery_only') is not True and is_enrolled(payload['root']) and dispatch_allowed(payload['root']):
             follow=handoff(job,{**payload,'action':'shorts_delivery'},'echo',runtime.enqueue_job)
             result['handed_to']={'agent':'ECHO','job_id':follow['id']};handed=True
         return result

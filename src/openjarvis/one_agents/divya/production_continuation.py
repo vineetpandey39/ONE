@@ -176,7 +176,11 @@ def automatic(root,enqueue,get_job):
     except (Blocked,FileNotFoundError,KeyError):return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
     action='metadata'
    elif not (root/'publishing/package.json').exists():action='assemble'
-   elif not (root/'runtime/floor12-naad-audit.json').exists():action='audit'
+   elif not (root/'runtime/floor12-naad-audit.json').exists():
+    action='audit'
+    # A private-only continuation owns its later explicit ECHO packet.
+    # Do not let the legacy standalone audit dispatch public-capable Shorts.
+    if (root/'reviews/private-upload-standing-intent.json').exists():extra={'private_delivery_only':True}
    else:
     intent=root/'reviews/private-upload-standing-intent.json'
     if not intent.exists():return pause('QUALITY_PACKAGE_READY_RELEASE_AUTH_OR_OPERATOR_REVIEW_REQUIRED')
