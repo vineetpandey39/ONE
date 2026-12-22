@@ -2,6 +2,20 @@
 import math
 from pathlib import Path
 from .core import read,write,digest,Blocked,selected_music,artifact
+def _safe_crop(root,scene,row,a,b,shot):
+ from PIL import Image
+ from .portrait_story_motion import geometry
+ with Image.open(root/scene['image']) as im:w,h=im.size
+ for t in (a,b):
+  try:left,top,cw,ch=geometry(w,h,row['head_bounds'],a,b,t,shot)
+  except ValueError:return False
+  x0,y0,x1,y1=row['head_bounds']
+  if not left<=x0*w<x1*w<=left+cw or not top<=y0*h<y1*h<=top+ch:return False
+  for ax,ay,bx,by in row['protected_regions']:
+   intersects=ax*w<left+cw and bx*w>left and ay*h<top+ch and by*h>top
+   if intersects and not (left<=ax*w<bx*w<=left+cw and top<=ay*h<by*h<=top+ch):return False
+ return True
+
 def _populate(root,m,plan):
  from .portrait_story_motion import geometry,require_storyboard_policy
  from PIL import Image
@@ -24,8 +38,10 @@ def _populate(root,m,plan):
   chosen=[]
   for i in range(count):
    available=[x for x in candidates if x[1]['image_sha256'] not in {a[1]['image_sha256'] for a in chosen} and (i*step>=10 or x[1].get('hook_headroom_eligible'))]
-   if not available:raise Blocked('Insufficient distinct section-relevant observed head-safe sources; creative review required')
-   chosen.append(available[0])
+   a=i*step;b=duration if i==count-1 else (i+1)*step
+   safe=next((x for x in available if _safe_crop(root,x[0],x[1],a,b,i)),None)
+   if safe is None:raise Blocked('Insufficient distinct section-relevant all-head-safe sources; creative review required')
+   chosen.append(safe)
   rows=[]
   for i,(scene,row) in enumerate(chosen):
    a=i*step;b=duration if i==count-1 else (i+1)*step
