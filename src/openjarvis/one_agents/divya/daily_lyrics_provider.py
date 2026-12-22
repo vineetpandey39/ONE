@@ -85,7 +85,10 @@ def generate(payload,*,policy_path=None,provider=None):
             provider=LaoDraft(LaoOrchestratorTool(),'446427d7-5722-4d59-a487-8de321325cbc',(Path('E:/ONE-Suite/lao-robot/worker'),))
         try:result,job=provider.run('SHLOKA - RAAG daily lyrics '+str(day),steps,{},checkpoint,timeout=45)
         except TimeoutError as e:raise DraftPending('WAITING: resume exact persisted provider checkpoint; no new draft',checkpoint) from e
-        except Exception as e:raise DraftStopped('Provider stopped or dispatch ambiguous; preserve checkpoint, no fallback/retry') from e
+        except Exception as e:
+            import traceback
+            write(base.with_suffix('.dispatch-error.json'),{'error_type':type(e).__name__,'error':str(e),'traceback':traceback.format_exc()})
+            raise DraftStopped('Provider stopped or dispatch ambiguous; preserve checkpoint, no fallback/retry') from e
         from openjarvis.one_agents.planexium_adapters import _marked_json
         raw=str(result.get('daily_lyrics') or '')
         write(base.with_suffix('.raw.json'),{'job_id':job,'raw_response':raw,'binding':key})
