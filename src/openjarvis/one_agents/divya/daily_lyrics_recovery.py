@@ -55,7 +55,12 @@ def resume_draft(job_id, revised_path, evidence_dir):
     root = validate_request(task, load_policy())
     parent = runtime.get_job(task['parent_job'])
     original = runtime.get_job(task['provider_result_consumption_of'])
-    if (parent['agent_id'] != 'helios' or json.loads(parent['result'])['handed_to']['job_id'] != original['id']
+    # A WAITING_PROVIDER draft can poll through several consumption hops before
+    # it resolves; HELIOS's handed_to always names the first RAAG dispatch, not
+    # whichever hop is immediately upstream, so 'repair_of' (carried unchanged
+    # across every hop) is the correct ancestor to check it against.
+    ancestor_id = task.get('repair_of') or original['id']
+    if (parent['agent_id'] != 'helios' or json.loads(parent['result'])['handed_to']['job_id'] != ancestor_id
             or json.loads(original['task'])['mission_id'] != task['mission_id']):
         raise Blocked('Original HELIOS and provider continuation binding required')
     source = root.parent.parent / 'runtime/agent-daily-draft' / (root.name + '.response.json')
