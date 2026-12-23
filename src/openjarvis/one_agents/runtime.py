@@ -7853,8 +7853,10 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     return None
 
             try:
-                if reviewed_copy:
+                if isinstance(reviewed_copy, dict):
                     out = poll.run(brief, reviewed_copy=reviewed_copy)
+                elif reviewed_copy == "codefix":
+                    out = poll.run(brief)
                 else:
                     out = poll.run(brief, prepared_only=True) if recovery_of else poll.run(brief)
             except Exception:

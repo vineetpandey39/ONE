@@ -198,19 +198,23 @@ def resume_community_poll_code_fix(job_id: str, checkpoint_revision: str, *,
 
 
 def community_poll_recovery_source(job: dict, *, with_copy: bool = False):
+    """``with_copy``'s second return value is a reviewed-copy dict, the string "codefix" (a fixed
+    bug caused the original failure before any copy existed -- run brief-to-publish fresh, same as
+    an ordinary day), or None (reuse the saved prepared-poll checkpoint, ``prepared_only``)."""
     with runtime._connect() as db:
         row = db.execute("SELECT key FROM handoff_keys WHERE job_id=? AND key LIKE ?",
                          (job["id"], COMMUNITY_RECOVERY_PREFIX + "%")).fetchone()
     if not row:
         return ("", None) if with_copy else ""
     previous_id, revision = row["key"].removeprefix(COMMUNITY_RECOVERY_PREFIX).split(":", 1)
-    copy = None
+    copy: dict | str | None = None
     if revision.startswith("copy-"):
         previous, actual, copy = community_poll_copy_checkpoint(previous_id)
         actual = "copy-" + actual
     elif revision.startswith("codefix-"):
         previous, actual = community_poll_code_fix_checkpoint(previous_id)
         actual = "codefix-" + actual
+        copy = "codefix"
     else:
         previous, actual = community_poll_checkpoint(previous_id)
     if actual != revision or previous["task"] != job["task"]:
