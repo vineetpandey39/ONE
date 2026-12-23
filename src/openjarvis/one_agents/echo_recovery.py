@@ -149,6 +149,54 @@ def resume_community_poll(job_id: str, checkpoint_revision: str, *, revised_copy
         )
 
 
+def community_poll_code_fix_checkpoint(job_id: str) -> tuple[dict, str]:
+    """A deterministic bug in community_poll.py itself caused the failure before any copy was ever
+    written (no prepared poll, no photo exists to checkpoint). The checkpoint is a hash of the fixed
+    module, so a resume only proceeds against code that has genuinely changed since the failure, and
+    a second code change before the resume fires invalidates it the same way a stale copy would."""
+    from . import sonia_community
+
+    previous, brief = _community_poll_original(job_id)
+    known_bug = previous["error"].startswith((
+        "Invalid poll fallback:", "News poll fallback has no usable headline",
+        "News poll fallback needs four eligible story destinations",
+        "Next-video fallback needs all four scheduled story destinations",
+    ))
+    if not known_bug:
+        raise ValueError("Expected a known deterministic community-poll copy-selection failure")
+    poll = sonia_community.load()
+    digest = hashlib.sha256(Path(poll.__file__).read_bytes()).hexdigest()
+    return previous, digest
+
+
+def resume_community_poll_code_fix(job_id: str, checkpoint_revision: str, *,
+                                   failed_replacement_id: str = "") -> dict:
+    previous, revision = community_poll_code_fix_checkpoint(job_id)
+    revision = "codefix-" + revision
+    if revision != checkpoint_revision:
+        raise ValueError("community_poll.py changed again since this checkpoint was taken")
+    repair_target = (community_poll_failed_replacement(previous, failed_replacement_id)
+                     if failed_replacement_id else previous)
+    with coordination.external_repair_guard(runtime._connect, repair_target):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE agent_id='echo' "
+                                "AND status IN ('queued','reserved','running')").fetchone()
+        if active:
+            raise coordination.RepairDeferred("ECHO has active work: " + active["id"])
+        return stages.head_briefs_worker(
+            "helios", "echo",
+            carrying_detail="Resuming today's scheduled Sonia poll after a code fix",
+            briefing_detail="Write, illustrate and publish the poll from scratch under the fixed copy selection",
+            awaiting_detail="Awaiting the matching YouTube poll readback",
+            extra_awaiting={"recovery_of": job_id, "replaces": repair_target["id"],
+                            "checkpoint_revision": revision},
+            enqueue=lambda: runtime.enqueue_job(
+                "echo", previous["task"], mode=previous["mode"], tier=previous["tier"], reserved=True,
+                dedupe_key=f"{COMMUNITY_RECOVERY_PREFIX}{job_id}:{revision}",
+            ),
+        )
+
+
 def community_poll_recovery_source(job: dict, *, with_copy: bool = False):
     with runtime._connect() as db:
         row = db.execute("SELECT key FROM handoff_keys WHERE job_id=? AND key LIKE ?",
@@ -160,6 +208,9 @@ def community_poll_recovery_source(job: dict, *, with_copy: bool = False):
     if revision.startswith("copy-"):
         previous, actual, copy = community_poll_copy_checkpoint(previous_id)
         actual = "copy-" + actual
+    elif revision.startswith("codefix-"):
+        previous, actual = community_poll_code_fix_checkpoint(previous_id)
+        actual = "codefix-" + actual
     else:
         previous, actual = community_poll_checkpoint(previous_id)
     if actual != revision or previous["task"] != job["task"]:
