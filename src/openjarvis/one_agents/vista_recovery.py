@@ -155,10 +155,19 @@ def resume_footage_job(job_id: str, run_dir: Path, manifest_sha256: str):
     from . import runtime
 
     previous = runtime.get_job(job_id)
+    reason, _, traceback = previous["error"].partition("\n\nTraceback") if previous else ("", "", "")
+    # A contextual rejection raised directly inside _acquire_envato_vertical_assets's
+    # own final review pass (fixed in production.py to wrap going forward) left
+    # already-failed jobs with the raw "VISTA visual review held slot" message
+    # instead of this prefix. The traceback's exception name is unambiguous
+    # ground truth for those, the same way resume_exhausted_topic reads its own
+    # traceback instead of trusting only the first line.
     if (not previous or previous["agent_id"] != "vista" or previous["mode"] != "execute"
             or previous["status"] != "failed" or previous["external_job"] != f"vista:{job_id}"
             or previous["external_kind"] != "vista_checkpoint"
-            or not previous["error"].startswith("Contextual footage needs same-topic recovery")):
+            or not (reason.startswith("Contextual footage needs same-topic recovery")
+                    or ("ContextualFootageUnavailable" in traceback
+                        and "_acquire_envato_vertical_assets" in traceback))):
         raise ValueError("Expected a failed VISTA contextual footage checkpoint")
     ist = timezone(timedelta(hours=5, minutes=30))
     day = datetime.now(ist).date()
