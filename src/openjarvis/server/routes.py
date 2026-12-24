@@ -176,12 +176,33 @@ async def one_cdp_sessions():
     except Exception:
         return {"updated_at": None, "sessions": [], "counts": {}}
     from openjarvis.server.cdp_health import project, social_projection
+    from openjarvis.server.cdp_recover import status as recover_status
     result = project(data)
+    for row in result["sessions"]:
+        row["recover"] = recover_status(get_data_dir(), row.get("key", ""))
     social = get_data_dir() / "shloka-crosspost/health.json"
     if social.is_file():
         try: result["social_health"] = social_projection(json.loads(social.read_text(encoding="utf-8")))
         except (ValueError, OSError): pass
     return result
+
+
+@router.post("/v1/one/cdp-sessions/{key}/recover")
+async def one_cdp_session_recover(key: str):
+    """Recover one persistent CDP session (dashboard button). Returns at once;
+    progress and result appear on the row in GET /v1/one/cdp-sessions."""
+    from openjarvis.core.paths import get_data_dir
+    from openjarvis.server.cdp_recover import start
+
+    try:
+        data = json.loads((get_data_dir() / "cdp_session_status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    known = {row.get("key") for row in data.get("sessions", []) or []}
+    code, body = await run_in_threadpool(start, get_data_dir(), key, known)
+    if code >= 400:
+        raise HTTPException(status_code=code, detail=body["detail"])
+    return body
 
 
 def _voice_bridge_config() -> dict[str, Any]:

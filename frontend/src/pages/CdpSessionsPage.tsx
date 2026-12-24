@@ -17,6 +17,7 @@ type CdpSession = {
   stale?: boolean;
   login_status?: string;
   api_auth_health?: { status: string; reason?: string };
+  recover?: { status: 'running' | 'recovered' | 'needs_signin' | 'busy' | 'failed'; detail?: string; finished_at?: string } | null;
 };
 
 type CdpStatus = {
@@ -42,6 +43,14 @@ const COLOR: Record<CdpSession['state'], string> = {
   error: '#ff4d4d',
 };
 
+const RECOVER = {
+  running: { label: 'Recovering…', color: '#4da3ff' },
+  recovered: { label: 'Recovered', color: '#2ecc71' },
+  needs_signin: { label: 'Needs your sign-in', color: '#f5a623' },
+  busy: { label: 'In use, not touched', color: '#8a94a6' },
+  failed: { label: 'Failed', color: '#ff4d4d' },
+};
+
 const STALE_HOURS = 36;
 
 function ageText(iso?: string | null) {
@@ -55,6 +64,8 @@ function ageText(iso?: string | null) {
 export function CdpSessionsPage() {
   const [data, setData] = useState<CdpStatus>({ updated_at: null, sessions: [], counts: {} });
   const [error, setError] = useState('');
+  const [starting, setStarting] = useState<Record<string, boolean>>({});
+  const [refused, setRefused] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try {
@@ -72,6 +83,31 @@ export function CdpSessionsPage() {
     const t = window.setInterval(load, 30000);
     return () => window.clearInterval(t);
   }, [load]);
+
+  const anyRunning = data.sessions.some(s => s.recover?.status === 'running');
+  useEffect(() => {
+    if (!anyRunning) return;
+    const t = window.setInterval(load, 3000);
+    return () => window.clearInterval(t);
+  }, [anyRunning, load]);
+
+  const recover = async (key: string) => {
+    if (starting[key]) return;
+    setStarting(p => ({ ...p, [key]: true }));
+    setRefused(p => ({ ...p, [key]: '' }));
+    try {
+      const r = await fetch(`${getBase()}/v1/one/cdp-sessions/${encodeURIComponent(key)}/recover`, { method: 'POST' });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        setRefused(p => ({ ...p, [key]: typeof body.detail === 'string' ? body.detail : `Error ${r.status}` }));
+      }
+      await load();
+    } catch {
+      setRefused(p => ({ ...p, [key]: 'Could not reach ONE core.' }));
+    } finally {
+      setStarting(p => ({ ...p, [key]: false }));
+    }
+  };
 
   const bad = data.sessions.filter(s => s.state === 'logged_out' || s.state === 'error' || s.state === 'unclear' || s.stale || (s.api_auth_health && s.api_auth_health.status !== 'API_AUTH_READY')).length;
   const stale = !data.updated_at || (Date.now() - new Date(data.updated_at).getTime()) / 3600000 > STALE_HOURS;
@@ -113,11 +149,14 @@ export function CdpSessionsPage() {
               <th>API authorization</th>
               <th>Page</th>
               <th>Checked</th>
+              <th>Recover</th>
             </tr>
           </thead>
           <tbody>
             {data.sessions.map((s, i) => {
               const alarm = s.state === 'logged_out' || s.state === 'error';
+              const running = !!starting[s.key] || s.recover?.status === 'running';
+              const outcome = running ? RECOVER.running : s.recover ? RECOVER[s.recover.status] : null;
               return (
                 <tr key={s.key} style={{ borderTop: '1px solid rgba(255,255,255,0.08)', background: alarm ? 'rgba(255,77,77,0.14)' : undefined }}>
                   <td style={{ padding: '7px 8px' }}>{i + 1}</td>
@@ -139,6 +178,25 @@ export function CdpSessionsPage() {
                   <td title={s.api_auth_health?.reason} style={{ color: s.api_auth_health?.status === 'API_AUTH_READY' ? COLOR.logged_in : COLOR.unclear }}>{s.api_auth_health?.status || 'Separate check not configured'}</td>
                   <td style={{ opacity: 0.8 }} title={s.detail || s.title}>{s.url || s.detail || '-'}</td>
                   <td style={{ opacity: 0.7 }}>{ageText(s.checked_at)}</td>
+                  <td style={{ padding: '4px 0', maxWidth: 240 }}>
+                    <button
+                      onClick={() => void recover(s.key)}
+                      disabled={running}
+                      aria-label={`Recover ${s.key}`}
+                      style={{ padding: '3px 10px', fontSize: 12, border: '1px solid rgba(77,163,255,0.6)', borderRadius: 4, opacity: running ? 0.5 : 1, cursor: running ? 'wait' : 'pointer' }}
+                    >
+                      Recover
+                    </button>
+                    {refused[s.key] && !running ? (
+                      <div role="status" style={{ color: COLOR.logged_out, fontSize: 11 }}>{refused[s.key]}</div>
+                    ) : outcome ? (
+                      <div role="status" style={{ fontSize: 11 }}>
+                        <strong style={{ color: outcome.color }}>{outcome.label}</strong>
+                        {!running && s.recover?.finished_at ? <span style={{ opacity: 0.6 }}> {ageText(s.recover.finished_at)}</span> : null}
+                        {!running && s.recover?.status !== 'recovered' && s.recover?.detail ? <div style={{ opacity: 0.75 }}>{s.recover.detail}</div> : null}
+                      </div>
+                    ) : null}
+                  </td>
                 </tr>
               );
             })}
