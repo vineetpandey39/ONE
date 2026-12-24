@@ -15,6 +15,7 @@ type CdpSession = {
   heal?: { result: 'healed' | 'failed'; detail: string; at: string };
   checked_at?: string;
   stale?: boolean;
+  last_verified_state?: CdpSession['state'];
   login_status?: string;
   api_auth_health?: { status: string; reason?: string };
   recover?: { status: 'running' | 'recovered' | 'needs_signin' | 'busy' | 'failed'; detail?: string; finished_at?: string } | null;
@@ -109,7 +110,8 @@ export function CdpSessionsPage() {
     }
   };
 
-  const bad = data.sessions.filter(s => s.state === 'logged_out' || s.state === 'error' || s.state === 'unclear' || s.stale || (s.api_auth_health && s.api_auth_health.status !== 'API_AUTH_READY')).length;
+  const old = data.sessions.filter(s => s.stale).length;
+  const bad = data.sessions.filter(s => s.last_verified_state === 'logged_out' || s.last_verified_state === 'error' || s.state === 'logged_out' || s.state === 'error' || (s.state === 'unclear' && !s.stale) || (s.api_auth_health && s.api_auth_health.status !== 'API_AUTH_READY')).length;
   const stale = !data.updated_at || (Date.now() - new Date(data.updated_at).getTime()) / 3600000 > STALE_HOURS;
 
   return (
@@ -122,7 +124,7 @@ export function CdpSessionsPage() {
             <strong>PERSISTENT BROWSER LOGINS</strong>
           </div>
           <span className="one-alfa-mrr" style={{ color: bad ? COLOR.logged_out : COLOR.logged_in }}>
-            {bad ? `${bad} NEED ATTENTION` : 'ALL OK'} | checked {ageText(data.updated_at)}
+            {bad ? `${bad} NEED ATTENTION` : old ? '' : 'ALL OK'}{old ? `${bad ? ' · ' : ''}${old} OLD CHECK` : ''} | checked {ageText(data.updated_at)}
           </span>
         </div>
         <div style={{ margin: '8px 0 14px', display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -130,7 +132,7 @@ export function CdpSessionsPage() {
             <RefreshCw size={13} /> Refresh
           </button>
           <span style={{ opacity: 0.7, fontSize: 12 }}>
-            Re-checked daily by the CDP-Session-Monitor task, which also re-signs-in AUTO sessions that are logged out. Run it manually: cdp-session-monitor\cdp_session_monitor.py
+            Re-checked daily at 06:15 (or after the PC wakes, if it was asleep) by the CDP-Session-Monitor task, which also re-signs-in AUTO sessions that are logged out. Run it manually: cdp-session-monitor\cdp_session_monitor.py
           </span>
         </div>
         {error && <p style={{ color: COLOR.logged_out }}>{error}</p>}
@@ -164,7 +166,8 @@ export function CdpSessionsPage() {
                   <td>{s.port}</td>
                   <td>
                     <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 9, background: COLOR[s.state], marginRight: 8 }} />
-                    <strong style={{ color: COLOR[s.state] }}>{s.login_status || LABEL[s.state]}</strong>
+                    <strong style={{ color: COLOR[s.state] }}>{s.stale ? 'OLD CHECK' : s.login_status || LABEL[s.state]}</strong>
+                    {s.stale ? <div style={{ opacity: 0.75, fontSize: 11 }}>Not checked recently; last seen {LABEL[s.last_verified_state || 'unclear']}</div> : null}
                     {s.in_use ? <span style={{ opacity: 0.6 }}> (in use)</span> : null}
                   </td>
                   <td title={s.heal ? s.heal.detail : s.self_heal === 'auto' ? 'Monitor signs this session back in by itself' : s.self_heal === 'partial' ? 'Heals only while Google still offers the right account without a password' : 'No auto-fix yet: you must log in'}>
