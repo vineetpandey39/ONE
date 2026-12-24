@@ -7,6 +7,7 @@ from .render_preset_recovery import resolve_existing_preset
 
 def prepare(payload,*,policy_path=None,today=None):
     from .autonomy import load_policy
+    from .daily_lyrics_provider import _deity_matches
     from .songwriting import commission_fields,validate_original_song
     from .suno_music import request
     p=load_policy(policy_path);day=date.fromisoformat(payload['production_date']);root=Path(payload['root']).resolve()
@@ -15,19 +16,20 @@ def prepare(payload,*,policy_path=None,today=None):
     draftpath=Path(payload['draft_path']).resolve()
     if not draftpath.is_relative_to(root.parent.parent/'runtime/agent-daily-draft') or digest(draftpath)!=payload.get('draft_sha256'):raise Blocked('Exact agent-authored draft source/hash required')
     draft=read(draftpath)
-    if draft['deity']!=payload['deity']:raise Blocked('Draft deity differs from selected topic')
-    if draft['deity']!='Lakshmi' and not draft.get('addressee'):raise Blocked('Other original daily deities need their explicit reviewed addressee')
+    deity=payload['deity']
+    if not _deity_matches(draft['deity'],deity):raise Blocked('Draft deity differs from selected topic')
+    if deity!='Lakshmi' and not draft.get('addressee'):raise Blocked('Other original daily deities need their explicit reviewed addressee')
     if (root/'mission.json').exists():
         existing=read(root/'runtime/original-lyric-intake.json')
         if existing['draft_sha256']!=digest(draftpath):raise Blocked('Existing mission differs; preserve current run')
         return existing
     m={};sections=draft.get('lyric_sections') or [{'label':s['name'],'lines':s['lines']} for s in draft['sections']]
-    m.update(title=draft['title'],display_title=draft['display_title'],deity=draft['deity'],composition_type='original_bhajan',word_highlighter_required=True,native_image_review_required=True,
-        text_origin='Original Hindi devotional lyrics authored by RAAG; not a scripture quotation',scripture_sources=[],preset=resolve_existing_preset(draft['deity'],draft.get('preset')),vocal_style=draft.get('vocal_style','soft_male'),lyrics=[x for s in sections for x in s['lines']],lyric_sections=sections,
+    m.update(title=draft['title'],display_title=draft['display_title'],deity=deity,composition_type='original_bhajan',word_highlighter_required=True,native_image_review_required=True,
+        text_origin='Original Hindi devotional lyrics authored by RAAG; not a scripture quotation',scripture_sources=[],preset=resolve_existing_preset(deity,draft.get('preset')),vocal_style=draft.get('vocal_style','soft_male'),lyrics=[x for s in sections for x in s['lines']],lyric_sections=sections,
         sections=[{'name':s['label'],'lines':s['lines'],'duration':35} for s in sections],songwriting_review=draft['songwriting_review'],
-        songwriting=commission_fields(addressee=draft.get('addressee') or {'Lakshmi':'माँ लक्ष्मी'}[draft['deity']],central_emotion=draft['songwriting']['main_emotion'],main_idea=draft['display_title'],emotional_arc=[x.strip() for x in draft['songwriting']['arc'].split(';')],hook_lines=sections[0]['lines']),
+        songwriting=commission_fields(addressee=draft.get('addressee') or {'Lakshmi':'माँ लक्ष्मी'}[deity],central_emotion=draft['songwriting']['main_emotion'],main_idea=draft['display_title'],emotional_arc=[x.strip() for x in draft['songwriting']['arc'].split(';')],hook_lines=sections[0]['lines']),
         music_provider='suno',music_model='v6',text_review='PENDING',pronunciation_review='PENDING',public_publish_authorized=False,upload_authorized=False,
-        suno_style_prompt=f"Original Hindi {draft['deity']} devotional bhajan, natural clear average-paced singing,84 BPM gentle keherwa. Warm expressive solo voice, harmonium, tanpura, soft tabla, bansuri. Sing every supplied word in order with complete phrases, no ad-libs. Brief music-only pauses between completed antaras; smooth resolved ending. Production directions are not sung lyrics.")
+        suno_style_prompt=f"Original Hindi {deity} devotional bhajan, natural clear average-paced singing,84 BPM gentle keherwa. Warm expressive solo voice, harmonium, tanpura, soft tabla, bansuri. Sing every supplied word in order with complete phrases, no ad-libs. Brief music-only pauses between completed antaras; smooth resolved ending. Production directions are not sung lyrics.")
     audit=validate_original_song(m)
     m.update(schema='one.divya-mission/v2',brand=p['brand'],channel_id=p['channel_id'],mission_id=root.name,production_date=day.isoformat(),agent_id='naad',head_agent='helios',floor_id='12',scenes=[],schedule_enabled=False)
     music_request=request(m)
@@ -40,7 +42,7 @@ def prepare(payload,*,policy_path=None,today=None):
     enroll_created(root,existed_before=False)
     from .core import Journal,STAGES
     journal=Journal(root)
-    journal.stage('TOPIC_SELECTION',{'mission_id':root.name},lambda:{'deity':draft['deity'],'cost_usd':0})
+    journal.stage('TOPIC_SELECTION',{'mission_id':root.name},lambda:{'deity':deity,'cost_usd':0})
     for stage in STAGES[1:]:journal.data['stages'].setdefault(stage,{'status':'PENDING','attempts':0,'cost_usd':0})
     journal.save()
     write(root/'review-package/music-request.json',music_request)
