@@ -97,7 +97,7 @@ export function CdpSessionsPage() {
     setRefused(p => ({ ...p, [key]: '' }));
     try {
       const r = await fetch(`${getBase()}/v1/one/cdp-sessions/${encodeURIComponent(key)}/recover`, { method: 'POST' });
-      if (!r.ok) {
+      if (!r.ok && r.status !== 409) { // 409: already running, the row shows that
         const body = await r.json().catch(() => ({}));
         setRefused(p => ({ ...p, [key]: typeof body.detail === 'string' ? body.detail : `Error ${r.status}` }));
       }
