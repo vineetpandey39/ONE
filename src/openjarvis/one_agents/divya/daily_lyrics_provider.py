@@ -29,9 +29,21 @@ def _ready(path):
     if row.get('state')!='logged_in' or row.get('reachable') is False:
         raise DraftStopped('LOGIN_REQUIRED: dedicated shloka-chatgpt account readiness not verified; no other profile fallback')
 
+def _deity_matches(draft_deity,deity):
+    """The model writes an all-Hindi draft's own deity field in Hindi too
+    (e.g. 'भगवान विष्णु' for 'Vishnu'); accept known Devanagari/alias forms
+    for the requested deity instead of only the English rotation name."""
+    if draft_deity==deity:return True
+    if not isinstance(draft_deity,str) or not draft_deity.strip():return False
+    from .packaging import _DEITY_MARKERS
+    markers=_DEITY_MARKERS.get(deity.lower())
+    if not markers:return False
+    lowered=draft_deity.lower()
+    return any(marker.lower() in lowered for marker in markers)
+
 def validate_draft(draft,deity):
     from .songwriting import commission_fields,validate_original_song
-    if draft.get('deity')!=deity:raise DraftStopped('Draft deity differs from selected daily topic')
+    if not _deity_matches(draft.get('deity'),deity):raise DraftStopped('Draft deity differs from selected daily topic')
     for key in ('title','display_title','addressee'):
         if not isinstance(draft.get(key),str) or not draft[key].strip():raise DraftStopped('Draft field missing: '+key)
     sections=draft.get('lyric_sections') or []
