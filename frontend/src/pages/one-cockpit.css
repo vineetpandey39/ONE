@@ -1460,7 +1460,7 @@ body { margin: 0; background: #02060b; }
 .one-credential-launch-card svg { color: #62e4ae; flex: 0 0 auto; }
 .one-credential-launch-card span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .one-credential-launch-card a { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; border: 1px solid #1d4b67; border-radius: 4px; background: #071724; color: #67caee; font-size: 11px; padding: 7px 10px; text-decoration: none; }
-.one-vault-page { min-height: 100vh; overflow: auto; padding: 24px 0 48px; }
+.one-vault-page { height: 100vh; overflow: auto; padding: 24px 0 48px; scrollbar-color: #4da3ff #0a1a28; }
 .one-vault-page-panel { margin-top: 0; }
 .one-vault-top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .one-vault-top-actions a { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #1d4b67; border-radius: 4px; background: #071724; color: #67caee; font-size: 11px; padding: 5px 8px; text-decoration: none; }
