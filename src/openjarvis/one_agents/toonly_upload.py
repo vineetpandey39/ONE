@@ -9,7 +9,8 @@ Nothing here falls back to a browser or to another brand's credential.
     python toonly_upload.py refresh <episode_dir> --video-id ID --variant A   metadata + thumbnail on a live video
 
 Gates (all must pass, or nothing is sent): craft standard PASS for this exact master, Floor 13 SEO audit PASS,
-thumbnail identity + legibility QC PASS, Made for Kids = true, AI disclosure = true.
+thumbnail identity + legibility QC PASS, Made for Kids = true, AI disclosure = true, colour comparison PASS,
+and for publish the owner's recorded go-live word for exactly these files (owner_decision.py on Floor 13).
 Going public is PRAECO's standing authority from the Chairman (2026-12-11), recorded in
 agents/praeco/permissions.yaml; it covers Made-for-Kids Toonly Moonly uploads that pass every gate, nothing else.
 """
@@ -138,9 +139,32 @@ def verify_visual_review(master: Path) -> None:
         raise GateFailed("Titli and V4 visual review required. " + (result.stderr or result.stdout).strip()[-500:])
 
 
+def verify_colour(master: Path) -> None:
+    """The colour comparison with the earlier approved long films must be on record for this exact master."""
+    import subprocess
+    result = subprocess.run([sys.executable, str(HERE / "colour_gate.py"), "verify", str(master)],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode:
+        raise GateFailed("Colour comparison required. " + (result.stderr or result.stdout).strip()[-300:])
+
+
+def verify_go_live(episode: Path, variant: str, g: dict) -> dict:
+    """Vineet's own go-live word, recorded for exactly these files (Vineet, 24 Dec 2026). One word, one release."""
+    try:
+        d = json.loads((episode / "seo" / "go-live.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise GateFailed("No go-live word from the owner for this package") from None
+    files = [episode / "seo" / "youtube-seo-package.json", g["master"], g["thumbnail"]]
+    if (d.get("decision") != "golive" or not str(d.get("words", "")).strip() or d.get("variant") != variant
+            or d.get("files") != {str(p.resolve()): _sha(p) for p in files}):
+        raise GateFailed("The go-live word belongs to other files. Show the owner the changed package again")
+    return d
+
+
 def check(episode: Path, variant: str) -> dict:
     g = gates(episode, variant)
     verify_visual_review(g["master"])
+    verify_colour(g["master"])
     mod = uploader()
     report = mod.run(upload_package(episode, g), video=g["master"], thumbnail=g["thumbnail"],
                      synthetic="yes", execute=False)
@@ -151,6 +175,8 @@ def check(episode: Path, variant: str) -> dict:
 def publish(episode: Path, variant: str) -> dict:
     g = gates(episode, variant)
     verify_visual_review(g["master"])
+    verify_colour(g["master"])
+    word = verify_go_live(episode, variant, g)
     mod = uploader()
     report = mod.run(upload_package(episode, g), video=g["master"], thumbnail=g["thumbnail"],
                      synthetic="yes", execute=True)
@@ -161,9 +187,10 @@ def publish(episode: Path, variant: str) -> dict:
     after = make_public(mod, access, video_id)
     receipt = {"video_id": video_id, "url": f"https://youtu.be/{video_id}", "status": after,
                "thumbnail": str(g["thumbnail"]), "master_sha256": g["master_sha256"],
-               "authority": "PRAECO standing authority, Chairman 2026-12-11", "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+               "authority": "PRAECO standing authority, Chairman 2026-12-11; go-live word: " + word["words"], "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                "uploader": {k: report.get(k) for k in ("thumbnail_set", "stage_b")}}
     (episode / "seo" / "publish-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+    (episode / "seo" / "go-live.json").replace(episode / "seo" / f"go-live-used-{video_id}.json")
     return receipt
 
 
