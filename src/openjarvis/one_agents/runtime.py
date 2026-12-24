@@ -12434,6 +12434,49 @@ def _sonia_catalog_probe_video_id() -> str:
                      str((row or {}).get("video_id") or (row or {}).get("already_uploaded_as") or ""))), "")
 
 
+def _yatra_secondary_topic_fallback(
+    job: dict[str, Any], payload: dict[str, Any], trend_brief: str, video_title: str, *, reason: str,
+) -> tuple[int, dict[str, Any]]:
+    """Hand the one bounded secondary topic to HELIOS after a rewrite attempt is spent.
+
+    Shared by the 'rewrite came back REWRITE again' and 'rewrite's own LAO run
+    failed outright' cases: both exhaust the single rewrite budget the same way,
+    so both commission the same next ranked, current story through HELIOS's
+    normal research path rather than looping or stranding the mission.
+    """
+    topic_attempt = max(1, int(payload.get("topic_attempt") or 1))
+    rejected = []
+    for value in payload.get("excluded_topics") or []:
+        value = str(value).strip()
+        if value and value not in rejected:
+            rejected.append(value)
+    if video_title and video_title not in rejected:
+        rejected.append(video_title)
+    chosen = re.search(
+        r"(?im)^Chosen from today's scored travel news:\s*(.+?)\s*\(score",
+        trend_brief,
+    )
+    if chosen and chosen.group(1).strip() not in rejected:
+        rejected.append(chosen.group(1).strip())
+    fallback_origin = str(payload.get("origin_job") or job.get("id") or "")
+    fallback = enqueue_job(
+        "helios",
+        json.dumps({
+            "brand": "sonia_travel_vlogs",
+            "stage": "topic_fallback",
+            "topic_attempt": topic_attempt + 1,
+            "fallback_of": fallback_origin,
+            "editorial_hold_job": str(job.get("id") or ""),
+            "excluded_topics": rejected,
+            "reason": reason,
+        }, ensure_ascii=False),
+        mode="execute",
+        tier="fast",
+        dedupe_key=f"travel:{fallback_origin}:topic-fallback:{topic_attempt + 1}",
+    )
+    return topic_attempt, fallback
+
+
 def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, Any]:
     """Run Sonia Travel Vlogs preproduction in LAO and return its receipt to HELIOS."""
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
@@ -12571,7 +12614,32 @@ def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, 
         if not detail and logs:
             detail = str(logs).strip()
         suffix = f": {detail}" if detail else ""
-        raise RuntimeError(f"YATRA workflow ended as {status}{suffix}")
+        reason = f"YATRA workflow ended as {status}{suffix}"
+        # A commissioned rewrite that never reaches a reviewable draft (LAO/the
+        # provider refuses or crashes outright) has still spent its one bounded
+        # rewrite attempt. Leaving it as a bare exception stranded the mission
+        # with no further recovery (2026-12-25 UK visa delays: the provider
+        # refused the rewrite prompt outright, and nothing then asked HELIOS
+        # for the secondary topic the same as a REWRITE verdict already does).
+        if payload.get("rewrite_of"):
+            topic_attempt = max(1, int(payload.get("topic_attempt") or 1))
+            if topic_attempt < 2 and not payload.get("reviewed_topic_locked"):
+                _require_active_job(job, "commission the secondary YATRA topic")
+                topic_attempt, fallback = _yatra_secondary_topic_fallback(
+                    job, payload, trend_brief, "",
+                    reason="the commissioned rewrite's own LAO run failed before producing a draft to review")
+                return {
+                    "agent": owner.upper(), "stage": "topic_fallback", "production_complete": False,
+                    "rewrite_of": payload["rewrite_of"], "topic_attempt": topic_attempt,
+                    "reason": f"Rewrite attempt failed ({reason}); HELIOS is selecting the secondary topic",
+                    "handed_to": {"agent": "HELIOS", "job_id": fallback["id"]},
+                }
+            return {
+                "agent": owner.upper(), "stage": "editorial_hold", "production_complete": False,
+                "rewrite_of": payload["rewrite_of"], "topic_attempt": topic_attempt,
+                "reason": f"Secondary topic's rewrite attempt failed again ({reason}); held for the Chairman",
+            }
+        raise RuntimeError(reason)
 
     # A script with no footage is not a deliverable, so the same run goes on to
     # fetch the stock every scene needs and to film the official-source demos.
@@ -12638,35 +12706,9 @@ def _run_yatra_prepare(job: dict[str, Any], owner: str = "fabula") -> dict[str, 
                 # gets at most one rewrite and a bad evidence day cannot loop
                 # forever or spend narration credits.
                 _require_active_job(job, "commission the secondary YATRA topic")
-                rejected = []
-                for value in payload.get("excluded_topics") or []:
-                    value = str(value).strip()
-                    if value and value not in rejected:
-                        rejected.append(value)
-                if video_title and video_title not in rejected:
-                    rejected.append(video_title)
-                chosen = re.search(
-                    r"(?im)^Chosen from today's scored travel news:\s*(.+?)\s*\(score",
-                    trend_brief,
-                )
-                if chosen and chosen.group(1).strip() not in rejected:
-                    rejected.append(chosen.group(1).strip())
-                fallback_origin = str(payload.get("origin_job") or job.get("id") or "")
-                fallback = enqueue_job(
-                    "helios",
-                    json.dumps({
-                        "brand": "sonia_travel_vlogs",
-                        "stage": "topic_fallback",
-                        "topic_attempt": topic_attempt + 1,
-                        "fallback_of": fallback_origin,
-                        "editorial_hold_job": str(job.get("id") or ""),
-                        "excluded_topics": rejected,
-                        "reason": "primary topic failed FABULA editorial QC after one rewrite",
-                    }, ensure_ascii=False),
-                    mode="execute",
-                    tier="fast",
-                    dedupe_key=f"travel:{fallback_origin}:topic-fallback:{topic_attempt + 1}",
-                )
+                topic_attempt, fallback = _yatra_secondary_topic_fallback(
+                    job, payload, trend_brief, video_title,
+                    reason="primary topic failed FABULA editorial QC after one rewrite")
                 return {
                     **held,
                     "stage": "topic_fallback",
