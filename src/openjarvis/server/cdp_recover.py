@@ -48,6 +48,17 @@ def status(data_dir, key, now=None):
     return {k: value.get(k) for k in ("status", "detail", "started_at", "finished_at")}
 
 
+def _env(data_dir):
+    """start-one.ps1 gives this server an isolated HOME. The monitor needs the owner's own
+    profile, where the browser sessions and the robots' leases on them live."""
+    env = {**os.environ, "OPENJARVIS_HOME": str(data_dir)}
+    owner = env.get("ONE_OWNER_PROFILE")
+    if owner:
+        drive, tail = os.path.splitdrive(owner)
+        env.update(HOME=owner, USERPROFILE=owner, HOMEDRIVE=drive, HOMEPATH=tail)
+    return env
+
+
 def start(data_dir, key, known_keys):
     """-> (http_status, body). Never starts a second run for the same session."""
     if key not in known_keys:
@@ -68,7 +79,7 @@ def start(data_dir, key, known_keys):
         try:
             _running[key] = subprocess.Popen(
                 [sys.executable, "-W", "ignore", str(MONITOR), "--recover", key],
-                cwd=str(MONITOR.parent), env={**os.environ, "OPENJARVIS_HOME": str(data_dir)},
+                cwd=str(MONITOR.parent), env=_env(data_dir),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as exc:
