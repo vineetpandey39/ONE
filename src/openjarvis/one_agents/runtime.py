@@ -1083,12 +1083,30 @@ def reject_scribe_upload(job_id: str, rationale: str) -> dict[str, Any]:
     return get_job(job_id) or {}
 
 
+def _bounded_error_text(error: object, limit: int = 2000) -> str:
+    """Keep enough of a long error to diagnose it, biased toward the tail.
+
+    A long failure message (e.g. a provider's raw event log appended after a
+    short prefix) usually carries its actual cause at the end, not the start.
+    Head-only truncation silently dropped that cause (Sonia Travel Vlogs,
+    2026-12-25: the stored error stopped mid 'Step 4: navigate' and never
+    reached the provider's actual blocking_reason a few hundred characters
+    later), leaving a 'failed' job with no diagnosable detail at all.
+    """
+    text = str(error)
+    if len(text) <= limit:
+        return text
+    head = limit // 4
+    tail = limit - head - len("\n...[truncated]...\n")
+    return f"{text[:head]}\n...[truncated]...\n{text[-tail:]}"
+
+
 def fail_job(job_id: str, error: Exception) -> None:
     failed = get_job(job_id)
     with _connect() as db:
         db.execute(
             "UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
-            (str(error)[:2000], _now(), job_id),
+            (_bounded_error_text(error), _now(), job_id),
         )
     if failed:
         agent_id = str(failed.get("agent_id") or "")
