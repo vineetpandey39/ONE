@@ -132,7 +132,7 @@ export function CdpSessionsPage() {
             <RefreshCw size={13} /> Refresh
           </button>
           <span style={{ opacity: 0.7, fontSize: 12 }}>
-            Re-checked daily at 06:15 (or after the PC wakes, if it was asleep) by the CDP-Session-Monitor task, which also re-signs-in AUTO sessions that are logged out. Run it manually: cdp-session-monitor\cdp_session_monitor.py
+            Re-checked daily at 09:00 (or after the PC wakes, if it was asleep) by the CDP-Session-Monitor task, which also re-signs-in AUTO sessions that are logged out. Run it manually: cdp-session-monitor\cdp_session_monitor.py
           </span>
         </div>
         {error && <p style={{ color: COLOR.logged_out }}>{error}</p>}

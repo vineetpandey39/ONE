@@ -1,5 +1,6 @@
 """Actual ARES editorial copy on final measured cuts, with durable provider resume."""
 import json
+import re
 from pathlib import Path
 from .core import Blocked, digest, fingerprint, read, selected_music, write
 from .daily_lyrics_provider import DraftPending, DraftStopped, _ready
@@ -39,6 +40,66 @@ def validate(response, source):
     return response
 
 
+def _chapters(m,cues):
+    """3-8 chapters on the measured lyric cue clock; a repeated refrain is not a new chapter."""
+    cues=[c for c in cues if str(c.get('text') or '').strip()]
+    sections=[s for s in m.get('sections') or [] if s.get('lines')]
+    rows=[];index=0
+    if sections and sum(len(s['lines']) for s in sections)==len(cues):
+        seen=set()
+        for section in sections:
+            line=str(section['lines'][0]).strip()
+            rows.append((float(cues[index]['start']),str(section.get('name') or '').strip(),line,line in seen))
+            seen.add(line);index+=len(section['lines'])
+        fresh=[row for row in rows if not row[3]]
+        if len(fresh)>=3:rows=fresh
+    if len(rows)<3:
+        step=max(1,-(-len(cues)//6))
+        rows=[(float(c['start']),'',str(c['text']).strip(),False) for c in cues[::step]]
+    chapters=[]
+    for start,name,line,_ in rows:
+        seconds=int(start) if chapters else 0
+        # YouTube ignores the whole chapter list when any chapter is under ten seconds.
+        if chapters and seconds-chapters[-1][0]<10:continue
+        line=line.rstrip('।॥.!? ')
+        chapters.append((seconds,(name+' — '+line if name else line)[:80].strip()))
+    if len(chapters)>8:chapters=chapters[:7]+chapters[-1:]
+    if len(chapters)<3:raise Blocked('Measured lyric cues cannot support three description chapters')
+    return [f'{seconds//60}:{seconds%60:02d} {label}' for seconds,label in chapters]
+
+
+def complete_description(text,m,cues,keyword):
+    """Add the facts the shared SEO audit requires; ARES prose stays, only its own timestamps go.
+
+    Chapters, links and disclosure come from measured cues and channel identity,
+    so they never depend on what the writing model remembered to include.
+    """
+    from openjarvis.one_agents.youtube_seo import PAYOFF
+    from .packaging import _SUBSCRIBE,_clean_hook
+    lines=[]
+    for line in str(text).replace('<','').replace('>','').splitlines():
+        words=line.split()
+        if re.match(r'\s*\d{1,2}:\d{2}',line):continue
+        if words and all(word.startswith('#') for word in words):continue
+        lines.append(re.sub(r'(?<!\w)#(?=\w)','',line))
+    prose=re.sub(r'\n{3,}','\n\n','\n'.join(lines)).strip()
+    keyword=' '.join(str(keyword).split());opening=prose[:200]
+    if keyword.casefold() not in opening.casefold() or not PAYOFF.search(opening):
+        title=_clean_hook(m.get('display_title') or str(m.get('title') or '').split('|',1)[0])[:80]
+        prose=f'{keyword} “{title}” — इस भजन में पूरे बोल के साथ भक्ति और प्रार्थना का भाव सुनिए।\n\n'+prose
+    facts=['\n'.join(_chapters(m,cues))]
+    notes=[]
+    if 'not a scripture quotation' not in prose.casefold():
+        notes.append('Original Hindi devotional lyrics; not a scripture quotation.')
+    notes.append('AI की सहायता से संगीत और दृश्य तैयार किए गए हैं।')
+    if _SUBSCRIBE not in prose:notes.append('Subscribe: '+_SUBSCRIBE)
+    tail='\n\n'.join(facts+['\n'.join(notes)])
+    # Room for the three channel hashtags inside YouTube's 5000 characters.
+    room=4800-len(tail)
+    if len(prose)>room:prose=prose[:room].rsplit('\n',1)[0].rstrip()
+    return prose+'\n\n'+tail
+
+
 def run(root,payload=None,*,provider=None):
     root=Path(root);source=context(root);key=fingerprint(source)
     base=root/'runtime/measured-copy-provider'/key
@@ -59,6 +120,7 @@ def run(root,payload=None,*,provider=None):
                 'Do not invent scripture, miracles, guaranteed cures, missing words, timestamps or audience metrics. Do not change supplied lyrics/cuts/hooks. '
                 'Long title <=100 characters with deity/keyword and meaningful hook. Each Short title <=100 must start EXACT required_title_prefix, include exact keyword and one #Shorts. '
                 'Each Short description must contain exact prefix, Full song: https://www.youtube.com/@shlokabyshloka/videos and Subscribe: https://www.youtube.com/@shlokabyshloka?sub_confirmation=1 plus3-5 relevant hashtags. '
+                'reviewed_description: at least 300 characters of Hindi prose; its first sentence must contain the exact keyword and the words "इस भजन में" and say what the listener receives. Leave out timestamps, chapters and hashtags there; they are added from measured data. '
                 'No PART labels. Perform editorial source review then JSON between '+begin+' and '+end+
                 ' schema {long_title,reviewed_description,shorts:[{id,title,description},{id,title,description}],review:{lyrics_grounded:true,no_guaranteed_outcomes:true,original_song_not_scripture:true,rationale:"specific"}}. SOURCE '+json.dumps(source,ensure_ascii=False))
         steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_ares_measured_copy','url':'https://chatgpt.com/'}},
@@ -78,11 +140,14 @@ def run(root,payload=None,*,provider=None):
         record={'source_key':key,'response':value,'job_id':job};write(response,record)
     if record.get('source_key')!=key or context(root)!=source:raise Blocked('Measured ARES source changed during provider review')
     value=validate(record['response'],source)
-    result={**value,'owner':'ARES','audio_sha256':source['audio_sha256'],'lyrics_sha256':source['lyrics_sha256'],'cue_sha256':source['cue_sha256'],
+    mission=read(root/'mission.json')
+    completed=complete_description(value['reviewed_description'],mission,read(root/'lyrics-cues.json'),source['keyword'])
+    result={**value,'reviewed_description':completed,'owner':'ARES','audio_sha256':source['audio_sha256'],'lyrics_sha256':source['lyrics_sha256'],'cue_sha256':source['cue_sha256'],
             'shorts':[{**row,**{k:cut[k] for k in ('id','start','end','hook_overlays')}} for row,cut in zip(value['shorts'],source['shorts'])],
-            'provider_provenance':{'provider_job_id':record['job_id'],'response_sha256':digest(response),'source_key':key,'human_owner_approval_claimed':False}}
+            'provider_provenance':{'provider_job_id':record['job_id'],'response_sha256':digest(response),'source_key':key,'human_owner_approval_claimed':False},
+            'description_completion':{'by':'measured_copy_provider','added_from':['lyrics-cues.json','mission.json','channel identity'],'provider_text_sha256':fingerprint(value['reviewed_description'])}}
     target=root/'review-package/ares-measured-copy.json';write(target,result)
     brief=read(root/'review-package/metadata-brief.json');brief['reviewed_copy_path']=str(target.relative_to(root)).replace('\\','/');write(root/'review-package/metadata-brief.json',brief)
     from .packaging import _reviewed_copy
-    _reviewed_copy(root,read(root/'mission.json'),brief)
+    _reviewed_copy(root,mission,brief)
     return {'status':'ACTUAL_ARES_MEASURED_COPY_READY','path':str(target),'provider_job_id':record['job_id'],'human_owner_approval_claimed':False}

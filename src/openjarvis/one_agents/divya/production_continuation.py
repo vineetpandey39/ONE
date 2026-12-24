@@ -183,7 +183,7 @@ def automatic(root,enqueue,get_job):
    if not (root/'publishing/seo.json').exists():
     try:
      from .packaging import _reviewed_copy
-     if _reviewed_copy(root,m,read(root/'edit/v2/editorial-profile.json')) is None:return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
+     if _reviewed_copy(root,m,read(root/'review-package/metadata-brief.json')) is None:return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
     except (Blocked,FileNotFoundError,KeyError):return queue_automatic(root,m,state,statepath,'measured_metadata_copy',{},enqueue,get_job)
     action='metadata'
    elif not (root/'publishing/package.json').exists():action='assemble'
