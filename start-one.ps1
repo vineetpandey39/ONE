@@ -568,7 +568,10 @@ if (Test-Path $universeServer) {
         if ($foundUniversePid -gt 0) {
             $universeProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$foundUniversePid" -ErrorAction SilentlyContinue
             $universeSources = @(Get-ChildItem -LiteralPath (Split-Path -Parent $universeServer) -Filter "*.py" -File) + @(Get-Item (Join-Path $sourceRoot "src\openjarvis\one_agents\universe.py"))
-            if ($universeProcess -and $universeProcess.CommandLine -like "*serve.py*" -and ($universeSources | Where-Object { $_.LastWriteTime -gt $universeProcess.CreationDate })) {
+            # never in the middle of a post: its last step is less than three minutes old
+            $universeEvents = Get-Item (Join-Path $dataRoot "one-universe\events.jsonl") -ErrorAction SilentlyContinue
+            $universeBusy = $universeEvents -and $universeEvents.LastWriteTime -gt (Get-Date).AddMinutes(-3)
+            if (-not $universeBusy -and $universeProcess -and $universeProcess.CommandLine -like "*serve.py*" -and ($universeSources | Where-Object { $_.LastWriteTime -gt $universeProcess.CreationDate })) {
                 Stop-Process -Id $foundUniversePid -Force -ErrorAction SilentlyContinue
                 Start-Sleep -Milliseconds 400
                 $foundUniversePid = 0
