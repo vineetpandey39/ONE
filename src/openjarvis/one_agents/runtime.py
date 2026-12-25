@@ -9900,6 +9900,11 @@ def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
         published = bool(publish_receipt.get("verified"))
         if not published:
             raise RuntimeError("Facebook delivery did not return verified publication evidence")
+    if bool(brief.get("publish_authorized")) and not is_before_after and (out.get("final_video_with_audio") or {}).get("path"):
+        # The finished reel also becomes a YouTube Short: private first, through ONE UNIVERSE. It never raises.
+        from .imagineindia_shorts import after_reel
+        stages.set_stage("muse", stages.EXECUTING, "Sending the reel to YouTube Shorts")
+        publish_receipt["youtube_short"] = after_reel(lao_job_id, out, title)
     if bool(brief.get("publish_authorized")) and not published:
         from .imagineindia_progress import publication_issue
         detail = publication_issue(out)
