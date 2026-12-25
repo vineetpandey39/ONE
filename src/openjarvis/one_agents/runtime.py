@@ -9989,6 +9989,10 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
         router is not None
         and router.routine_publish_allowed(brand.get("slug", ""), task)
     )
+    routine_format = ""
+    if routine_publish_authorized and hasattr(router, "routine_schedule"):
+        # A brand may own more than one schedule; each names what it makes.
+        routine_trigger_id, routine_format = router.routine_schedule(brand.get("slug", ""), task)
     if is_vista_short and vista_match:
         routine_trigger_id = f"daily-vista-short-{vista_match.group(1)}"
         routine_publish_authorized = True
@@ -10343,7 +10347,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                     "content": f"Sonia Travel Vlogs stopped: {reason}.",
                     "blocked_reason": reason, "handed_to": None}
 
-    if brand.get("slug") == "aibyvineet":
+    if brand.get("slug") == "aibyvineet" and routine_format != "reel":
         grounded_angle, evidence_path, evidence_count = _kairos_grounded_angle(
             task, str(job.get("id") or ""), prior)
         if evidence_count:
@@ -10390,6 +10394,7 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                             "lane": vista_match.group(2),
                             "production_spec": vista_production_spec}
                            if is_vista_short and vista_match else {}),
+                        **({"content_format": routine_format} if routine_format else {}),
                         "publish_authorized": routine_publish_authorized,
                         "publish_authority": (
                             f"standing_owner_policy:{routine_trigger_id}"
@@ -10856,6 +10861,25 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
             account_id=account.account_id, token=account.token, image_urls=image_urls,
             caption=caption, graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"])
 
+    def publish_reel(video: Path, caption: str) -> dict[str, Any]:
+        # A reel is far over one-media's 4 MB limit, so Meta fetches it through the
+        # same short-lived tunnel ImagineIndia's slides use: only a folder holding
+        # this one file is served, and only while Meta needs it.
+        import shutil
+        from openjarvis.core import social_accounts
+
+        cloudflared = os.environ.get("CLOUDFLARED_EXE") or shutil.which("cloudflared")
+        if not cloudflared:
+            raise RuntimeError("cloudflared is required to give Meta temporary HTTPS access to the reel")
+        account = social_accounts.resolve_for_post("aibyvineet", "instagram")
+        tunnel = floors_bridge.load("floor_04_media", "imagineindia_carousel")
+        with tempfile.TemporaryDirectory(prefix="kairos-reel-") as folder:
+            shutil.copy2(video, Path(folder) / "reel.mp4")
+            with tunnel.public_https(Path(folder), Path(cloudflared)) as base:
+                return media.publish_reel(
+                    account_id=account.account_id, token=account.token, video_url=f"{base}/reel.mp4", caption=caption,
+                    graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"])
+
     def insights(path: str, params: dict[str, Any]) -> dict[str, Any]:
         # Read-only: how earlier carousels did. The account comes from the vault
         # by channel, never from a shared environment variable.
@@ -10907,6 +10931,8 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     )
     if _ports_accepts(kairos.Ports, "verified_feed"):
         ports["verified_feed"] = _kairos_verified_feed
+    if media is not None and hasattr(media, "publish_reel") and _ports_accepts(kairos.Ports, "publish_reel"):
+        ports["publish_reel"] = publish_reel
     if checkpoint_rows is not None:
         ports["collect"] = lambda _query: {"eligible": checkpoint_rows}
         ports["require_generated_visuals"] = True
