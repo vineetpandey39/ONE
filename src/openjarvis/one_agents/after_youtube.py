@@ -245,7 +245,8 @@ def draft(entry: dict) -> dict:
     picture(entry, made, image)
     tags = list(dict.fromkeys(universe.TAG.findall(words(entry))))[:3]
     opening, *body, question = made["below"]
-    made["message"] = "\n\n".join([opening, "\n".join("• " + b for b in body), f"Full video: https://youtu.be/{entry['video_id']}", question] + ([" ".join(tags)] if tags else []))
+    # the link stands second, because Facebook hides a long text behind "See more"
+    made["message"] = "\n\n".join([f"{opening}\nFull video: https://youtu.be/{entry['video_id']}", "\n".join("• " + b for b in body), question] + ([" ".join(tags)] if tags else []))
     made["image"] = str(image)
     saved.write_text(json.dumps(made, indent=1, ensure_ascii=False), encoding="utf-8")
     return made
