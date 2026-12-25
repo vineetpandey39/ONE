@@ -559,6 +559,34 @@ if (Test-Path $companyServer) {
     }
 }
 
+# ONE UNIVERSE: the screen of every real post of floors 4, 12 and 13 (owner's order, 2026-12-25). The gate asks it to
+# open when a post is ready. Posting never depends on it. It is replaced when its own files or the gate are newer.
+$universeServer = Join-Path $oneRoot "one-universe-pilot\tools\serve.py"
+if (Test-Path $universeServer) {
+    try {
+        $foundUniversePid = Test-ProcessAlreadyRunning -CommandLineMatch "*one-universe-pilot*serve.py*" -ListenPort 8420
+        if ($foundUniversePid -gt 0) {
+            $universeProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$foundUniversePid" -ErrorAction SilentlyContinue
+            $universeSources = @(Get-ChildItem -LiteralPath (Split-Path -Parent $universeServer) -Filter "*.py" -File) + @(Get-Item (Join-Path $sourceRoot "src\openjarvis\one_agents\universe.py"))
+            if ($universeProcess -and $universeProcess.CommandLine -like "*serve.py*" -and ($universeSources | Where-Object { $_.LastWriteTime -gt $universeProcess.CreationDate })) {
+                Stop-Process -Id $foundUniversePid -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 400
+                $foundUniversePid = 0
+            }
+        }
+        if ($foundUniversePid -eq 0) {
+            Start-Process -FilePath $pythonExe `
+                -ArgumentList @("-W", "ignore", $universeServer, "8420") `
+                -WorkingDirectory $oneRoot `
+                -RedirectStandardOutput (Save-LogHistory (Join-Path $oneRoot "one-universe.log")) `
+                -RedirectStandardError (Save-LogHistory (Join-Path $oneRoot "one-universe-error.log")) `
+                -WindowStyle Hidden | Out-Null
+        }
+    } catch {
+        Write-Host "ONE UNIVERSE skipped: $($_.Exception.Message)" -ForegroundColor DarkYellow
+    }
+}
+
 # The governed dispatch pipeline's own worker (floors/_work/worker.py) - a
 # completely different process from one_agent_worker.py above, which only
 # drains ONE's runtime-plane queue. Without this running continuously, a job

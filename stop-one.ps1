@@ -29,6 +29,10 @@ if (Test-Path $companyPidFile) {
 Get-NetTCPConnection -LocalPort 8200 -State Listen -ErrorAction SilentlyContinue |
     ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 
+# ONE UNIVERSE's screen server
+Get-NetTCPConnection -LocalPort 8420 -State Listen -ErrorAction SilentlyContinue |
+    ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+
 if (Test-Path $floorsWorkerPidFile) {
     $savedFloorsWorkerPid = [int](Get-Content $floorsWorkerPidFile -Raw)
     $floorsWorker = Get-Process -Id $savedFloorsWorkerPid -ErrorAction SilentlyContinue

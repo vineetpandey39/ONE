@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Rocket,
   Settings2,
   Share2,
   ShieldCheck,
@@ -1812,6 +1813,7 @@ export function OneCockpit() {
               {voiceEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
             </button>
             <button title="Connect memory" onClick={() => setMemoryOpen(true)}><Database size={18} /></button>
+            <a title="Open ONE UNIVERSE" href="http://127.0.0.1:8420/" target="one-universe" rel="noreferrer"><Rocket size={18} /></a>
             <a title="Advanced system console" href="/?advanced=1"><Settings2 size={18} /></a>
           </div>
         </header>

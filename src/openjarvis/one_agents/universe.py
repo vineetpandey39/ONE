@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -36,6 +37,7 @@ PROFILES = {
 # most hashtags, longest caption, and how much of it people see before "more"
 SEO = {"instagram": (5, 2200, 125), "facebook": (3, 5000, 125), "tiktok": (5, 2200, 100), "linkedin": (3, 3000, 200)}
 STALE = 3 * 3600
+DOCK = 15.0  # seconds the ship needs at the station, only when the screen is really open
 REEL = 180  # seconds; YouTube counts an upright video up to here as a Short
 
 
@@ -242,6 +244,20 @@ def _launch(log: list[dict], profile: str, platform: str, title: str, kind: str,
                      (mission, "mission.launched", {}), (mission, "destination.departed", {"eta": 6500, "i": 0, "platform": platform})]
 
 
+def _screen() -> bool:
+    """The post is ready: ask ONE UNIVERSE's screen to open, and say whether somebody can see it (owner's order, 2026-12-25).
+    It answers within about 25 seconds. Without a screen the post goes at once, exactly as before."""
+    where = os.environ.get("ONE_UNIVERSE_SCREEN") or ("" if os.environ.get("PYTEST_CURRENT_TEST") or home() != Path("E:/ONE-Suite/data/one-universe") else "http://127.0.0.1:8420")
+    if not where:
+        return False
+    try:
+        ask = urllib.request.Request(where + "/screen", data=b"{}", headers={"X-One-Universe": "gate", "Content-Type": "application/json"}, method="POST")
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(ask, timeout=30) as r:
+            return bool(json.load(r).get("shown"))
+    except Exception:  # noqa: BLE001 - the picture is never a reason to hold a post back
+        return False
+
+
 def clean(why: object) -> str:
     """An error text can carry a web address with a secret in it. Those never reach the record."""
     text = re.sub(r"(https?://[^\s?'\"]+)\?[^\s'\"]*", r"\1", str(why))
@@ -280,6 +296,7 @@ class Flight:
             return
         title = " ".join(str(title or kind).split())[:120]
         key = hashlib.sha256("\n".join((profile, platform, title)).encode()).hexdigest()[:16]
+        leave = None
         try:
             with _locked():
                 log = _read()
@@ -289,9 +306,15 @@ class Flight:
                     self.id, tries = old, 1 + sum(t.endswith(("departed", "recovery_started")) for t in mine)
                     _add([(old, "destination.recovery_started", {"attempts": tries, **self.stop})], log)
                 else:
-                    self.id, rows = _launch(log, profile, platform, title, kind, key=key); _add(rows, log)
+                    self.id, rows = _launch(log, profile, platform, title, kind, key=key); _add(rows[:1], log); leave = rows[1:]
         except Exception:  # noqa: BLE001
             self.id = None
+        if self.id:
+            shown = _screen()
+            if leave and shown:  # the ship docks and takes the cargo while the owner can see it
+                self.emit("mission.launch_scheduled", eta=int(DOCK * 1000), docking=True, floor=PROFILES[profile]["floor"]); time.sleep(DOCK)
+            for _, name, data in leave or []:
+                self.emit(name, **data)
 
     def emit(self, kind, **data):
         try:
