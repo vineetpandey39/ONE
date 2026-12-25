@@ -213,7 +213,7 @@ def picture(entry: dict, made: dict, out: Path) -> Path:
         hook = hook.replace(mark, f"<mark>{mark}</mark>", 1)
     page_html = f"""<!doctype html><meta charset=utf-8><style>*{{box-sizing:border-box;margin:0}}body{{width:1080px;height:1350px;overflow:hidden;background:#0b0b0f;color:#fff;font-family:'Segoe UI','Nirmala UI',sans-serif}}
 .b{{position:absolute;inset:-80px;background:url({art}) center/cover;filter:blur(46px) brightness(.32) saturate(1.3)}}.w{{position:absolute;inset:0;display:flex;flex-direction:column}}
-.t{{flex:1;display:flex;align-items:center;justify-content:center;padding:36px 48px 30px;text-align:center}}h1{{font-size:140px;line-height:1.2;font-weight:900;letter-spacing:-.02em;text-wrap:balance;text-shadow:0 4px 24px rgba(0,0,0,.7)}}
+.t{{flex:1;display:flex;align-items:center;justify-content:center;padding:36px 48px 30px;text-align:center}}h1{{font-size:140px;line-height:1.26;font-weight:900;letter-spacing:-.02em;text-wrap:balance;text-shadow:0 4px 24px rgba(0,0,0,.7)}}
 mark{{background:{colour};color:#111;padding:0 .14em;border-radius:14px;box-decoration-break:clone;-webkit-box-decoration-break:clone;text-shadow:none}}
 img{{display:block;width:1080px;height:608px;object-fit:cover;border-top:8px solid {colour};border-bottom:8px solid {colour}}}
 .u{{padding:30px 48px 40px;text-align:center}}p{{font-size:46px;line-height:1.3;font-weight:700}}small{{display:block;margin-top:14px;font-size:32px;font-weight:600;color:{colour}}}</style>
