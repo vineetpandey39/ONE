@@ -22,7 +22,7 @@ PLATFORMS = ("youtube", "facebook", "instagram", "tiktok", "linkedin")
 # source = the agent the screen flies the ship from. posts = where an agent can post today. ids = the real accounts.
 PROFILES = {
     "aibyvineet": {"floor": "4", "source": "kairos", "posts": ("instagram",), "ids": ()},
-    "imagineindia": {"floor": "4", "source": "muse", "posts": ("facebook", "instagram"), "ids": ("1208655322324462", "28638709669130556")},
+    "imagineindia": {"floor": "4", "source": "muse", "posts": ("facebook", "instagram"), "ids": ("1208655322324462", "28638709669130556", "UCK_XMlM5MZjQ2b1hOgJA7LQ")},
     "shloka_by_shloka": {"floor": "12", "source": "divya", "posts": ("youtube", "facebook", "instagram"), "ids": ("UCBT4mvZShb768lDFc6NcUvw",)},
     "sonia_travel_vlogs": {"floor": "12", "source": "vista", "posts": ("youtube",), "ids": ("UCyqSprXlCEpBXMQRdkstLqA",)},
     "planexium": {"floor": "12", "source": "planexium", "posts": ("youtube",), "ids": ("UCuPYr5_YFDy7f_nt-iT6vDQ",)},
