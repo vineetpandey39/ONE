@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from .. import universe
 from .core import read, write, digest
-from .crosspost import BRAND, CHANNEL, PLATFORMS, bound_path, released_source
+from .crosspost import BRAND, CHANNEL, PLATFORMS, api_due, bound_path, drain, prepare_api, released_source, route
 
 SCHEMA = 'one.shloka-native-meta/v1'
 TERMINAL = {'PUBLISHED_UI_VERIFIED', 'UNKNOWN'}
@@ -95,6 +95,9 @@ def ingest(home, path):
         if not 1<=len(meta.get('caption',''))<=2200 or 'subscribe' in meta['caption'].casefold():
             raise GateError('Invalid platform caption')
         ident=key(platform,m['source_video_id'],sha)
+        if route(home,m,sha,platform)=='api':  # our own song: crosspost.py sends it, never the phone too
+            with database(home) as db:db.execute("UPDATE deliveries SET state='BY_API',error='',updated=? WHERE id=?",(time.time(),ident))
+            rows.append({'id':ident,'platform':platform,'state':'BY_API'});continue
         plan=m.get('mobile_plans',{}).get(platform)
         payload={'root':str(root),'manifest':str(path),'media':str(media),
                  'platform':platform,'source':m['source_video_id'],'media_sha256':sha,
@@ -237,12 +240,19 @@ def daily(home, outputs, *, publish_authorized=False):
     for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready*.json')):
         try:result['prepared'].extend(ingest(home,path))
         except Exception as exc:result['blocked_inputs'].append({'manifest':str(path),'reason':type(exc).__name__})
+    if policy(home).get('api_route_enabled') is True:
+        for path in sorted(Path(outputs).glob('*/publishing/meta-crosspost-ready*.json')):
+            try:prepare_api(home,path)
+            except Exception as exc:result['blocked_inputs'].append({'manifest':str(path),'reason':type(exc).__name__})
+        if publish_authorized and api_due(home):
+            result['worker_results']+=[drain(home,p) for p in PLATFORMS]
+            result['published']=any(r.get('published') for r in result['worker_results'])
     # One physical device, so platforms are deliberately serial.
     for _ in range(2):
         r=worker(home,publish_authorized=publish_authorized);result['worker_results'].append(r)
         result['published'] |= r.get('published',False)
         if r['status'] in {'IDLE','PAUSED','QUEUED_PHONE_BUSY'}:break
-    pending=[r for r in status(home)['deliveries'] if r['state']!='PUBLISHED_UI_VERIFIED']
+    pending=[r for r in status(home)['deliveries'] if r['state'] not in {'PUBLISHED_UI_VERIFIED','BY_API'}]
     blocked=[r for r in pending if r['state'].startswith('BLOCKED') or r['state']=='UNKNOWN']
     result['status']='BLOCKED' if blocked or result['blocked_inputs'] else ('PENDING' if pending else 'UP_TO_DATE')
     if blocked:result['blocked_reason']='; '.join(sorted({r['state'] for r in blocked}))

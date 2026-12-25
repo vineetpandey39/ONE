@@ -61,9 +61,10 @@ def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
                 # Account holds, absent recipes and unchanged completed posts
                 # do not need HELIOS/ECHO or a governor/model investigation.
                 from .mobile_queue import ingest, status
+                from .crosspost import api_due, prepare_api
                 blocked=[]
                 for path in sorted(Path(p['outputs']).glob('*/publishing/meta-crosspost-ready.json')):
-                    try:ingest(home,path)
+                    try:ingest(home,path);prepare_api(home,path)
                     except Exception as exc:blocked.append({'manifest':str(path),'reason':type(exc).__name__})
                 queue=status(home)
                 due=[r for r in queue['deliveries'] if r['state'] in {'READY','RETRY'}
@@ -73,6 +74,7 @@ def tick(home=DEFAULT_HOME, *, probe_only=False, seconds=240):
                     active=db.execute("""SELECT id,status FROM jobs WHERE status IN ('reserved','queued','running')
                         AND json_extract(CASE WHEN json_valid(task) THEN task ELSE '{}' END,'$.execution_lane')=?
                         LIMIT 1""",(LANE,)).fetchone()
+                due=due or (p.get('api_route_enabled') is True and api_due(home))  # our own song, sent by API
                 resume=bool(active and active['status']=='reserved' and p.get('enabled'))
                 if not p.get('enabled') or (not due and not resume) or (active and not resume):
                     receipt={'status':'WAITING_EXISTING_JOB' if active else 'LOCAL_PREREQUISITE_MONITOR',

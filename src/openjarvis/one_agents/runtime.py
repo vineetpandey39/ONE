@@ -10893,6 +10893,7 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
         cloudflared = os.environ.get("CLOUDFLARED_EXE") or shutil.which("cloudflared")
         if not cloudflared:
             raise RuntimeError("cloudflared is required to give Meta temporary HTTPS access to the reel")
+        universe.form("aibyvineet", "instagram", video)  # only upright reels
         with universe.flight("aibyvineet", "instagram", caption.split("\n", 1)[0], "Reel") as trip:
             account = social_accounts.resolve_for_post("aibyvineet", "instagram")
             caption = trip.seo(caption)

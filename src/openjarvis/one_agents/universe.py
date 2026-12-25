@@ -14,29 +14,37 @@ import json
 import msvcrt
 import os
 import re
+import shutil
+import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 PLATFORMS = ("youtube", "facebook", "instagram", "tiktok", "linkedin")
+# long = where a long video may go; every platform takes reels (the owner's list, 2026-12-25).
 # source = the agent the screen flies the ship from. posts = where an agent can post today. ids = the real accounts.
 PROFILES = {
-    "aibyvineet": {"floor": "4", "source": "kairos", "posts": ("instagram",), "ids": ()},
-    "imagineindia": {"floor": "4", "source": "muse", "posts": ("facebook", "instagram"), "ids": ("1208655322324462", "28638709669130556", "UCK_XMlM5MZjQ2b1hOgJA7LQ")},
-    "shloka_by_shloka": {"floor": "12", "source": "divya", "posts": ("youtube", "facebook", "instagram"), "ids": ("UCBT4mvZShb768lDFc6NcUvw",)},
-    "sonia_travel_vlogs": {"floor": "12", "source": "vista", "posts": ("youtube",), "ids": ("UCyqSprXlCEpBXMQRdkstLqA",)},
-    "planexium": {"floor": "12", "source": "planexium", "posts": ("youtube",), "ids": ("UCuPYr5_YFDy7f_nt-iT6vDQ",)},
-    "origin_to_ovation": {"floor": "12", "source": "chandan", "posts": ("youtube",), "ids": ("UClXpP8uPW7uSe0-APZBK0iw",)},
-    "toonly_moonly": {"floor": "13", "source": "praeco", "posts": ("youtube",), "ids": ("UCPs1CJKlUK0-Sl3ADhSf0jw",)},
+    "aibyvineet": {"floor": "4", "source": "kairos", "posts": ("instagram",), "long": (), "ids": ()},
+    "imagineindia": {"floor": "4", "source": "muse", "posts": ("facebook", "instagram"), "long": (), "ids": ("1208655322324462", "28638709669130556", "UCK_XMlM5MZjQ2b1hOgJA7LQ")},
+    "shloka_by_shloka": {"floor": "12", "source": "divya", "posts": ("youtube", "facebook", "instagram"), "long": ("youtube", "facebook"), "ids": ("UCBT4mvZShb768lDFc6NcUvw",)},
+    "sonia_travel_vlogs": {"floor": "12", "source": "vista", "posts": ("youtube",), "long": ("youtube", "facebook"), "ids": ("UCyqSprXlCEpBXMQRdkstLqA",)},
+    "planexium": {"floor": "12", "source": "planexium", "posts": ("youtube",), "long": ("youtube",), "ids": ("UCuPYr5_YFDy7f_nt-iT6vDQ",)},
+    "origin_to_ovation": {"floor": "12", "source": "chandan", "posts": ("youtube",), "long": ("youtube",), "ids": ("UClXpP8uPW7uSe0-APZBK0iw",)},
+    "toonly_moonly": {"floor": "13", "source": "praeco", "posts": ("youtube",), "long": ("youtube", "facebook"), "ids": ("UCPs1CJKlUK0-Sl3ADhSf0jw",)},
 }
 # most hashtags, longest caption, and how much of it people see before "more"
 SEO = {"instagram": (5, 2200, 125), "facebook": (3, 5000, 125), "tiktok": (5, 2200, 100), "linkedin": (3, 3000, 200)}
 STALE = 3 * 3600
+REEL = 180  # seconds; YouTube counts an upright video up to here as a Short
 
 
 class SwitchedOff(RuntimeError):
     """The owner has not ticked this platform for this profile, so nothing was sent."""
     switched_off = True
+
+
+class WrongForm(RuntimeError):
+    """The owner allows only reels for this profile here, and this is not one. Nothing was sent."""
 
 
 def home() -> Path:
@@ -70,16 +78,19 @@ def connections() -> dict:
     path = home() / "connections.json"
     try:
         saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-        return {p: {q: {"on": q in spec["posts"], "seo": True, **saved.get(p, {}).get(q, {})} for q in PLATFORMS} for p, spec in PROFILES.items()}
+        return {p: {q: {"on": q in spec["posts"], "seo": True, **({"music": False} if q == "facebook" and q in spec["long"] else {}), **saved.get(p, {}).get(q, {})} for q in PLATFORMS} for p, spec in PROFILES.items()}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise SwitchedOff("ONE UNIVERSE cannot read the owner's connection choices, so nothing is posted") from exc
 
 
 def choose(profile: str, platform: str, key: str, value: bool) -> None:
-    if profile not in PROFILES or platform not in PLATFORMS or key not in ("on", "seo") or not isinstance(value, bool):
+    if profile not in PROFILES or platform not in PLATFORMS or key not in ("on", "seo", "music") or not isinstance(value, bool):
         raise ValueError("unknown connection")
     with _locked():
-        now = connections(); now[profile][platform][key] = value
+        now = connections()
+        if key not in now[profile][platform]:  # only a profile whose long videos go to Facebook has a music choice
+            raise ValueError("unknown connection")
+        now[profile][platform][key] = value
         temp = home() / "connections.json.tmp"
         temp.write_text(json.dumps(now, indent=1), encoding="utf-8"); temp.replace(home() / "connections.json")
 
@@ -93,6 +104,76 @@ def require(profile: str, platform: str) -> None:
 
 def profile_of(account_id: str) -> str | None:
     return next((p for p, spec in PROFILES.items() if str(account_id) in spec["ids"]), None)
+
+
+# ---- reels and long videos
+def shape(path) -> tuple[int, int, float] | None:
+    """Width and height as people see them, and seconds. None when the file cannot be measured."""
+    try:
+        done = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                               "stream=width,height:stream_side_data=rotation:format=duration", "-of", "json", str(path)],
+                              capture_output=True, text=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        got = json.loads(done.stdout); stream = got["streams"][0]
+        turned = any(abs(int(float(d.get("rotation") or 0))) % 180 == 90 for d in stream.get("side_data_list") or [])
+        wide, high = int(stream["width"]), int(stream["height"])
+        return (high, wide, float(got["format"]["duration"])) if turned else (wide, high, float(got["format"]["duration"]))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+def form(profile: str, platform: str, path) -> str | None:
+    """"reel" or "video" (long). Raises WrongForm where the owner allows only reels. None: could not be measured."""
+    got = shape(path)
+    kind = None if got is None else "reel" if got[1] > got[0] and got[2] <= REEL else "video"
+    if kind != "reel" and platform not in PROFILES[profile]["long"]:
+        if kind or not PROFILES[profile]["long"]:
+            raise WrongForm(f"{profile} posts only upright reels up to {REEL // 60} minutes on {platform}, and this is not one, so nothing was sent" if kind
+                            else "This video could not be measured, so nothing was sent")
+    return kind
+
+
+def _long() -> dict:
+    path = home() / "long-videos.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def _save_long(now: dict) -> None:
+    temp = home() / "long-videos.json.tmp"
+    temp.write_text(json.dumps(now, indent=1, ensure_ascii=False), encoding="utf-8"); temp.replace(home() / "long-videos.json")
+
+
+def long_videos() -> list[dict]:
+    return list(_long().values())
+
+
+def remember(profile: str, video_id: str, path, title: str, text: str, ai: bool) -> None:
+    """A long video is on YouTube as a draft. one_agents/facebook_long.py posts it on Facebook once it is public."""
+    if "facebook" not in PROFILES[profile]["long"]:
+        return
+    try:
+        with _locked():
+            now = _long()
+            if video_id not in now:
+                now[video_id] = {"video_id": video_id, "profile": profile, "path": str(Path(path).resolve()), "size": Path(path).stat().st_size, "title": title, "text": text, "ai": ai, "state": "draft", "at": None, "why": ""}
+                _save_long(now)
+    except Exception:  # noqa: BLE001 - the YouTube upload already worked; a missing note must not look like a failed one
+        pass
+
+
+def keep_long(video_id: str, **more) -> dict:
+    with _locked():
+        now = _long(); now[video_id].update(more); _save_long(now)
+        return now[video_id]
+
+
+def claim_long(video_id: str) -> dict | None:
+    """Only one process may send a video, and a send that died is never repeated blindly."""
+    with _locked():
+        now = _long(); entry = now[video_id]
+        if entry["state"] != "due":
+            return None
+        entry.update(state="sending", since=int(time.time())); _save_long(now)
+        return dict(entry)
 
 
 # ---- SEO, different for each platform
@@ -268,6 +349,13 @@ def released(profile: str, video_id: str, at: str | None = None) -> None:
     """A private YouTube draft became public, or got a time to. Shown on the mission that uploaded it."""
     try:
         with _locked():
+            now = _long()
+            if now.get(video_id, {}).get("state") in ("draft", "due"):
+                now[video_id].update(state="due", at=at); _save_long(now)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        with _locked():
             log = _read()
             data = {"i": 0, "platform": "youtube", "visibility": "scheduled" if at else "public", "at": at, "permalink": f"https://youtu.be/{video_id}", "video_id": video_id}
             old = next((e["mission_id"] for e in reversed(log) if e.get("video_id") == video_id and e["type"].endswith("destination.published")), None)
@@ -289,3 +377,8 @@ def sweep() -> None:
                 for m, e in last.items() if m not in done and not e["type"].endswith("destination.failed") and time.time() * 1000 - e["t"] > STALE * 1000]
         if rows:
             _add(rows, log)
+        now = _long(); dead = [e for e in now.values() if e["state"] == "sending" and time.time() - e.get("since", 0) > STALE]
+        for e in dead:
+            e.update(state="unknown" if e.get("finishing") else "failed", why="The program stopped while sending it. Check the Facebook Page first.")
+        if dead:
+            _save_long(now)

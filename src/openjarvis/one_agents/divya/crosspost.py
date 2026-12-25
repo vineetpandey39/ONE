@@ -106,7 +106,45 @@ def gate(item,binding):
     return 'READY',''
 
 
-def prepare(home,manifest_path):
+def phone_started(home,platform,video):
+    if not (Path(home)/'mobile.sqlite3').exists():return False
+    from .mobile_queue import TERMINAL,database
+    with database(home) as db:
+        return any(r['state'] in TERMINAL|{'RUNNING'} or json.loads(r['checkpoint']) for r in
+                   db.execute('SELECT state,checkpoint FROM deliveries WHERE platform=? AND source=?',(platform,video)))
+
+
+def route(home,manifest,sha,platform):
+    """Owner's rule: a song from the app's own library goes by phone, our own song goes by API.
+
+    The API is used only when it could really post this file now; until then the phone keeps doing it.
+    Whichever route started a video finishes it, so it can never be posted by both.
+    """
+    home=Path(home);video=manifest['source_video_id']
+    policy=read(home/'mobile-policy.json') if (home/'mobile-policy.json').exists() else {}
+    if policy.get('api_route_enabled') is not True:return 'phone'
+    with connection(home) as db:
+        if any(r['status'] in {'PUBLISHED','UNKNOWN','LEASED'} or json.loads(r['checkpoint']) for r in
+               db.execute('SELECT status,checkpoint FROM outbox WHERE platform=? AND source_video_id=?',(platform,video))):return 'api'
+    if phone_started(home,platform,video):return 'phone'
+    item={'platform':platform,'approval':manifest.get('approval') or {},'rights':manifest.get('rights') or {},'media_sha256':sha,
+          'public_video_url':manifest.get('public_video_url',''),'public_video_url_sha256':manifest.get('public_video_url_sha256','')}
+    return 'api' if gate(item,initialize(home)['platforms'][platform])[0]=='READY' else 'phone'
+
+
+def prepare_api(home,path):
+    """Queue only the platforms whose song may go by API. Local work, nothing is sent."""
+    path=Path(path).resolve();m=read(path);sha=digest(bound_path(path.parent.parent,m['media']))
+    chosen=[p for p in PLATFORMS if route(home,m,sha,p)=='api']
+    return prepare(home,path,chosen) if chosen else []
+
+
+def api_due(home):
+    with connection(home) as db:
+        return bool(db.execute("SELECT 1 FROM outbox WHERE status IN ('READY','RETRY') AND next_attempt<=? LIMIT 1",(time.time(),)).fetchone())
+
+
+def prepare(home,manifest_path,platforms=PLATFORMS):
     config=initialize(home);manifest_path=Path(manifest_path).resolve()
     root=manifest_path.parent.parent;m=read(manifest_path)
     if m.get('brand')!=BRAND or m.get('channel_id')!=CHANNEL:raise PublishBlocked('Crosspost manifest brand mismatch')
@@ -129,7 +167,7 @@ def prepare(home,manifest_path):
     seo_path=bound_path(root,m.get('source_seo_receipt','publishing/youtube-seo-package.json'))
     if read(seo_path).get('owner')!='ARES':raise PublishBlocked('ARES source SEO receipt required')
     queued=[];now=time.time()
-    for platform in PLATFORMS:
+    for platform in platforms:
         meta=m.get('platform_metadata',{}).get(platform,{})
         if not meta.get('caption') or not meta.get('title'):raise PublishBlocked('Platform-specific title/caption required')
         if 'subscribe' in meta['caption'].casefold():raise PublishBlocked('Meta copy must use Follow, not YouTube Subscribe')
@@ -198,6 +236,8 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
         if state!='READY':outcome={'status':state,'reason':reason,'checkpoint':checkpoint}
         elif binding['account_id']!=row['account_id']:raise PublishBlocked('Outbox target changed; fresh account approval required')
         elif digest(Path(item['media']))!=row['media_sha256']:raise PublishBlocked('Approved media changed')
+        elif phone_started(home,row['platform'],row['source_video_id']):raise PublishBlocked('The phone route already took this video')
+        elif universe.form(BRAND,row['platform'],item['media'])=='video':raise PublishBlocked('Only an upright reel goes out as a Reel')
         else:
             if reconcile_id and checkpoint.get('phase') not in {'create_sent','upload_sent','publish_sent','publish_confirm_pending','published','processing'}:
                 raise PublishBlocked('No submitted operation exists to reconcile')
