@@ -23,7 +23,8 @@ import time
 
 IST = timezone(timedelta(hours=5, minutes=30))
 FULL = ('codex', 'claude')
-DEFAULTS = {'mode': 'off', 'daily_token_cap': 1_500_000, 'reserve_percent': 90}
+# About 35 repairs a day each: a Claude run counts roughly 100k tokens, a Codex run 44k (measured 2026-12-25).
+DEFAULTS = {'mode': 'off', 'daily_token_cap': {'codex': 1_500_000, 'claude': 3_500_000}, 'reserve_percent': 90}
 UNKNOWN_OUTAGE_SECONDS = 1800
 PROVIDER_WAIT_SECONDS = 2 * 3600
 LOCAL = 'Local check: '
@@ -45,6 +46,8 @@ def config(state: Path) -> dict:
     merged = {**DEFAULTS, **(saved if isinstance(saved, dict) else {})}
     if merged['mode'] not in {'off', 'shadow', 'live'}:
         merged['mode'] = 'off'
+    if not isinstance(merged['daily_token_cap'], dict):  # one number means the same cap for both
+        merged['daily_token_cap'] = {n: merged['daily_token_cap'] for n in FULL}
     return merged
 
 
@@ -386,7 +389,7 @@ def pick(info: dict, names, cfg: dict, *, manual: bool = False, now: float | Non
             skipped[name] = 'limit reached'
         elif full:
             skipped[name] = full[0] + ' usage over reserve'
-        elif not manual and i['tokens_today'] >= cfg['daily_token_cap']:
+        elif not manual and i['tokens_today'] >= cfg['daily_token_cap'].get(name, float('inf')):
             skipped[name] = 'daily cap'
         else:
             ready.append(name)
@@ -394,7 +397,8 @@ def pick(info: dict, names, cfg: dict, *, manual: bool = False, now: float | Non
     if len(ready) > 1 and all(p is not None for p in paces.values()):
         ready.sort(key=lambda n: (paces[n], info[n]['tokens_today']))
     else:
-        ready.sort(key=lambda n: info[n]['tokens_today'])
+        # Tokens of the two are not the same size, so compare each with its own cap.
+        ready.sort(key=lambda n: info[n]['tokens_today'] / (cfg['daily_token_cap'].get(n) or 1))
     return ready, skipped
 
 
