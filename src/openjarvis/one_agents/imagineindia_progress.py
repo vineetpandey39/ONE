@@ -67,6 +67,8 @@ def publication_issue(output):
         state = str(receipt.get('status') or '')
         if state in {'published', 'published_page_video', 'already_published'}:
             parts.append(f'{platform.title()}: published')
+        elif state == 'switched_off':
+            parts.append(f'{platform.title()}: switched off in ONE UNIVERSE')
         else:
             error = str(warnings.get(platform) or '').lower()
             reason = 'token expired' if 'expired' in error else 'publication not verified'

@@ -26,6 +26,7 @@ import httpx
 
 from openjarvis.one_agents import (
     floor_watch, floors_bridge, job_recovery, linkedin_engage, linkedin_growth, memory, publishing_strategy, stages,
+    universe,
 )
 
 
@@ -1595,8 +1596,9 @@ def _find_lao_robot_config() -> Path:
     for root in filter(None, roots):
         candidates.extend(glob.glob(str(Path(root) / suffix), recursive=True))
     existing = [Path(item) for item in candidates if item and Path(item).is_file()]
-    if not existing:
-        raise RuntimeError("LAO production robot config was not found")
+    if not existing:  # the session folders are swept; the robot's permanent home is not
+        from .youtube_production import _lao_robot_config
+        return _lao_robot_config()
     # Newest session wins; stale Claude session directories can remain for weeks.
     return max(existing, key=lambda item: item.stat().st_mtime)
 
@@ -9523,34 +9525,48 @@ def _run_muse_carousel(job: dict[str, Any], brief: dict[str, Any]) -> dict[str, 
         if target not in {"facebook_then_instagram", "instagram", "facebook"}:
             raise RuntimeError("Carousel publication target is not governed")
         # Current product contract is intentionally stricter than a caller's
-        # one-platform wording: Facebook first, then Instagram, both required.
-        stages.set_stage("muse", stages.EXECUTING, "1/2 Publishing carousel to ImagineIndia Facebook")
-        facebook_token = _resolve_lao_secret(os.environ.get(
-            "LAO_FACEBOOK_PUBLISH_ASSET", "imagineIndiaFacebookPublishingToken"))
-        page_id = os.environ.get("IMAGINEINDIA_FACEBOOK_PAGE_ID", "1208655322324462")
-        facebook_receipt = module.publish_facebook(
-            page_id=page_id, token=facebook_token, slides=slides, caption=caption)
-        receipt["platforms"]["facebook"] = facebook_receipt
-        if not facebook_receipt.get("verified"):
-            raise RuntimeError("Facebook did not return a verified carousel receipt; Instagram was not attempted")
+        # one-platform wording: Facebook first, then Instagram, both required -
+        # except a platform the owner switched off in ONE UNIVERSE.
+        topic_line = str(winner.get("title") or topic)
+        choices = universe.connections()["imagineindia"]
+        receipt["required_order"] = [p for p in receipt["required_order"] if choices[p]["on"]]
+        if not receipt["required_order"]:
+            raise universe.SwitchedOff("Facebook and Instagram are both switched off for ImagineIndia in ONE UNIVERSE")
+        if "facebook" in receipt["required_order"]:
+            stages.set_stage("muse", stages.EXECUTING, "Publishing carousel to ImagineIndia Facebook")
+            with universe.flight("imagineindia", "facebook", topic_line, "Carousel") as trip:
+                facebook_token = _resolve_lao_secret(os.environ.get(
+                    "LAO_FACEBOOK_PUBLISH_ASSET", "imagineIndiaFacebookPublishingToken"))
+                page_id = os.environ.get("IMAGINEINDIA_FACEBOOK_PAGE_ID", "1208655322324462")
+                facebook_caption = trip.seo(caption, topic_line)
+                trip.step("uploading")
+                facebook_receipt = trip.receipt(module.publish_facebook(
+                    page_id=page_id, token=facebook_token, slides=slides, caption=facebook_caption))
+            receipt["platforms"]["facebook"] = facebook_receipt
+            if not facebook_receipt.get("verified"):
+                raise RuntimeError("Facebook did not return a verified carousel receipt; Instagram was not attempted")
 
-        stages.set_stage("muse", stages.EXECUTING, "2/2 Publishing carousel to ImagineIndia Instagram")
-        instagram_token = _resolve_lao_secret(os.environ.get(
-            "LAO_INSTAGRAM_PUBLISH_ASSET", "imagineIndiaInstagramPublishingToken"))
-        account_id = os.environ.get("IMAGINEINDIA_INSTAGRAM_ACCOUNT_ID", "28638709669130556")
-        cloudflared = Path(os.environ.get("CLOUDFLARED_EXE", str(Path.home() / "AppData/Local/Programs/cloudflared/cloudflared.exe")))
-        if not cloudflared.is_file():
-            raise RuntimeError("cloudflared is required to give Meta temporary HTTPS access to slides")
-        instagram_receipt = module.publish_instagram(
-            account_id=account_id, token=instagram_token, slides=slides,
-            caption=caption, cloudflared=cloudflared)
-        receipt["platforms"]["instagram"] = instagram_receipt
+        if "instagram" in receipt["required_order"]:
+            stages.set_stage("muse", stages.EXECUTING, "Publishing carousel to ImagineIndia Instagram")
+            with universe.flight("imagineindia", "instagram", topic_line, "Carousel") as trip:
+                instagram_token = _resolve_lao_secret(os.environ.get(
+                    "LAO_INSTAGRAM_PUBLISH_ASSET", "imagineIndiaInstagramPublishingToken"))
+                account_id = os.environ.get("IMAGINEINDIA_INSTAGRAM_ACCOUNT_ID", "28638709669130556")
+                cloudflared = Path(os.environ.get("CLOUDFLARED_EXE", str(Path.home() / "AppData/Local/Programs/cloudflared/cloudflared.exe")))
+                if not cloudflared.is_file():
+                    raise RuntimeError("cloudflared is required to give Meta temporary HTTPS access to slides")
+                instagram_caption = trip.seo(caption, topic_line)
+                trip.step("uploading")
+                instagram_receipt = trip.receipt(module.publish_instagram(
+                    account_id=account_id, token=instagram_token, slides=slides,
+                    caption=instagram_caption, cloudflared=cloudflared))
+            receipt["platforms"]["instagram"] = instagram_receipt
         published = all(
             bool(receipt["platforms"].get(platform, {}).get("verified"))
             for platform in receipt["required_order"]
         )
         if not published:
-            raise RuntimeError("MUSE cannot complete until Facebook and Instagram both verify")
+            raise RuntimeError("MUSE cannot complete until every switched-on platform verifies")
 
     title = str(winner.get("title") or topic)
     memory.remember(
@@ -9877,7 +9893,10 @@ def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
         manifest_path = Path(run_dir).with_name("before_after_publish_manifest.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         stages.set_stage("muse", stages.EXECUTING, "Publishing to ImagineIndia Facebook via Graph API")
-        publish_receipt = _muse_publish_facebook(run_dir, str(manifest.get("caption") or ""))
+        with universe.flight("imagineindia", "facebook", title, "Before and after") as trip:
+            facebook_caption = trip.seo(str(manifest.get("caption") or ""), title)
+            trip.step("uploading")
+            publish_receipt = trip.receipt(_muse_publish_facebook(run_dir, facebook_caption))
         published = bool(publish_receipt.get("verified"))
         if not published:
             raise RuntimeError("Facebook delivery did not return verified publication evidence")
@@ -10856,10 +10875,13 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     def publish(image_urls: list[str], caption: str) -> dict[str, Any]:
         from openjarvis.core import social_accounts
 
-        account = social_accounts.resolve_for_post("aibyvineet", "instagram")
-        return media.publish_carousel(
-            account_id=account.account_id, token=account.token, image_urls=image_urls,
-            caption=caption, graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"])
+        with universe.flight("aibyvineet", "instagram", caption.split("\n", 1)[0], "Carousel") as trip:
+            account = social_accounts.resolve_for_post("aibyvineet", "instagram")
+            caption = trip.seo(caption)
+            trip.step("uploading")
+            return trip.receipt(media.publish_carousel(
+                account_id=account.account_id, token=account.token, image_urls=image_urls,
+                caption=caption, graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"]))
 
     def publish_reel(video: Path, caption: str) -> dict[str, Any]:
         # A reel is far over one-media's 4 MB limit, so Meta fetches it through the
@@ -10871,15 +10893,19 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
         cloudflared = os.environ.get("CLOUDFLARED_EXE") or shutil.which("cloudflared")
         if not cloudflared:
             raise RuntimeError("cloudflared is required to give Meta temporary HTTPS access to the reel")
-        account = social_accounts.resolve_for_post("aibyvineet", "instagram")
-        tunnel = floors_bridge.load("floor_04_media", "imagineindia_carousel")
-        with tempfile.TemporaryDirectory(prefix="kairos-reel-") as folder:
-            shutil.copy2(video, Path(folder) / "reel.mp4")
-            with tunnel.public_https(Path(folder), Path(cloudflared)) as base:
-                return media.publish_reel(
-                    account_id=account.account_id, token=account.token, video_url=f"{base}/reel.mp4", caption=caption,
-                    settle_seconds=40.0,  # Meta must be able to find the new tunnel address first
-                    graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"])
+        with universe.flight("aibyvineet", "instagram", caption.split("\n", 1)[0], "Reel") as trip:
+            account = social_accounts.resolve_for_post("aibyvineet", "instagram")
+            caption = trip.seo(caption)
+            tunnel = floors_bridge.load("floor_04_media", "imagineindia_carousel")
+            # A mission launched by hand (tools/live.py) records its own steps through media.publish_reel.
+            watched = {"on_step": trip.step} if trip.id else {}
+            with tempfile.TemporaryDirectory(prefix="kairos-reel-") as folder:
+                shutil.copy2(video, Path(folder) / "reel.mp4")
+                with tunnel.public_https(Path(folder), Path(cloudflared)) as base:
+                    return trip.receipt(media.publish_reel(
+                        account_id=account.account_id, token=account.token, video_url=f"{base}/reel.mp4", caption=caption,
+                        settle_seconds=40.0,  # Meta must be able to find the new tunnel address first
+                        graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"], **watched))
 
     def insights(path: str, params: dict[str, Any]) -> dict[str, Any]:
         # Read-only: how earlier carousels did. The account comes from the vault

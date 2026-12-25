@@ -11,6 +11,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from .. import universe
 from .core import read, write, digest
 from .crosspost import BRAND, CHANNEL, PLATFORMS, bound_path, released_source
 
@@ -163,7 +164,9 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
         db.execute("UPDATE deliveries SET state='UNKNOWN',error='Interrupted phone operation; reconcile before retry' WHERE state='RUNNING' AND updated<?",(now-1800,))
         lease=db.execute('SELECT * FROM lease WHERE resource=?',(p['phone_serial'],)).fetchone()
         if lease and lease['until_time']>now:return {'status':'QUEUED_PHONE_BUSY','published':False}
-        row=db.execute("SELECT * FROM deliveries WHERE state IN ('READY','RETRY') AND next_attempt<=? ORDER BY updated LIMIT 1",(now,)).fetchone()
+        # Only platforms the owner left switched on in ONE UNIVERSE; the others wait here untouched.
+        choices=universe.connections()[BRAND]; on=[q for q in PLATFORMS if choices[q]['on']]
+        row=db.execute(f"SELECT * FROM deliveries WHERE state IN ('READY','RETRY') AND next_attempt<=? AND platform IN ({','.join('?'*len(on))}) ORDER BY updated LIMIT 1",(now,*on)).fetchone()
         if not row:return {'status':'IDLE','published':False}
         db.execute('INSERT OR REPLACE INTO lease VALUES(?,?,?)',(p['phone_serial'],owner,now+1800))
         db.execute("UPDATE deliveries SET state='RUNNING',attempts=attempts+1,updated=? WHERE id=?",(now,row['id']))
@@ -206,6 +209,8 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
             if not cp.get('permalink') or not cp.get('published_identity_verified'):
                 raise GateError('Published owner and permalink read-back required')
         checkpoint(home,row['id'],'PUBLISHED_UI_VERIFIED',cp)
+        try:universe.begin(BRAND,item['platform'],item.get('title') or item.get('caption') or 'Shloka Reel','Reel, by phone').landed('Read back in the phone app.',cp['permalink'])
+        except universe.SwitchedOff:pass  # switched off while the phone was already posting
         return {'id':row['id'],'platform':item['platform'],'status':'PUBLISHED_UI_VERIFIED','published':True,'permalink':cp['permalink'],'verification':'native_app_ui_not_graph'}
     except Exception as exc:
         uncertain=bool(cp.get('publish_sent') or cp.get('operation_pending') in {'tap','drag','text','share_media','publish'})

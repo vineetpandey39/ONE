@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timezone
 from pathlib import Path
+from .. import universe
 from .core import read,write,digest
 from .meta_reels import ReelAdapter,UnknownOutcome,ReadFailure,PublishBlocked,SOCIAL_CHANNEL,verify_mobile_owner
 
@@ -86,6 +87,7 @@ def released_source(root,manifest,config):
 def gate(item,binding):
     if not binding.get('account_id'):return 'BLOCKED_ACCOUNT','Shloka account is not bound'
     if binding.get('paused',True):return 'PAUSED','Platform is paused'
+    if not universe.connections()[BRAND][item['platform']]['on']:return 'PAUSED','Switched off in ONE UNIVERSE'
     approval=item['approval'];platform=item['platform']
     if approval.get('target_ids',{}).get(platform)!=binding['account_id']:
         return 'BLOCKED_PERMISSION','Approval target does not match the bound account'
@@ -212,6 +214,9 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
     with connection(home) as db:
         db.execute('UPDATE outbox SET status=?,error=?,next_attempt=?,lease_until=0,updated=? WHERE id=?',
              (outcome['status'],outcome.get('reason',''),next_at,time.time(),row['id']))
+    if outcome['status']=='PUBLISHED':
+        try:universe.begin(BRAND,row['platform'],item['title'],'Reel').landed(permalink=outcome['checkpoint'].get('permalink'))
+        except universe.SwitchedOff:pass  # switched off while Meta was already publishing
     return {'id':row['id'],'platform':row['platform'],'status':outcome['status'],'published':outcome['status']=='PUBLISHED'}
 
 
