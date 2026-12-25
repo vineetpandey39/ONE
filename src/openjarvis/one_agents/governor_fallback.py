@@ -34,7 +34,7 @@ import uuid
 UNAVAILABLE_SIGNS = (
     'oauth session expired', 'not logged in', 'authentication failed',
     'model is not supported', 'model_not_found',
-    'usage limit', 'hit your limit', 'limit reached', 'rate limit', 'rate_limit',
+    'usage limit', 'session limit', 'weekly limit', 'hit your limit', 'limit reached', 'rate limit', 'rate_limit',
     'insufficient_quota', 'quota exceeded', 'exceeded your current quota',
     'credit balance is too low', 'purchase more credits', 'out of credits',
 )
@@ -248,12 +248,20 @@ def active_nvidia_model(key: str, preferred: str, host: str = 'https://integrate
         return preferred
     if not ids or preferred in ids:
         return preferred
+    ranked = _rank_nvidia(ids)
+    return ranked[0] if ranked else preferred
+
+
+def _rank_nvidia(ids: list[str]) -> list[str]:
     chat = [i for i in ids if 'nemotron' in i.lower() and not any(s in i.lower() for s in _NVIDIA_SKIP)]
-    for tier in _NVIDIA_RANK:
-        for model_id in sorted(chat, reverse=True):
-            if tier in model_id.lower():
-                return model_id
-    return chat[0] if chat else preferred
+    ranked = [m for tier in _NVIDIA_RANK for m in sorted(chat, reverse=True) if tier in m.lower()]
+    return ranked + [m for m in chat if m not in ranked]
+
+
+def _nvidia_ids(key: str, url: str) -> list[str]:
+    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return [m.get('id', '') for m in json.loads(resp.read().decode('utf-8')).get('data', [])]
 
 
 def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
@@ -266,15 +274,36 @@ def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
     key = _resolve_nemotron_key()
     if not model or not key:
         raise RuntimeError('NVIDIA model or key not configured')
-    model = active_nvidia_model(key, model, host)
+    chosen = {'model': active_nvidia_model(key, model, host)}
 
-    def call(messages: list, tools: list) -> dict:
-        body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'tool_choice': 'auto',
+    def send(messages: list, tools: list) -> dict:
+        body = json.dumps({'model': chosen['model'], 'messages': messages,
+                           **({'tools': tools, 'tool_choice': 'auto'} if tools else {}),
                            'stream': False, 'temperature': 0.1, 'max_tokens': 4096}).encode()
         req = urllib.request.Request(url, data=body, headers={
             'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'})
         with urllib.request.urlopen(req, timeout=300) as resp:
-            result = json.loads(resp.read().decode('utf-8'))
+            return json.loads(resp.read().decode('utf-8'))
+
+    def call(messages: list, tools: list) -> dict:
+        try:
+            result = send(messages, tools)
+        except urllib.error.HTTPError as exc:
+            # NVIDIA keeps listing a model this account can no longer call (404); try the other Nemotrons.
+            if exc.code != 404:
+                raise
+            for other in _rank_nvidia(_nvidia_ids(key, url.replace('/chat/completions', '/models'))):
+                if other == chosen['model']:
+                    continue
+                chosen['model'] = other
+                try:
+                    result = send(messages, tools)
+                    break
+                except urllib.error.HTTPError as again:
+                    if again.code != 404:
+                        raise
+            else:
+                raise
         choices = result.get('choices') or []
         message = (choices[0].get('message') or {}) if choices else {}
         calls = message.get('tool_calls')
@@ -288,6 +317,7 @@ def _nvidia_call(root: Path) -> Callable[[list, list], dict]:
 
 
 def _qwen_call() -> Callable[[list, list], dict]:
+    from openjarvis.one_agents import local_llm  # CPU-only options: this GPU has no room for a 9B model
     model = (os.environ.get('ONE_HELIOS_LOCAL_MODEL', 'qwen3.5:9b') or 'qwen3.5:9b').strip()
     base = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
     if base.endswith('/v1'):
@@ -295,7 +325,7 @@ def _qwen_call() -> Callable[[list, list], dict]:
 
     def call(messages: list, tools: list) -> dict:
         body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'stream': False,
-                           'options': {'temperature': 0.1, 'num_ctx': 32768}}).encode()
+                           'options': local_llm.options(0.1, 32768)}).encode()
         req = urllib.request.Request(base + '/api/chat', data=body, headers={'Content-Type': 'application/json'})
         with urllib.request.urlopen(req, timeout=600) as resp:
             return (json.loads(resp.read().decode('utf-8')).get('message') or {})
@@ -418,3 +448,18 @@ def run_api_tier(tier: str, prompt: str, batch: list[dict], run_dir: Path, root:
     finally:
         with log.open('a', encoding='utf-8') as f:
             f.write('\n'.join(lines) + '\n')
+
+
+def nvidia_json(system: str, payload: dict) -> dict:
+    """One JSON answer from NVIDIA, no tools."""
+    from openjarvis.one_agents import daily_governor
+    message = _nvidia_call(daily_governor.ROOT)([{'role': 'system', 'content': system},
+                                                 {'role': 'user', 'content': json.dumps(payload)}], [])
+    text = str(message.get('content') or '')
+    return json.JSONDecoder().raw_decode(text[text.index('{'):])[0]
+
+
+def local_json(system: str, payload: dict) -> dict:
+    """One JSON answer from the small local models, CPU only."""
+    from openjarvis.one_agents import local_llm
+    return local_llm.run('short', system, payload, temperature=0.1, num_ctx=8192)

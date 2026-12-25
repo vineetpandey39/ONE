@@ -245,6 +245,8 @@ def public_status():
 def publish_status(error=''):
     status = public_status()
     status['error'] = error
+    from . import governor_routing
+    status['routing'] = governor_routing.status(sys.modules[__name__])
     temp = STATE/'status.tmp'
     temp.write_text(json.dumps(status, indent=2), encoding='utf-8')
     temp.replace(STATE/'status.json')
@@ -403,6 +405,9 @@ def finish_batch(rid, batch, response, cli):
                 mode,tier='ready','astra'
             elif state in {'waiting','blocked'} and result.get('blocker_kind')=='transient' and rounds<3:
                 mode='ready'
+            retry_at=response.get('retry_at')
+            if retry_at:
+                state,mode='waiting','ready'
             paths=result.get('watch_paths') or []
             watched=watch_snapshot(paths if isinstance(paths,list) else [])
             db.execute('INSERT OR REPLACE INTO repair_gates VALUES(?,?,?,?,?,?,?)',
@@ -411,7 +416,7 @@ def finish_batch(rid, batch, response, cli):
                  ('Bounded transient retry' if mode=='ready' else 'Watching for changed job/checkpoint/prerequisite; no identical AI replay')))
             cooldown = min(3600, 300 * 2**min(item['attempts'], 4))
             db.execute('UPDATE obligations SET state=?,reason=?,evidence=?,next_at=?,updated=? WHERE key=?',
-                       (state,reason,json.dumps(evidence),time.time()+cooldown,time.time(),item['key']))
+                       (state,reason,json.dumps(evidence),retry_at or time.time()+cooldown,time.time(),item['key']))
         db.execute("UPDATE runs SET finished=?,status='finished',cli=?,output=? WHERE id=?",
                    (time.time(),cli,json.dumps(response),rid))
 
@@ -429,7 +434,9 @@ def cli_commands(output, model=LIGHT_MODEL, effort="low"):
              '--add-dir',str(Path('C:/Users/pc/Documents/LAO')),'--output-last-message',str(output),'-']))
     claude=shutil.which('claude')
     if claude:
-        commands.append(('claude',[claude,'--print','--model','sonnet','--permission-mode','acceptEdits',
+        from . import governor_routing
+        usage=[] if governor_routing.config(STATE)['mode']=='off' else ['--output-format','stream-json','--verbose']
+        commands.append(('claude',[claude,'--print',*usage,'--model','sonnet','--permission-mode','acceptEdits',
                                  '--allowedTools','Read,Glob,Grep,Edit,Write,Bash']))
     return commands
 
@@ -494,6 +501,34 @@ def run_batch(rid, head, batch):
         if live:
             start=turn%len(live)
             tiers=live[start:]+live[:start]+down
+    from . import governor_routing as routing
+    cfg=routing.config(STATE)
+    info,skipped={},{}
+    if cfg['mode']!='off':
+        windows=routing.codex_windows()
+        if windows:
+            with store() as db:
+                db.executescript(routing.SCHEMA)
+                db.execute("INSERT INTO provider_state(provider,windows,seen) VALUES('codex',?,?) ON CONFLICT(provider) "
+                           "DO UPDATE SET windows=excluded.windows",(json.dumps(windows),time.time()))
+        info=routing.snapshot(sys.modules[__name__])
+        full=[t[0] for t in tiers if t[0] in routing.FULL]
+        ready,skipped=routing.pick(info,full,cfg,manual=batch[0]['kind']=='manual')
+        with store() as db:
+            db.execute('INSERT OR REPLACE INTO routing_picks VALUES(?,?,?,?,NULL)',
+                       (rid,time.time(),cfg['mode'],json.dumps({'order':ready,'skipped':skipped})))
+        if cfg['mode']=='live':
+            commands=dict(tiers)
+            tiers=[(n,commands[n]) for n in ready]+[t for t in tiers if t[0] not in routing.FULL]
+            hints=routing.triage(sys.modules[__name__],rid,batch,governor_fallback.nvidia_json,governor_fallback.local_json,info)
+            if hints and all(hints.get(i['key'],{}).get('kind')=='external' for i in batch):
+                finish_batch(rid,batch,{'obligations':[{'key':i['key'],'state':'blocked','blocker_kind':'authentication',
+                    'reason':'Needs a person or an outside account: "'+hints[i['key']]['quote']+'". '+hints[i['key']]['note'],
+                    'next_action':'Clear the outside blocker, then use the retry command'} for i in batch]},
+                    next(iter(hints.values()))['by'])
+                return
+            if hints:
+                prompt+='\nHints from a small model that only read the error text (unverified, may be wrong):\n'+json.dumps(hints)
     for name,command in tiers:
         used=name
         tried.append(name)
@@ -502,6 +537,7 @@ def run_batch(rid, head, batch):
             with store() as db: db.execute('UPDATE runs SET cli=? WHERE id=?',(name,rid))
             api_response,unavailable=governor_fallback.run_api_tier(
                 name,prompt,batch,run_dir,ROOT,(ROOT,Path('C:/Users/pc/Documents/LAO')),rows)
+            if info: routing.record(sys.modules[__name__],rid,'local' if name=='qwen' else name,0)
             if api_response is not None:
                 response,exhausted=api_response,False
                 break
@@ -547,22 +583,31 @@ def run_batch(rid, head, batch):
                 exhausted=False
                 break  # finish_batch still validates every claimed successful outcome.
             raw=output.read_text(encoding='utf-8') if name=='codex' and output.exists() else (run_dir/(name+'.log')).read_text(encoding='utf-8')
+            # stream-json events mention "rate_limit" on every run; judge Claude by its answer text only.
+            claude_text,tokens,windows=routing.read_claude(raw) if name=='claude' else ('',0,{})
+            if name=='claude': raw=claude_text
+            if info:
+                if name=='codex': tokens=routing.codex_tokens((run_dir/'codex.log').read_text(encoding='utf-8',errors='replace'))
+                routing.record(sys.modules[__name__],rid,name,tokens,windows)
             if proc.returncode:
                 response={'error':name+' CLI failed; see '+str(run_dir/(name+'.log'))}
                 # A CLI may have acted before returning nonzero. Only auth/quota/model-unavailable
                 # failures (provider never got to work) fail over to the next tier.
                 # Drop the echoed prompt: job payloads may themselves mention "rate limit" etc.
-                log_tail=(run_dir/(name+'.log')).read_text(encoding='utf-8',errors='replace').replace(prompt,'')
+                log_tail=(claude_text if name=='claude' else
+                          (run_dir/(name+'.log')).read_text(encoding='utf-8',errors='replace').replace(prompt,''))
                 if not governor_fallback.provider_unavailable(log_tail):
                     exhausted=False
                     break
                 _UNAVAILABLE_UNTIL[name]=time.time()+UNAVAILABLE_COOLDOWN_SECONDS
+                routing.mark_down(sys.modules[__name__],name,log_tail[-4000:])
                 continue
             exhausted=False
             try:
                 response=json.loads(raw.strip().removeprefix('```json').removesuffix('```').strip())
             except ValueError:
-                response={'error':'CLI returned no structured receipt; inspect '+str(output)}
+                # Claude often writes a sentence around the JSON; the receipts are still validated below.
+                response=governor_fallback._parse_json(raw) or {'error':'CLI returned no structured receipt; inspect '+str(output)}
             break
         except OSError as exc:
             response={'error':str(exc)}
@@ -573,7 +618,15 @@ def run_batch(rid, head, batch):
         response={'error':reason,'obligations':[{'key':item['key'],'state':'waiting','blocker_kind':'transient',
                   'reason':reason,'next_action':'Retry automatically when any provider (Codex/Claude/NVIDIA/Qwen) is available'}
                   for item in batch]}
+    if used not in routing.FULL:
+        # Neither Codex nor Claude could run, and the reading tiers cannot repair. Keep the work alive
+        # until the first of the two is back instead of parking it after a few tries.
+        latest=routing.snapshot(sys.modules[__name__])
+        out={**{n:'limit reached' for n in routing.FULL if latest[n]['down_until']},**skipped}
+        response['retry_at']=routing.back_at(sys.modules[__name__],latest,out)
     finish_batch(rid,batch,response,used)
+    if info:
+        with store() as db: db.execute('UPDATE routing_picks SET actual=? WHERE run_id=?',(json.dumps(tried),rid))
 
 
 def recover_slot(trigger_id, scheduled):
@@ -627,6 +680,8 @@ def serve():
             error=''
             try:
                 discover()
+                from . import governor_routing
+                governor_routing.local_pass(sys.modules[__name__])
                 if worker is None or not worker.is_alive():
                     if (STATE/'reload-requested').exists():
                         (STATE/'reload-requested').unlink()
