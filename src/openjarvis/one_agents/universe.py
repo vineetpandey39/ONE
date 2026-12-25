@@ -26,7 +26,7 @@ PROFILES = {
     "shloka_by_shloka": {"floor": "12", "source": "divya", "posts": ("youtube", "facebook", "instagram"), "ids": ("UCBT4mvZShb768lDFc6NcUvw",)},
     "sonia_travel_vlogs": {"floor": "12", "source": "vista", "posts": ("youtube",), "ids": ("UCyqSprXlCEpBXMQRdkstLqA",)},
     "planexium": {"floor": "12", "source": "planexium", "posts": ("youtube",), "ids": ("UCuPYr5_YFDy7f_nt-iT6vDQ",)},
-    "origin_to_ovation": {"floor": "12", "source": "chandan", "posts": ("youtube",), "ids": ()},
+    "origin_to_ovation": {"floor": "12", "source": "chandan", "posts": ("youtube",), "ids": ("UClXpP8uPW7uSe0-APZBK0iw",)},
     "toonly_moonly": {"floor": "13", "source": "praeco", "posts": ("youtube",), "ids": ("UCPs1CJKlUK0-Sl3ADhSf0jw",)},
 }
 # most hashtags, longest caption, and how much of it people see before "more"
