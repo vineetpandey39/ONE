@@ -10878,6 +10878,7 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
             with tunnel.public_https(Path(folder), Path(cloudflared)) as base:
                 return media.publish_reel(
                     account_id=account.account_id, token=account.token, video_url=f"{base}/reel.mp4", caption=caption,
+                    settle_seconds=40.0,  # Meta must be able to find the new tunnel address first
                     graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"])
 
     def insights(path: str, params: dict[str, Any]) -> dict[str, Any]:
