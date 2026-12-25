@@ -106,7 +106,8 @@ def fit(platform: str, caption: str, title: str = "") -> tuple[str, list[str]]:
         return caption, []
     most, longest, seen = SEO[platform]
     did, text = [], caption.strip()
-    tags = list({t.casefold(): t for t in reversed(TAG.findall(text))}.values())[::-1]
+    found = TAG.findall(text)
+    tags = [t for i, t in enumerate(found) if t.casefold() not in {f.casefold() for f in found[:i]}]
     if len(tags) > most:
         body = re.sub(r"[ \t]+\n", "\n", re.sub(r"[ \t]{2,}", " ", TAG.sub("", text))).strip()
         text = body + "\n\n" + " ".join(tags[:most]); did.append(f"{len(tags)} hashtags cut to {most}")

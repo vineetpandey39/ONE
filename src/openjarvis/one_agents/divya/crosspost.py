@@ -215,7 +215,7 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
         db.execute('UPDATE outbox SET status=?,error=?,next_attempt=?,lease_until=0,updated=? WHERE id=?',
              (outcome['status'],outcome.get('reason',''),next_at,time.time(),row['id']))
     if outcome['status']=='PUBLISHED':
-        try:universe.begin(BRAND,row['platform'],item['title'],'Reel').landed(permalink=outcome['checkpoint'].get('permalink'))
+        try:universe.begin(BRAND,row['platform'],item['title'],'Reel').landed(permalink=(outcome.get('checkpoint') or {}).get('permalink'))
         except universe.SwitchedOff:pass  # switched off while Meta was already publishing
     return {'id':row['id'],'platform':row['platform'],'status':outcome['status'],'published':outcome['status']=='PUBLISHED'}
 
