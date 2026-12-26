@@ -1,7 +1,7 @@
 """Connect one YouTube channel to ONE by API. The owner clicks Allow; this program only waits and stores the result.
 
 It uses the Google app that Sonia and Toonly already use, because its sign-ins have no end date. The consent page opens
-in the channel's own Chrome session. A sign-in for any channel other than the profile's own is thrown away.
+in the channel's own Chrome session, or in the owner's own Chrome when that is where the channel lives. A sign-in for any channel other than the profile's own is thrown away.
 usage: python -m openjarvis.one_agents.youtube_connect <profile>
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -21,8 +22,9 @@ from . import toonly_youtube_oauth as vault, universe
 SHLOKA = Path.home() / ".one/credentials/youtube/shloka-by-shloka/oauth-refresh.json"
 ORIGIN = Path("E:/ONE-Suite/data/youtube/origin_to_ovation/runtime-config.json")
 WAIT_SECONDS = 2 * 3600
-# profile: (port of its Chrome session, vault asset; None = Shloka's own file)
-TARGETS = {"shloka_by_shloka": (9362, None), "origin_to_ovation": (9350, "originToOvationYouTubeOAuthClient"), "imagineindia": (9320, "imagineIndiaYouTubeOAuthClient")}
+# profile: (port of its Chrome session, or None = the owner's own Chrome; vault asset; None = Shloka's own file)
+TARGETS = {"shloka_by_shloka": (9362, None), "origin_to_ovation": (9350, "originToOvationYouTubeOAuthClient"), "imagineindia": (9320, "imagineIndiaYouTubeOAuthClient"),
+           "aibyvineet": (None, "aibyvineetYouTubeOAuthClient")}
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -30,7 +32,7 @@ def write_json(path: Path, value: dict) -> None:
     temp.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8"); temp.replace(path)
 
 
-def wait_for_consent(url: str, state: str, port: int, name: str) -> str:
+def wait_for_consent(url: str, state: str, port: int | None, name: str) -> str:
     got: dict = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -47,7 +49,10 @@ def wait_for_consent(url: str, state: str, port: int, name: str) -> str:
 
     server = HTTPServer(("127.0.0.1", 8765), Handler); server.timeout = 5
     try:
-        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(url, safe='')}", method="PUT"), timeout=10).close()
+        if port is None:
+            webbrowser.open(url)
+        else:
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(url, safe='')}", method="PUT"), timeout=10).close()
         print("WAITING for the owner in", name, flush=True)
         end = time.time() + WAIT_SECONDS
         while not got:
