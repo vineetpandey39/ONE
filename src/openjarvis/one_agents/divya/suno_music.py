@@ -53,6 +53,9 @@ def request(mission):
     chunks.append('[Instrumental Outro]')
     deity=str(mission.get('deity') or 'Hindu')
     style=mission.get('suno_style_prompt') or STYLE.replace('Hanuman',deity)
+    from .scripture_weave import PROFILE, style_for
+    if mission.get('music_arrangement') == PROFILE:
+        style = style_for(mission, sections)
     if not isinstance(style,str) or len(style)>1000:raise Blocked('Suno Styles must be a separate prompt of at most1000characters')
     settings=dict(SETTINGS)
     if mission.get('brand')=='toonly_moonly':
