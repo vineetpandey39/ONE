@@ -23,6 +23,7 @@ from pathlib import Path
 from . import universe
 
 UPLOADER = Path("C:/Users/pc/Documents/LAO/yatra-upload/youtube_api_upload.py")
+BRAND = "imagineindia"
 ASSET = "imagineIndiaYouTubeOAuthClient"
 CHANNEL_ID = "UCK_XMlM5MZjQ2b1hOgJA7LQ"
 VIDEOS = "https://www.googleapis.com/youtube/v3/videos?part=status"
@@ -110,7 +111,7 @@ def after_reel(job_id: str, out: dict, title: str = "", *, execute: bool = True)
         return old
     row = {"title": title, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:
-        universe.require("imagineindia", "youtube")
+        universe.require(BRAND, "youtube")
         source = Path(str((out.get("final_video_with_audio") or {}).get("path") or ""))
         if not source.is_file():
             raise ValueError("the finished reel file is not there")
@@ -119,7 +120,7 @@ def after_reel(job_id: str, out: dict, title: str = "", *, execute: bool = True)
         video = home() / f"{job_id}.mp4"
         if not video.is_file():
             shutil.copy2(source, video)
-        universe.form("imagineindia", "youtube", video)
+        universe.form(BRAND, "youtube", video)
         pkg = home() / f"{job_id}.json"
         pkg.write_text(json.dumps(package(out, video, title), ensure_ascii=False, indent=2), encoding="utf-8")
         mod = uploader()

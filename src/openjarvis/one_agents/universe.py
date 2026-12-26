@@ -26,7 +26,7 @@ PLATFORMS = ("youtube", "facebook", "instagram", "tiktok", "linkedin")
 # after = where a video goes once it is public on YouTube: a short one as a reel, a long one as a hooked post.
 # source = the agent the screen flies the ship from. posts = where an agent can post today. ids = the real accounts.
 PROFILES = {
-    "aibyvineet": {"floor": "4", "source": "kairos", "posts": ("instagram",), "long": (), "ids": ("UCvfkEBI_9SXsgI-vnPPSVZw",)},
+    "aibyvineet": {"floor": "4", "source": "kairos", "posts": ("youtube", "instagram"), "long": (), "ids": ("UCvfkEBI_9SXsgI-vnPPSVZw",)},
     "imagineindia": {"floor": "4", "source": "muse", "posts": ("youtube", "facebook", "instagram"), "long": (), "ids": ("1208655322324462", "28638709669130556", "UCK_XMlM5MZjQ2b1hOgJA7LQ")},
     "shloka_by_shloka": {"floor": "12", "source": "divya", "posts": ("youtube", "facebook", "instagram"), "long": ("youtube",), "after": {"post": ("facebook",), "reel": ()}, "ids": ("UCBT4mvZShb768lDFc6NcUvw",)},
     "sonia_travel_vlogs": {"floor": "12", "source": "vista", "posts": ("youtube",), "long": ("youtube",), "after": {"post": ("facebook",), "reel": ("facebook",)}, "ids": ("UCyqSprXlCEpBXMQRdkstLqA",)},

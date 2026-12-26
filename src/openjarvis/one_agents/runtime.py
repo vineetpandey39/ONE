@@ -10888,7 +10888,15 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
                 account_id=account.account_id, token=account.token, image_urls=image_urls,
                 caption=caption, graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"]))
 
+    posted_reel: dict[str, Any] = {}
+
     def publish_reel(video: Path, caption: str) -> dict[str, Any]:
+        receipt = publish_reel_instagram(video, caption)
+        if receipt.get("verified"):
+            posted_reel.update(video=video, caption=caption)
+        return receipt
+
+    def publish_reel_instagram(video: Path, caption: str) -> dict[str, Any]:
         # A reel is far over one-media's 4 MB limit, so Meta fetches it through the
         # same short-lived tunnel ImagineIndia's slides use: only a folder holding
         # this one file is served, and only while Meta needs it.
@@ -10971,7 +10979,17 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
         ports["require_generated_visuals"] = True
     if recovered_copy:
         ports["chatgpt"] = lambda _prompt: (recovered_copy, "Recovered from the completed LAO copy job")
-    return kairos.run(job, kairos.Ports(**ports))
+    result = kairos.run(job, kairos.Ports(**ports))
+    if posted_reel and "kairos-owner" not in job_id:
+        # The Instagram post is recorded by now. The same reel also becomes a YouTube Short: private first. It never raises.
+        from .aibyvineet_shorts import after_reel
+
+        manifest = Path(posted_reel["video"]).with_name("manifest.json")
+        title = json.loads(manifest.read_text(encoding="utf-8")).get("title", "") if manifest.is_file() else ""
+        stages.set_stage("kairos", stages.EXECUTING, "Sending the reel to YouTube Shorts")
+        result["youtube_short"] = after_reel(job_id, posted_reel["video"], posted_reel["caption"], title or posted_reel["caption"].split("\n", 1)[0])
+        stages.clear_stage("kairos")
+    return result
 
 
 def _herald_retry_unstarted_draft(job: dict[str, Any], payload: dict[str, Any], exc: Exception) -> dict[str, Any] | None:
