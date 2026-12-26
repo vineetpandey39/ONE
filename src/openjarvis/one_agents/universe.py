@@ -37,7 +37,7 @@ PROFILES = {
 # most hashtags, longest caption, and how much of it people see before "more"
 SEO = {"instagram": (5, 2200, 125), "facebook": (3, 5000, 125), "tiktok": (5, 2200, 100), "linkedin": (3, 3000, 200)}
 STALE = 3 * 3600
-DOCK = 15.0  # seconds the ship needs at the station, only when the screen is really open
+DOCK, TRANSIT = 15.0, 6.5  # seconds the ship needs at the station and on its way, only when the screen is really open
 REEL = 180  # seconds; YouTube counts an upright video up to here as a Short
 
 
@@ -315,6 +315,8 @@ class Flight:
                 self.emit("mission.launch_scheduled", eta=int(DOCK * 1000), docking=True, floor=PROFILES[profile]["floor"]); time.sleep(DOCK)
             for _, name, data in leave or []:
                 self.emit(name, **data)
+            if leave and shown:  # it arrives before the upload starts, or it would jump to the planet
+                time.sleep(TRANSIT)
 
     def emit(self, kind, **data):
         try:
