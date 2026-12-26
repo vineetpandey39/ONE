@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import httpx
@@ -184,9 +184,9 @@ def instagram(entry: dict, leg: dict, trip, keep) -> dict:
         trip.step("preparing")
         folder = _path(entry["key"]).parent / "files"
         ai = {"is_ai_generated": "true"} if entry["profile"] == "aibyvineet" else {}
-        with tunnel(folder) as base:
+        with nullcontext("") if entry["urls"] else tunnel(folder) as base:  # pictures that already have a public address need no tunnel
             trip.step("uploading")
-            urls = [f"{base}/{name}" for name in entry["files"]]
+            urls = entry["urls"] or [f"{base}/{name}" for name in entry["files"]]
             if entry["form"] == "reel":
                 last = {"media_type": "REELS", "video_url": urls[0], "caption": caption, "share_to_feed": "true", "thumb_offset": "1500", **ai}
             elif len(urls) == 1:
@@ -319,7 +319,7 @@ def sender(entry: dict, platform: str):
 
 
 # ---- the line
-def put(key: str, profile: str, kind: str, title: str, caption: str, files: list, route: list[str], *, form: str, youtube: dict | None = None, job: str = "") -> dict:
+def put(key: str, profile: str, kind: str, title: str, caption: str, files: list, route: list[str], *, form: str, youtube: dict | None = None, job: str = "", urls: list[str] | None = None) -> dict:
     """Writes one post down, once. The same key again is the same post, whatever new files somebody brings."""
     path = _path(key)
     if path.is_file():
@@ -334,7 +334,7 @@ def put(key: str, profile: str, kind: str, title: str, caption: str, files: list
         names.append(f"{n:02d}{Path(source).suffix.lower()}")
         shutil.copy2(source, folder / names[-1])
     entry = {"key": key, "job": job, "day": today, "created": time.time(), "profile": profile, "kind": kind, "form": form, "title": " ".join(title.split())[:120],
-             "caption": caption, "files": names, "route": route, "youtube": youtube or {}, "mission": None, "legs": {p: {"state": "waiting", "tries": 0, "next": 0} for p in route}}
+             "caption": caption, "files": names, "route": route, "youtube": youtube or {}, "urls": urls or [], "mission": None, "legs": {p: {"state": "waiting", "tries": 0, "next": 0} for p in route}}
     save(entry)
     return entry
 

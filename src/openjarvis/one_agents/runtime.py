@@ -10900,7 +10900,7 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
         universe.require("aibyvineet", "instagram")
         if all(url in slides for url in image_urls):
             route = [p for p in ("instagram", "facebook") if universe.connections()["aibyvineet"][p]["on"]]
-            return send("Carousel", caption.split("\n", 1)[0], caption, [slides[url] for url in image_urls], route, form="images")
+            return send("Carousel", caption.split("\n", 1)[0], caption, [slides[url] for url in image_urls], route, form="images", urls=image_urls)
         with universe.flight("aibyvineet", "instagram", caption.split("\n", 1)[0], "Carousel") as trip:
             account = social_accounts.resolve_for_post("aibyvineet", "instagram")
             caption = trip.seo(caption)
