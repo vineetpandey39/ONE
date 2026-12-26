@@ -430,7 +430,7 @@ def run(key: str, wait: float = 0) -> dict:
                 pause = WAITS[min(leg["tries"], len(WAITS)) - 1]
                 keep(state="stuck" if old else "waiting", next=time.time() + pause, why=universe.clean(exc if isinstance(exc, NotYet) else f"{type(exc).__name__}: {exc}"))
                 trip.failed(leg["why"], fix="Check this account. ONE has stopped trying" if old else f"ONE goes on by itself at {time.strftime('%H:%M', time.localtime(leg['next']))}", needs_you=old or leg["tries"] >= 4)
-        if not open_legs(entry):
+        if not open_legs(entry) and not any(leg["state"] == "stuck" for leg in entry["legs"].values()):  # a stop that needs somebody stays on the screen
             universe.arrived(entry["mission"], sum(leg["state"] == "posted" for leg in entry["legs"].values()), sum(leg["state"] != "posted" for leg in entry["legs"].values()))
         _tell_manifest(entry)
         return entry
@@ -483,10 +483,15 @@ def _send(key: str, beat=None) -> dict:
     return load(key)
 
 
+def carry_key(sha: str, channel: str) -> str:
+    """The same bytes on the same channel are the same post."""
+    return f"yt-{sha[:20]}-{channel[-8:]}"
+
+
 def carry(profile: str, title: str, how: dict) -> dict:
     """Floors 12 and 13: the uploader hands one finished video over and gets its report back. Short trouble is repaired while
     the agent waits. Longer trouble is told to the agent, and --keep goes on without it."""
-    key = "yt-" + how["sha"][:24]; path = _path(key); path.parent.mkdir(parents=True, exist_ok=True)
+    key = carry_key(how["sha"], how["channel"]); path = _path(key); path.parent.mkdir(parents=True, exist_ok=True)
     with _only_one(path.with_name("entry.lock"), 1800) as mine:
         if not mine:
             raise NotYet("ONE is still sending this exact video")
