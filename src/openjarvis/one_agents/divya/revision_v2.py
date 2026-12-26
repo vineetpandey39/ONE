@@ -501,11 +501,13 @@ def main():
         for cut in plan['shorts']:
             from .portrait_story_motion import require_storyboard_policy
             require_storyboard_policy(root,cut)
+            maximum_tail_seconds=1.
             if cut.get('audio_edit_map'):
                 from .short_render_source import verify
-                verify(root,cut)
+                maximum_tail_seconds=verify(root,cut)['maximum_tail_seconds']
             elif not gate(root,cut,motion.cues,ev)['allowed']:raise Blocked('Short audio opening no longer eligible')
-            validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']))
+            validate_cut(cut,motion.cues,plan['beats'],float(_probe(music)['format']['duration']),
+                         maximum_tail_seconds=maximum_tail_seconds)
             validate_retention_hooks(cut)
         beatmap=plan
     signature=fingerprint({'word_marker':motion.word_marker,'hook_code':digest(Path(__file__).with_name('devotional_hooks.py')),'framing_code':digest(Path(__file__).with_name('portrait_follow.py')),'hook_package':read(root/'review-package/devotional-emotion-hooks.json') if beatmap.get('shorts') else None,'overlay_code':digest(Path(__file__).with_name('scene_overlays.py')),'scene_overlay_plan':[overlay_spec(scene) for scene in motion.overlay_scenes],'editorial_profile':motion.profile,'code':digest(Path(__file__)),'parent':digest(Path(__file__).with_name('local_finish.py')),'brand_label':motion.brand_label,'images':[digest(p) for p in motion.bank],'atlas':read(root/'edit/v2/caption-atlas.json'),'beats':beatmap,'cues':motion.cues})

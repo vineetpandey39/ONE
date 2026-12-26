@@ -6,9 +6,12 @@ from scipy.io import wavfile
 from .core import Blocked, read, write, digest, fingerprint
 
 def plan(lines, words, tempo, *, gap_target=.7, crossfade=.006, technical_recipe=None):
-    ceiling=1.30 if technical_recipe and technical_recipe.get('scope')=='dec21-mukhda1-listening-candidate' else 1.21 if technical_recipe else 1.18
+    scope = technical_recipe.get('scope') if technical_recipe else None
+    high_tempo_scopes = {'dec21-mukhda1-listening-candidate', 'owner-approved-lanka-antara'}
+    ceiling = 1.30 if scope in high_tempo_scopes else 1.21 if technical_recipe else 1.18
     if not 1<=tempo<=ceiling:raise Blocked('Short tempo exceeds owner technical limit')
-    if len(lines) not in ({4,6} if technical_recipe else {4}) or not .6<=gap_target<=.8:raise Blocked('Complete lyrical section and comfortable gap required')
+    section_lengths = {8} if scope == 'owner-approved-lanka-antara' else {4, 6} if technical_recipe else {4}
+    if len(lines) not in section_lengths or not .6<=gap_target<=.8:raise Blocked('Complete lyrical section and comfortable gap required')
     start=lines[0]['start']-.125*tempo;end=lines[-1]['end']+.25*tempo
     if technical_recipe:
         start=technical_recipe['source_start'];end=technical_recipe['source_end']
@@ -52,6 +55,27 @@ def episode_recipe(root,name,indices,tempo):
     path=Path(root)/'reviews/current-short-edit-technical-review.json'
     if not path.exists():raise Blocked('Exact current-episode technical edit review required')
     r=read(path)
+    if Path(root).name == 'shloka-daily-2026-12-26-lanka-bhajan':
+        root = Path(root)
+        source = root/'audio/composition.wav'
+        if (r.get('approved') is not True or r.get('owner_numeric_tempo_quote_claimed') is not True
+                or not r.get('authorization_reference') or r.get('source_sha256') != digest(source)
+                or r.get('cue_sha256') != digest(root/'lyrics-cues.json')
+                or r.get('raw_transcript_sha256') != digest(root/'audio/local-transcript.json')
+                or r.get('owner_audio_review_sha256') != digest(root/'reviews/music-and-pronunciation.json')):
+            raise Blocked('Lanka owner tempo authorization or source binding changed')
+        allowed = {
+            'lanka-antara-02': (list(range(22, 30)), 1.30, 142.3375, 191.545, 'owner-approved-lanka-antara', 1.0),
+            'lanka-mukhda-01': (list(range(6, 10)), 1.0, 58.835, 73.875, 'lanka-original-speed-mukhda', 1.30),
+        }
+        choice = allowed.get(name)
+        if choice is None or (indices, tempo) != choice[:2]:
+            raise Blocked('Different section or tempo needs its own authorization')
+        expected = dict(zip(('indices', 'tempo', 'source_start', 'source_end', 'scope', 'maximum_tail_seconds'), choice))
+        expected['name'] = name
+        if expected not in r.get('recipes', []):
+            raise Blocked('Exact Lanka cut recipe changed')
+        return expected, path
     if Path(root).name=='shloka-daily-2026-12-21':
         expected='c9af88030b7fe7a4a9a508cdb48009182488bf8c97bb86fe8d17f0319460ccb7'
         if (r.get('approved') is not True or r.get('reviewer')!='Parent Codex technical editorial review'
@@ -129,7 +153,7 @@ def create(root,name,indices,tempo,*,measured_line_overrides=None,gap_target=.7,
         independent_ASR_rerun=False,raw_canonical_unchanged=True,phonetic_certified=False,
         map_precision='Piecewise measured PCM edit map. FFmpeg atempo finite-window output duration may differ; verify encoded transport before render.',
         crossfade_inverse_policy='Incoming span during instrumental-only overlap')
-    if reviewpath:edit.update(episode_technical_review_sha256=digest(reviewpath),technical_recipe=recipe,default_global_tempo_ceiling_unchanged=1.18,owner_numeric_tempo_quote_claimed=False)
+    if reviewpath:edit.update(episode_technical_review_sha256=digest(reviewpath),technical_recipe=recipe,default_global_tempo_ceiling_unchanged=1.18,owner_numeric_tempo_quote_claimed=recipe.get('scope')=='owner-approved-lanka-antara')
     write(receipt,edit)
     proof=work/'opening-proof.wav'
     subprocess.run(['ffmpeg','-v','error','-i',str(target),'-t','12','-c:a','pcm_s16le',str(proof)],check=True)

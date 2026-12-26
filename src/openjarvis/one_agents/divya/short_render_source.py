@@ -28,7 +28,8 @@ def verify(root,cut):
     for section in sections:
         boundaries.append(list(range(cursor,cursor+len(section['lines']))));cursor+=len(section['lines'])
     final_resolution=bool(technical_recipe and len(indices)==6 and len(boundaries)>=2 and indices==boundaries[-2]+boundaries[-1])
-    if not final_resolution and (indices not in boundaries or len(indices)!=4):
+    allowed_length = 8 if technical_recipe and technical_recipe.get('scope')=='owner-approved-lanka-antara' else 4
+    if not final_resolution and (indices not in boundaries or len(indices)!=allowed_length):
         raise Blocked('Local Short must preserve one complete four-line section or exact reviewed final resolution')
     if abs(cut['start']-edit['source_start'])>.00001 or abs(cut['end']-edit['source_end'])>.00001:raise Blocked('Local Short source cut changed')
     raw=read(rawpath);words=[w for s in raw['segments'] for w in s.get('words',[])]
@@ -69,7 +70,7 @@ def verify(root,cut):
         measured=min(marks,key=lambda x:abs(x['nominal_output_time']-transformed[cue_index]['end']))
         if abs(measured['nominal_output_time']-transformed[cue_index]['end'])>.001 or measured['estimated_output_time']+measured['conservative_local_window_uncertainty_seconds']>limit:
             raise Blocked('Actual transformed phrase payoff exceeds opening limit')
-    return {'audio_path':audio,'edit':edit,'opening':decision,'technical_caption_mappings':mapped,'transport_evidence_sha256':digest(root/'qa/short-tempo-transport-measurements.json'),'caption_mapping_sha256':digest(mappingpath),'source_cues':lines,'allow_final_resolution':final_resolution}
+    return {'audio_path':audio,'edit':edit,'opening':decision,'technical_caption_mappings':mapped,'transport_evidence_sha256':digest(root/'qa/short-tempo-transport-measurements.json'),'caption_mapping_sha256':digest(mappingpath),'source_cues':lines,'allow_final_resolution':final_resolution,'maximum_tail_seconds':(technical_recipe or {}).get('maximum_tail_seconds',1.)}
 
 
 def source_time(offset,edit):
@@ -123,7 +124,8 @@ def prepare(root,payload):
         v=verify(root,cut);verified.append(v)
         from .devotional_hooks import resolve
         cut['hook_overlays']=resolve(root,cut,canonical)
-        validate_cut(cut,canonical,beatmap['beats'],float(_probe(selected_music(root))['format']['duration']))
+        validate_cut(cut,canonical,beatmap['beats'],float(_probe(selected_music(root))['format']['duration']),
+                     maximum_tail_seconds=v['maximum_tail_seconds'])
         validate_retention_hooks(cut);cut['audio_opening_gate']={'allowed':True,'status':'SOURCE_BOUND_LOCAL_DERIVATIVE_'+VERSION,'opening':v['opening'],'transport_evidence_sha256':v['transport_evidence_sha256'],'caption_mapping_sha256':v['caption_mapping_sha256'],'raw_source_alone_v3_pass_claimed':False,'new_owner_derivative_listening_claim':False}
         cut['qa']={'policy':VERSION,'status':'LOCAL_DERIVATIVE_OPENING_ELIGIBLE','human_pronunciation_review':'OWNER_APPROVED_ORIGINAL_ONLY','motion_review':'PENDING_ENCODED_PROOFS','source_audio_changed_for_long':False}
         shorts.append(cut);evidence_rows.append(cut['audio_opening_gate'])

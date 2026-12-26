@@ -16,11 +16,17 @@ def validate(root, payload):
     sections=[];offset=0
     for section in m['lyric_sections']:
         ids=list(range(offset,offset+len(section['lines'])));offset+=len(ids)
-        if len(ids)==4:sections.append(ids)
+        sections.append(ids)
     indices=payload.get('indices')
-    if indices not in sections:raise Blocked('Exact complete four-line mission section required')
     tempo=payload.get('tempo',0);name=payload.get('name','')
-    if not 1<=tempo<=1.18 or not name or Path(name).name!=name or name in ('.','..') or '/' in name or '\\' in name:raise Blocked('Unsafe name or tempo outside default bounds')
+    technical_review=payload.get('episode_technical_review') is True
+    if indices not in sections or (not technical_review and len(indices)!=4):
+        raise Blocked('Exact complete mission section required')
+    if technical_review:
+        from .short_audio_edit import episode_recipe
+        episode_recipe(root,name,indices,tempo)
+    ceiling=1.30 if technical_review else 1.18
+    if not 1<=tempo<=ceiling or not name or Path(name).name!=name or name in ('.','..') or '/' in name or '\\' in name:raise Blocked('Unsafe name or tempo outside default bounds')
     if payload.get('gap_target',.7)<.6 or payload.get('gap_target',.7)>.8:raise Blocked('Unsafe gap target')
     return files
 
@@ -45,7 +51,8 @@ def create(root,payload):
         e=read(receipt)
         if any(e.get(k)!=payload[v] for k,v in [('source_sha256','source_sha256'),('canonical_cues_sha256','cue_sha256'),('raw_transcript_sha256','raw_transcript_sha256'),('authored_line_indices','indices'),('tempo','tempo')]) or digest(work/'audio.wav')!=e['output_sha256']:raise Blocked('Existing derivative differs; explicit new revision required')
         result={'audio':str(work/'audio.wav'),'edit_map':str(receipt),'sha256':e['output_sha256'],'reused':True}
-    else:result=derive(root,payload['name'],payload['indices'],payload['tempo'],gap_target=payload.get('gap_target',.7))
+    else:result=derive(root,payload['name'],payload['indices'],payload['tempo'],gap_target=payload.get('gap_target',.7),
+                       episode_technical_review=payload.get('episode_technical_review') is True)
     if any(digest(Path(p))!=h for p,h in before.items()):raise Blocked('Immutable source changed during derivative preparation')
     mp=root/'reviews/short-derivative-caption-mapping.json'
     current=read(mp) if mp.exists() else {}

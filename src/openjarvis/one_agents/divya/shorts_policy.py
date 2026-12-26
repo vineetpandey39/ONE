@@ -53,7 +53,7 @@ def validate_retention_hooks(cut):
             raise Blocked('Retention hook copy is missing, too long, or uses a PART label')
     return hooks
 
-def validate_cut(cut, cues, beats, duration):
+def validate_cut(cut, cues, beats, duration, *, maximum_tail_seconds=1.):
     start,end=float(cut['start']),float(cut['end'])
     if not all(math.isfinite(x) for x in (start,end,duration)) or not 0<=start<end<=duration:
         raise Blocked('Invalid Short bounds')
@@ -64,8 +64,8 @@ def validate_cut(cut, cues, beats, duration):
         raise Blocked('Short cuts through a sung caption/phrase')
     if selected[0]['start']-start>.5:
         raise Blocked('Vocals and caption must begin within half a second')
-    if end-selected[-1]['end']>1:
-        raise Blocked('Instrumental tail exceeds one second')
+    if end-selected[-1]['end']>maximum_tail_seconds:
+        raise Blocked('Instrumental tail exceeds the allowed limit')
     if not selected[-1]['text'].rstrip().endswith(('।','॥','.','!','?')):
         raise Blocked('Short must finish a complete lyrical sentence')
     if any(b['start']-a['end']>3 for a,b in zip(selected,selected[1:])):

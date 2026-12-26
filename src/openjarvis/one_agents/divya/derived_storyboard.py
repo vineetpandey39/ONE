@@ -36,15 +36,37 @@ def _populate(root,m,plan):
    if not row.get('protected_regions'):raise Blocked('Observed protection regions required')
    candidates.append((scene,row))
   chosen=[]
-  for i in range(count):
-   available=[x for x in candidates if x[1]['image_sha256'] not in {a[1]['image_sha256'] for a in chosen} and (i*step>=10 or x[1].get('hook_headroom_eligible'))]
-   a=i*step;b=duration if i==count-1 else (i+1)*step
-   safe=next((x for x in available if _safe_crop(root,x[0],x[1],a,b,i)),None)
-   if safe is None:raise Blocked('Insufficient distinct section-relevant all-head-safe sources; creative review required')
-   chosen.append(safe)
+  intervals=[(i*step,duration if i==count-1 else (i+1)*step) for i in range(count)]
+  recipe=edit.get('technical_recipe',{})
+  if recipe.get('scope') in {'owner-approved-lanka-antara','lanka-original-speed-mukhda'}:
+   # A reviewed story sequence can draw on another section's shots of the same narrative.
+   # The lead alternates two existing headroom-safe shots while the top hook is live.
+   review=read(root/'reviews/lanka-portrait-shot-direction.json')
+   if review.get('portrait_review_sha256')!=digest(root/'reviews/portrait-framing.json'):
+    raise Blocked('Current Lanka framing review changed')
+   specs=review.get('sequences',{}).get(recipe['name'],[])
+   phase_end=10.
+   if not specs or duration<=phase_end or len(specs)<=3:raise Blocked('Complete source-bound Lanka scene direction required')
+   tail_count=len(specs)-3
+   bounds=[0.,10./3,20./3,phase_end]+[phase_end+(duration-phase_end)*(i+1)/tail_count for i in range(tail_count)]
+   intervals=list(zip(bounds,bounds[1:]))
+   scenes={scene['id']:scene for scene in m['scenes']}
+   for i,(spec,(a,b)) in enumerate(zip(specs,intervals,strict=True)):
+    scene=scenes[spec['id']]
+    annotation=annotations[scene['image']]
+    if (scene['image']!=spec['image'] or digest(root/scene['image'])!=spec['image_sha256']
+            or (a<10 and not annotation.get('hook_headroom_eligible'))
+            or not _safe_crop(root,scene,annotation,a,b,i)):
+     raise Blocked('Reviewed Lanka shot changed or moving crop would cover a head')
+    chosen.append((scene,annotation))
+  else:
+   for i,(a,b) in enumerate(intervals):
+    available=[x for x in candidates if x[1]['image_sha256'] not in {v[1]['image_sha256'] for v in chosen} and (a>=10 or x[1].get('hook_headroom_eligible'))]
+    safe=next((x for x in available if _safe_crop(root,x[0],x[1],a,b,i)),None)
+    if safe is None:raise Blocked('Insufficient distinct section-relevant all-head-safe sources; creative review required')
+    chosen.append(safe)
   rows=[]
-  for i,(scene,row) in enumerate(chosen):
-   a=i*step;b=duration if i==count-1 else (i+1)*step
+  for i,((scene,row),(a,b)) in enumerate(zip(chosen,intervals,strict=True)):
    with Image.open(root/scene['image']) as im:w,h=im.size
    for t in (a,b):
     left,top,cw,ch=geometry(w,h,row['head_bounds'],a,b,t,i);x0,y0,x1,y1=row['head_bounds']
