@@ -134,11 +134,16 @@ def run(root,payload=None,*,policy_path=None,provider=None):
     from .autonomy import load_policy
     from .worker import lyrics_binding
     root=Path(root).resolve();payload=payload or {};policy=load_policy(policy_path);m=read(root/'mission.json')
-    if (m.get('brand')!='shloka_by_shloka' or m.get('channel_id')!=policy['channel_id'] or m.get('composition_type')!='original_bhajan'
+    if (m.get('brand')!='shloka_by_shloka' or m.get('channel_id')!=policy['channel_id'] or m.get('composition_type') not in {'original_bhajan','original_bhajan_with_traditional_quotes'}
         or root!=Path(policy['output_root']).resolve()/m.get('mission_id','') or m.get('deity') not in CANON):raise DraftStopped('Bound original daily Shloka mission required')
     if (root/'publishing/package.json').exists() or (root/'edit/unbranded/master.mp4').exists():raise DraftStopped('Sealed production cannot request a fresh creative draft')
     require_review(root,'lyrics',lyrics_binding(m))
     source={'mission_id':m['mission_id'],'deity':m['deity'],'title':m['title'],'lyrics':m['lyrics'],'lyric_sections':m['lyric_sections'],'lyrics_sha256':fingerprint(m['lyrics']),'lyrics_review_sha256':digest(root/'reviews/lyrics.json')}
+    if m.get('composition_type') == 'original_bhajan_with_traditional_quotes':
+        direction = m.get('visual_story_direction')
+        if not isinstance(direction, str) or not direction.strip() or not m.get('scripture_sources'):
+            raise DraftStopped('Quoted devotional bhajan needs source citations and an approved story direction')
+        source.update(visual_story_direction=direction, composition_type=m['composition_type'])
     binding=fingerprint({'source':source,'version':VERSION})
     folder=root/'runtime/daily-creative-provider';folder.mkdir(parents=True,exist_ok=True)
     stopped=folder/'stopped.json'
@@ -157,6 +162,12 @@ def run(root,payload=None,*,policy_path=None,provider=None):
       'thumbnail_brief:{art:"images-daily-v1/thumbnail-story.png",title_lines:["shortHindi","shortHindi"],subtitle,hooks:[],composition_family,story_moments:["one coherent emotional story, deity LEFT, huge readable copy RIGHT; real quiet background, no opaque text panel"],semantic_features:{camera,deity_position,story_action,story_prop,copy_zone:"right_center",palette,layout}},'
       'metadata_brief:{keyword,proposed_search_title,description,tags:[],source_classification:"Original Hindi bhajan, not scripture"}}. At least6camera choices,6poses,8settings,18actions; cover every zero-based authored-line occurrence using source_line_indices. '
       'Use actual zero-based lyric_section_ids derived from source_line_indices, roles antara/mukhda/closing and concrete source_story_relevance; at least6 distinct scenes genuinely suitable for each Antara/Mukhda theme across bank, preferably each verse. Never invent story relevance to meet counts; later measured geometry/Short eligibility is separate. Thumbnail eachline1–16characters, maximum2lines, large right-side Hindi hook, fresh story-firstcomposition vs recent declaredfeatures. Metadata source-grounded; no fabricated chapter timestamps, Short cuts, image/art SHA or audio approvals. ARES will finalize after measured audio/cuts. SOURCE:'+json.dumps(source,ensure_ascii=False)+' HISTORICAL_METADATA_NOT_NEW_VISUAL_REVIEW:'+json.dumps(saved['recent_artifact_history'],ensure_ascii=False))
+    if source.get('visual_story_direction'):
+        prompt += (
+            ' Follow SOURCE.visual_story_direction as the shot sequence. Stage a connected narrative '
+            'in lyric order, with each plot event earned by the text. Describe the output as an original '
+            'bhajan with traditional quotations, never a full recitation or a direct scripture rendering.'
+        )
     steps=[{'action':'open_browser'},{'action':'open_tab','args':{'name':'shloka_daily_creative','url':'https://chatgpt.com/'}},{'action':'ask_chatgpt','args':{'prompt':prompt,'expected_markers':[begin,end],'timeout_ms':180000,'as':'daily_creative'}}]
     if repair:
         if (not stopped.exists() or read(stopped).get('reason')!='CREATIVE_SCHEMA_REVIEW_REQUIRED'
@@ -249,6 +260,8 @@ def adoption_inputs(root,payload):
         or source['lyrics_review_sha256']!=digest(root/'reviews/lyrics.json') or source['deity']!=m['deity']
         or source['mission_id']!=m['mission_id'] or source['title']!=m['title']
         or any(c.get(k)!=v for k,v in value.items())):raise DraftStopped('Creative real-response/source lineage changed')
+    if source.get('visual_story_direction') != m.get('visual_story_direction'):
+        raise DraftStopped('Approved visual story direction changed since the creative draft')
     validate_package(value,m)
     return root, m, target, c
 
