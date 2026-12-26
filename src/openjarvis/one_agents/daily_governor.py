@@ -32,6 +32,7 @@ ACTIVE = {'queued', 'running', 'reserved', 'accepted'}
 LIGHT_MODEL = 'gpt-6.2-sol'
 REPAIR_MODEL = 'gpt-6-astra'
 _LAO_WATCH_CACHE = {}
+MAX_UNCHANGED_READS = 3  # after this many AI reads of one unchanged job, an edited file no longer buys another
 
 def lao_watch(job_id):
     import urllib.parse
@@ -108,7 +109,10 @@ def eligible(db, item):
         return True
     watched = json.loads(gate['watch_json'])
     current=watch_snapshot(list(watched)) if watched else {}
-    if any(current.get(k,'unavailable') != 'unavailable' and current[k] != v for k,v in watched.items()):
+    changed=[k for k,v in watched.items() if current.get(k,'unavailable') not in {'unavailable',v}]
+    if (item.get('attempts') or 0) >= MAX_UNCHANGED_READS:
+        changed=[k for k in changed if k.startswith('job:')]  # a child job's own progress still wakes its parent
+    if changed:
         db.execute('DELETE FROM repair_gates WHERE key=?', (item['key'],))
         return True
     return gate['mode'] == 'ready'
@@ -524,7 +528,8 @@ def run_batch(rid, head, batch):
             if hints and all(hints.get(i['key'],{}).get('kind')=='external' for i in batch):
                 finish_batch(rid,batch,{'obligations':[{'key':i['key'],'state':'blocked','blocker_kind':'authentication',
                     'reason':'Needs a person or an outside account: "'+hints[i['key']]['quote']+'". '+hints[i['key']]['note'],
-                    'next_action':'Clear the outside blocker, then use the retry command'} for i in batch]},
+                    'next_action':'Clear the outside blocker, then use the retry command',
+                    'watch_paths':['job:lao:'+routing._lao_job(i)] if routing._lao_job(i) else []} for i in batch]},
                     next(iter(hints.values()))['by'])
                 return
             if hints:
