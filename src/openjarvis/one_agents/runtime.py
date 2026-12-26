@@ -13226,6 +13226,8 @@ def _govern(job: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def execute_job(job: dict[str, Any]) -> dict[str, Any]:
+    from openjarvis.one_agents import outbox
+    outbox.JOB.set(str(job.get("id") or ""))  # if an upload outlives this job, ONE knows whom to wake
     refusal = _govern(job)
     if refusal is not None:
         return refusal

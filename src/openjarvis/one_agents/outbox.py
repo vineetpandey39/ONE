@@ -9,6 +9,8 @@ starts over blindly: before anything is sent a second time, the platform itself 
 - Facebook reel: the same video number is finished, never a second one. Facebook picture: looked up in the Page's own posts;
   sent again only when it is still not there ten minutes later.
 - YouTube: the uploader resumes the same bytes, keeps a ledger, and looks for the same file on the channel.
+- Floors 12 and 13: every channel uploads through one file, and its run() hands the finished video over here (carry). ONE sends
+  it as a private draft with all its last steps. When that needed longer than the agent could wait, the agent's own job is woken.
 
     python -m openjarvis.one_agents.outbox                what is waiting and why
     python -m openjarvis.one_agents.outbox --keep         go on with everything that is due
@@ -25,6 +27,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 
 import httpx
@@ -36,11 +39,17 @@ WAITS = (60, 300, 900, 1800, 3600, 7200)  # seconds until the next try; the last
 GIVE_UP = 48 * 3600
 QUIET = 600  # a Facebook picture that is still not on the Page this long after its request never arrived
 GRAPH_FB = "https://graph.facebook.com/v23.0"
+JOB: ContextVar[str] = ContextVar("one_job", default="")  # the queue job this thread is working on (runtime.execute_job)
+UPLOADER = Path("C:/Users/pc/Documents/LAO/yatra-upload/youtube_api_upload.py")
 NAME = {"instagram": "Instagram", "facebook": "Facebook", "youtube": "YouTube"}
 
 
 class NotYet(RuntimeError):
     """Not finished and not failed for good: go on later from the saved step."""
+
+
+class GiveBack(RuntimeError):
+    """The content itself was refused. Sending it again cannot help, so it goes back to the agent."""
 
 
 def home() -> Path:
@@ -314,7 +323,56 @@ def youtube(entry: dict, leg: dict, trip, keep) -> dict:
     return {"id": row["video_id"], "permalink": row.get("permalink"), "visibility": row["state"]}
 
 
+def _uploader(how: dict):
+    """The one YouTube uploader, bound to exactly the channel, sign-in and ledger the agent had bound it to."""
+    import importlib.util
+    if how.get("root"):  # Shloka's sign-in is not in the vault; its own client opens it and checks the channel
+        from .divya.publishing import client
+        mod = client(Path(how["root"]))[0]
+    else:
+        spec = importlib.util.spec_from_file_location("one_outbox_uploader", UPLOADER)
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        mod.ASSET, mod.ROBOT_CONFIG = how["asset"], Path(how["robot"])
+    if how.get("root") and mod.EXPECTED_CHANNEL_ID != how["channel"]:
+        raise GiveBack("The channel is not the one the agent asked for")
+    mod.EXPECTED_CHANNEL_ID, mod.LEDGER = how["channel"], Path(how["ledger"])
+    if how.get("no_chapters"):
+        mod.validate_chapters = lambda description: []
+    return mod
+
+
+def carried(entry: dict, leg: dict, trip, keep) -> dict:
+    """A video of floor 12 or 13: the agent's own uploader, run by ONE until the private draft is complete and read back."""
+    import urllib.error
+    how = entry["youtube"]; opt = lambda name: Path(how[name]) if how.get(name) else None  # noqa: E731
+    os.environ["ONE_UNIVERSE_JOIN"] = f"{trip.id or ''}:{trip.stop['i']}"
+    mod = None
+    try:
+        mod = _uploader(how)
+        if mod.file_sha256(Path(how["video"])) != how["sha"]:
+            raise GiveBack("The video file was changed after the agent handed it over")
+        prior = mod.ledger_load().get(how["sha"]) or {}
+        got = mod.run(Path(how["package"]), video=Path(how["video"]), thumbnail=opt("thumbnail"), synthetic=how["synthetic"], execute=True, finish=bool(prior.get("video_id")),
+                      post_comment=how["post_comment"], caption=opt("caption"), caption_language=how["caption_language"])
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400 and "oauth2" not in str(exc.url or "") and "/token" not in str(exc.url or ""):
+            raise GiveBack("YouTube refused this video's details (400). The agent has to correct them") from None
+        raise NotYet("Google no longer accepts this sign-in. Sign in again" if exc.code in (400, 401) else f"YouTube answered {exc.code}" + (". The daily limit may be used up" if exc.code == 403 else "")) from None
+    except (ValueError, KeyError, FileNotFoundError, PermissionError) as exc:
+        raise GiveBack(f"{type(exc).__name__}: {exc}") from exc
+    except Exception as exc:
+        if mod and isinstance(exc, mod.UploadRefused) and not any(t in str(exc) for t in ("right now by another process", "still reading it", "idempotency lock")):
+            raise GiveBack(str(exc)) from exc
+        raise
+    finally:
+        os.environ.pop("ONE_UNIVERSE_JOIN", None)
+    keep(report=json.loads(json.dumps({**(leg.get("report") or {}), **got}, default=str)))
+    return {"id": got["video_id"], "permalink": f"https://youtu.be/{got['video_id']}", "visibility": "private"}
+
+
 def sender(entry: dict, platform: str):
+    if entry["form"] == "carried":
+        return carried
     return {"instagram": instagram, "youtube": youtube, "facebook": facebook_reel if entry["form"] == "reel" else facebook_pictures}[platform]
 
 
@@ -365,6 +423,8 @@ def run(key: str, wait: float = 0) -> dict:
                 trip.landed(f"{NAME[platform]} shows it.", got.get("permalink"), got.get("visibility", "public"), got["id"] if platform == "youtube" else None, already=bool(got.get("already")))
             except universe.SwitchedOff as exc:
                 keep(state="off", why=str(exc)); trip.skipped(str(exc))
+            except GiveBack as exc:
+                keep(state="stuck", why=universe.clean(exc)); trip.failed(leg["why"], fix="The agent has to correct the content", needs_you=True)
             except Exception as exc:  # noqa: BLE001 - every other stop is saved and tried again from here
                 old = time.time() - entry["created"] > GIVE_UP
                 pause = WAITS[min(leg["tries"], len(WAITS)) - 1]
@@ -404,6 +464,10 @@ def receipt(entry: dict, only: str | None = None) -> dict:
 def deliver(key: str, *args, beat=None, **more) -> dict:
     """Writes the post down and sends it from its own process, so that a stopped worker never cuts a post in half."""
     put(key, *args, **more)
+    return _send(key, beat)
+
+
+def _send(key: str, beat=None) -> dict:
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return run(key)
     home().mkdir(parents=True, exist_ok=True)
@@ -417,6 +481,55 @@ def deliver(key: str, *args, beat=None, **more) -> dict:
             if beat:
                 beat()
     return load(key)
+
+
+def carry(profile: str, title: str, how: dict) -> dict:
+    """Floors 12 and 13: the uploader hands one finished video over and gets its report back. Short trouble is repaired while
+    the agent waits. Longer trouble is told to the agent, and --keep goes on without it."""
+    key = "yt-" + how["sha"][:24]; path = _path(key); path.parent.mkdir(parents=True, exist_ok=True)
+    with _only_one(path.with_name("entry.lock"), 1800) as mine:
+        if not mine:
+            raise NotYet("ONE is still sending this exact video")
+        entry = load(key) if path.is_file() else {"key": key, "day": time.strftime("%Y-%m-%d"), "profile": profile, "kind": "YouTube video", "form": "carried", "caption": "", "files": [],
+                                                  "route": ["youtube"], "urls": [], "mission": None, "legs": {"youtube": {"state": "waiting", "tries": 0, "next": 0}}}
+        leg = entry["legs"]["youtube"]
+        if leg["state"] != "posted":  # the agent may bring corrected details for the same video
+            entry.update(title=" ".join(title.split())[:120], youtube=how, job=JOB.get(), created=time.time(), claimed=False)
+            leg.update(state="waiting", next=0, tries=0 if leg["state"] == "stuck" else leg["tries"]); save(entry)
+    for _ in range(3):
+        entry = load(key); leg = entry["legs"]["youtube"]
+        if leg["state"] not in FINAL:
+            time.sleep(max(0, min(330, leg["next"] - time.time()))); entry = _send(key); leg = entry["legs"]["youtube"]
+        if leg["state"] in FINAL or leg["next"] - time.time() > 330:
+            break
+    if leg["state"] == "posted":
+        with _only_one(path.with_name("entry.lock"), 60):
+            save({**load(key), "claimed": True})
+        return leg["report"]
+    if leg["state"] == "off":
+        raise universe.SwitchedOff(leg["why"])
+    if leg["state"] == "stuck":
+        raise GiveBack(leg["why"])
+    raise NotYet(f"{leg['why']}. ONE keeps this upload and goes on by itself. Nothing has to be made again")
+
+
+def _wake(entry: dict) -> None:
+    """ONE finished the upload after the agent's job had already ended as failed: the same job runs again. Its upload step then
+    finds the finished video, so only the agent's own last steps are left. Only jobs that are nothing but delivery are woken."""
+    from . import runtime
+    job = runtime.get_job(entry["job"]) if entry.get("job") else None
+    if job and job["status"] == "running":
+        return
+    if job and job["status"] == "failed":
+        task = runtime._json_task(job); brand, stage, action = task.get("brand"), task.get("stage"), task.get("action")
+        if job["agent_id"] == "echo" and ((brand == "sonia_travel_vlogs" and stage in (None, "seo_complete", "vista_short_publish")) or (brand == "planexium" and stage == "private_upload")
+                                          or (brand == "shloka_by_shloka" and (action in ("private_upload", "shorts_delivery") or (action == "long_publish" and task.get("phase") == "upload")))):
+            with runtime._connect() as db:
+                db.execute("UPDATE jobs SET status='queued', error='', updated_at=?, resume_count=COALESCE(resume_count,0)+1 WHERE id=? AND status='failed'", (runtime._now(), job["id"]))
+            print("woke", job["id"], flush=True)
+    with _only_one(_path(entry["key"]).with_name("entry.lock")) as mine:
+        if mine:
+            save({**load(entry["key"]), "claimed": True})
 
 
 def note(profile: str, platform: str, title: str, kind: str, remote_id: str, permalink: str | None, evidence: str) -> str:
@@ -437,6 +550,12 @@ def keep_going() -> list[str]:
                 try:
                     run(entry["key"]); out.append(entry["key"])
                 except Exception as exc:  # noqa: BLE001 - one broken post never holds the others back
+                    print(entry["key"], universe.clean(exc), flush=True)
+        for entry in entries():
+            if entry["form"] == "carried" and not entry.get("claimed") and not open_legs(entry) and entry["legs"]["youtube"]["state"] == "posted":
+                try:
+                    _wake(entry)
+                except Exception as exc:  # noqa: BLE001
                     print(entry["key"], universe.clean(exc), flush=True)
         universe.sweep()
         return out
