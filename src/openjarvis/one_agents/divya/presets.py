@@ -5,6 +5,7 @@ PRESETS = {
  'KRISHNA_VRINDAVAN': {'deity':'Krishna','color':'#76DCC1','accent':'#C8B6FF','motif':'soft-particles','bpm':68,'fog':0.14,'petals':True,'lightning':False},
  'HANUMAN_DIVINE_POWER': {'deity':'Hanuman','color':'#FF9B46','accent':'#FFF1BC','motif':'orbit','bpm':100,'fog':0.08,'petals':False,'lightning':True},
  'LAKSHMI_GOLDEN': {'deity':'Lakshmi','color':'#FFD578','accent':'#FFA9CE','motif':'soft-particles','bpm':76,'fog':0.08,'petals':True,'lightning':False},
+ 'SURYA_GOLDEN': {'deity':'Surya','color':'#FFD578','accent':'#FFA9CE','motif':'soft-particles','bpm':76,'fog':0.08,'petals':True,'lightning':False},
  'GANESH_FESTIVAL': {'deity':'Ganesh','color':'#FF8C57','accent':'#FFE79B','motif':'soft-particles','bpm':112,'fog':0.06,'petals':True,'lightning':False},
  'RAM_AYODHYA': {'deity':'Ram','color':'#FFCC7A','accent':'#B5D8FF','motif':'contour','bpm':80,'fog':0.10,'petals':True,'lightning':False},
  'SARASWATI_SERENE': {'deity':'Saraswati','color':'#E3EDFF','accent':'#F3DDA9','motif':'soft-particles','bpm':60,'fog':0.12,'petals':True,'lightning':False},

@@ -28,6 +28,7 @@ _DEITY_MARKERS={
     'vishnu':('vishnu','jagdish','narayan','विष्णु','जगदीश','नारायण'),
     'lakshmi':('lakshmi','laxmi','mahalakshmi','लक्ष्मी'),
     'ganesh':('ganesh','ganpati','ganesha','गणेश','गणपति','गजानन'),
+    'surya':('surya','सूर्य'),
 }
 
 _TRADITIONAL_TYPES={'traditional_aarti','traditional_mantra','traditional_stuti',

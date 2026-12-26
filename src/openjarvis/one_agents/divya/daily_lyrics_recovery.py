@@ -113,7 +113,7 @@ def reconcile_ambiguous_dispatch(job_id, evidence_dir, *, lao_lookup=None):
         return queued
 
 
-def resume_draft(job_id, revised_path, evidence_dir):
+def resume_draft(job_id, revised_path, evidence_dir, *, preset_failure_job_id=None):
     from openjarvis.one_agents import runtime
     from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
     from .autonomy import load_policy
@@ -122,9 +122,11 @@ def resume_draft(job_id, revised_path, evidence_dir):
     job = runtime.get_job(job_id)
     result = json.loads(job['result'])
     task = json.loads(job['task'])
+    reason = result.get('blocked_reason', '')
+    alias_rejection = reason == 'Draft deity differs from selected daily topic'
     if (job['agent_id'] != 'raag' or job['status'] not in ('completed', 'blocked', 'failed')
             or task.get('action') != 'daily_lyrics_draft' or result.get('_blocked') is not True
-            or 'Songwriting standard failed:' not in result.get('blocked_reason', '')):
+            or not (alias_rejection or 'Songwriting standard failed:' in reason)):
         raise Blocked('Exact rejected RAAG daily draft required')
     root = validate_request(task, load_policy())
     parent = runtime.get_job(task['parent_job'])
@@ -142,9 +144,26 @@ def resume_draft(job_id, revised_path, evidence_dir):
     record = read(source)
     if record['job_id'] != json.loads(original['result'])['provider_job_id']:
         raise Blocked('Saved provider response differs from original job')
+    if alias_rejection:
+        from .daily_lyrics_provider import _deity_matches
+        if not _deity_matches(record['response'].get('deity'), task['deity']):
+            raise Blocked(reason)
     audit = check_revision(record, read(path), task['deity'])
     revision = {'path': str(path), 'sha256': digest(path), 'source_sha256': digest(source)}
-    with external_repair_guard(runtime._connect, job):
+    previous = job
+    if preset_failure_job_id:
+        from .render_preset_recovery import resolve_existing_preset
+        failed = runtime.get_job(preset_failure_job_id)
+        expected = {**task, 'editorial_revision': revision, 'repair_of': job_id,
+                    'execution_lane': 'shloka_manual_production_v1'}
+        if (failed['agent_id'] != 'raag' or failed['status'] != 'failed'
+                or not failed['error'].startswith('No unambiguous existing render preset for deity; review required')
+                or json.loads(failed['task']) != expected):
+            raise Blocked('Exact failed editorial preset intake required')
+        resolve_existing_preset(task['deity'], read(path).get('preset'))
+        previous = failed
+    previous_id = previous['id']
+    with external_repair_guard(runtime._connect, previous):
         with runtime._connect() as db:
             active = db.execute("SELECT id FROM jobs WHERE status IN ('running','queued','reserved') AND (agent_id='raag' OR json_extract(CASE WHEN json_valid(task) THEN task ELSE '{}' END,'$.mission_id')=?)", (task['mission_id'],)).fetchone()
         if active or (root/'mission.json').exists():
@@ -155,9 +174,12 @@ def resume_draft(job_id, revised_path, evidence_dir):
         validate_request(task, load_policy())
         payload = {**task, 'editorial_revision': revision, 'repair_of': job_id,
                    'execution_lane': 'shloka_manual_production_v1'}
+        if preset_failure_job_id:
+            payload['preset_intake_retry_of'] = previous_id
         queued = runtime.enqueue_job('raag', json.dumps(payload, ensure_ascii=False), mode='execute',
-                                     reserved=True, dedupe_key=f'shloka:daily-editorial:{job_id}:{revision["sha256"]}')
-        write(Path(evidence_dir)/'daily-lyrics-replacement.json', {'previous_job': job_id,
+                                     reserved=True, dedupe_key=f'shloka:daily-editorial:{previous_id}:{revision["sha256"]}')
+        receipt_name = 'daily-lyrics-preset-replacement.json' if preset_failure_job_id else 'daily-lyrics-replacement.json'
+        write(Path(evidence_dir)/receipt_name, {'previous_job': previous_id,
               'replacement_job': queued['id'], 'mission_id': task['mission_id'], 'revision': revision,
               'audit': audit, 'provider_job_id': record['job_id']})
         return queued
