@@ -1,0 +1,455 @@
+"""Floor 4's outbox: one finished post goes to every ticked platform, one after the other, exactly once (owner's order, 2026-12-26).
+
+The post is written down first, with its own copy of the files: data/one-universe/outbox/<key>/. Then each platform gets
+its turn, and every step that could matter later is saved before the next request goes out. If anything stops, ``--keep``
+(start-one.ps1 starts it every five minutes) goes on from the saved step. It never makes the content again and never
+starts over blindly: before anything is sent a second time, the platform itself is asked whether it is already there.
+
+- Instagram: a container can be published once, and its status says whether it was. Only the same container is tried again.
+- Facebook reel: the same video number is finished, never a second one. Facebook picture: looked up in the Page's own posts;
+  sent again only when it is still not there ten minutes later.
+- YouTube: the uploader resumes the same bytes, keeps a ledger, and looks for the same file on the channel.
+
+    python -m openjarvis.one_agents.outbox                what is waiting and why
+    python -m openjarvis.one_agents.outbox --keep         go on with everything that is due
+    python -m openjarvis.one_agents.outbox --run <key>    one post now
+"""
+from __future__ import annotations
+
+import json
+import msvcrt
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+
+from . import universe
+
+FINAL = ("posted", "off", "stuck")
+WAITS = (60, 300, 900, 1800, 3600, 7200)  # seconds until the next try; the last one repeats
+GIVE_UP = 48 * 3600
+QUIET = 600  # a Facebook picture that is still not on the Page this long after its request never arrived
+GRAPH_FB = "https://graph.facebook.com/v23.0"
+NAME = {"instagram": "Instagram", "facebook": "Facebook", "youtube": "YouTube"}
+
+
+class NotYet(RuntimeError):
+    """Not finished and not failed for good: go on later from the saved step."""
+
+
+def home() -> Path:
+    return universe.home() / "outbox"
+
+
+def _path(key: str) -> Path:
+    if not re.fullmatch(r"[\w.-]{3,120}", key):
+        raise ValueError("unknown post")
+    return home() / key / "entry.json"
+
+
+def load(key: str) -> dict:
+    return json.loads(_path(key).read_text(encoding="utf-8"))
+
+
+def save(entry: dict) -> None:
+    path = _path(entry["key"]); temp = path.with_suffix(".tmp")
+    with temp.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False, indent=1)); f.flush(); os.fsync(f.fileno())
+    temp.replace(path)
+
+
+def entries() -> list[dict]:
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(home().glob("*/entry.json"))]
+
+
+def open_legs(entry: dict) -> list[str]:
+    return [p for p in entry["route"] if entry["legs"][p]["state"] not in FINAL]
+
+
+@contextmanager
+def _only_one(path: Path, wait: float = 0):
+    """Yields False when another process holds it. Windows frees it if that process dies."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as f:
+        until, held = time.monotonic() + wait, False
+        while not held:
+            try:
+                f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1); held = True
+            except OSError:
+                if time.monotonic() >= until:
+                    break
+                time.sleep(1)
+        try:
+            yield held
+        finally:
+            if held:
+                f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+# ---- accounts and Meta
+def account(profile: str, platform: str) -> tuple[str, str, str]:
+    """(id, token, graph address). ImagineIndia's two live in LAO's vault, all others in ONE's, checked by name."""
+    if profile == "imagineindia":
+        from .runtime import _resolve_lao_secret
+        if platform == "instagram":
+            return (os.environ.get("IMAGINEINDIA_INSTAGRAM_ACCOUNT_ID", "28638709669130556"),
+                    _resolve_lao_secret(os.environ.get("LAO_INSTAGRAM_PUBLISH_ASSET", "imagineIndiaInstagramPublishingToken")), "https://graph.instagram.com/v23.0")
+        return (os.environ.get("IMAGINEINDIA_FACEBOOK_PAGE_ID", "1208655322324462"),
+                _resolve_lao_secret(os.environ.get("LAO_FACEBOOK_PUBLISH_ASSET", "imagineIndiaFacebookPublishingToken")), GRAPH_FB)
+    from openjarvis.core import social_accounts
+    got = social_accounts.resolve_for_post(profile.replace("_", "-") if profile == "shloka_by_shloka" else profile, platform)
+    return got.account_id, got.token, social_accounts.PLATFORMS["instagram"]["graph_base"] if platform == "instagram" else GRAPH_FB
+
+
+class Meta:
+    def __init__(self, who: tuple[str, str, str]):
+        self.id, self.token, self.base = who
+
+    def _do(self, method: str, path: str, **more) -> dict:
+        try:
+            r = httpx.request(method, f"{self.base}/{path}", headers={"Authorization": "Bearer " + self.token}, timeout=180, **more)
+        except httpx.HTTPError as exc:
+            raise NotYet(f"Meta did not answer ({type(exc).__name__})") from None
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if r.status_code >= 400:
+            why = str((body.get("error") or {}).get("message") or "")
+            raise NotYet(universe.clean(f"Meta answered {r.status_code}. {why}"))
+        return body
+
+    def get(self, path: str, **params) -> dict:
+        return self._do("GET", path, params=params)
+
+    def post(self, path: str, data: dict, files=None) -> dict:
+        return self._do("POST", path, data=data, files=files)
+
+
+@contextmanager
+def tunnel(folder: Path):
+    from . import floors_bridge
+    exe = os.environ.get("CLOUDFLARED_EXE") or shutil.which("cloudflared") or str(Path.home() / "AppData/Local/Programs/cloudflared/cloudflared.exe")
+    if not Path(exe).is_file():
+        raise RuntimeError("cloudflared is required to give Meta temporary access to the files")
+    with floors_bridge.load("floor_04_media", "imagineindia_carousel").public_https(folder, Path(exe)) as base:
+        time.sleep(40)  # Meta must be able to find the new address first
+        yield base
+
+
+# ---- one platform each. keep() writes to disk before the next request goes out.
+def _ready(meta: Meta, box: str, seconds: float) -> str:
+    until = time.monotonic() + seconds
+    while True:
+        code = str(meta.get(box, fields="status_code,status").get("status_code") or "")
+        if code in ("FINISHED", "PUBLISHED", "ERROR", "EXPIRED") or time.monotonic() > until:
+            return code
+        time.sleep(5)
+
+
+def _on_instagram(meta: Meta, caption: str) -> dict | None:
+    rows = meta.get(f"{meta.id}/media", fields="id,caption,permalink", limit=25).get("data") or []
+    return next((r for r in rows if str(r.get("caption") or "").strip() == caption.strip()), None)
+
+
+def instagram(entry: dict, leg: dict, trip, keep) -> dict:
+    trip.step("validating")
+    meta, caption = Meta(account(entry["profile"], "instagram")), leg["caption"]
+
+    def out() -> dict:
+        for n in range(6):
+            if row := _on_instagram(meta, caption):
+                return {"id": str(row["id"]), "permalink": row.get("permalink")}
+            time.sleep(5)
+        return {"id": leg.get("media_id") or "", "permalink": None}  # its container says PUBLISHED, and that is proof enough
+
+    box = leg.get("container")
+    if box:
+        code = _ready(meta, box, 240)
+        if code == "PUBLISHED":
+            return {**out(), "already": True}
+        if code in ("ERROR", "EXPIRED"):  # this container was never published and never can be
+            keep(container=None); box = None
+        elif code != "FINISHED":
+            raise NotYet("Instagram is still preparing it")
+    if not box:
+        if row := _on_instagram(meta, caption):
+            return {"id": str(row["id"]), "permalink": row.get("permalink"), "already": True}
+        trip.step("preparing")
+        folder = _path(entry["key"]).parent / "files"
+        ai = {"is_ai_generated": "true"} if entry["profile"] == "aibyvineet" else {}
+        with tunnel(folder) as base:
+            trip.step("uploading")
+            urls = [f"{base}/{name}" for name in entry["files"]]
+            if entry["form"] == "reel":
+                last = {"media_type": "REELS", "video_url": urls[0], "caption": caption, "share_to_feed": "true", "thumb_offset": "1500", **ai}
+            elif len(urls) == 1:
+                last = {"image_url": urls[0], "caption": caption, **ai}
+            else:
+                parts = []
+                for n, url in enumerate(urls[:10], 1):
+                    parts.append(str(meta.post(f"{meta.id}/media", {"image_url": url, "is_carousel_item": "true"})["id"]))
+                    if _ready(meta, parts[-1], 180) != "FINISHED":
+                        raise NotYet(f"Instagram did not take picture {n}")
+                last = {"media_type": "CAROUSEL", "children": ",".join(parts), "caption": caption, **ai}
+            box = str(meta.post(f"{meta.id}/media", last)["id"])
+            code = _ready(meta, box, 600)
+            if code != "FINISHED":
+                raise NotYet(f"Instagram could not prepare it ({code or 'no answer'})")
+            keep(container=box)
+    trip.step("publishing")
+    try:
+        keep(media_id=str(meta.post(f"{meta.id}/media_publish", {"creation_id": box}).get("id") or ""))
+    except NotYet:
+        time.sleep(10)
+        if _ready(meta, box, 0) != "PUBLISHED":
+            raise
+    if leg.get("media_id"):
+        try:
+            proof = meta.get(leg["media_id"], fields="id,permalink")
+            return {"id": leg["media_id"], "permalink": proof.get("permalink")}
+        except NotYet:
+            pass
+    if _ready(meta, box, 60) != "PUBLISHED":
+        raise NotYet("Instagram has not confirmed it yet")
+    return out()
+
+
+def _on_facebook(meta: Meta, caption: str) -> dict | None:
+    rows = meta.get(f"{meta.id}/published_posts", fields="id,message,permalink_url", limit=25).get("data") or []
+    return next((r for r in rows if str(r.get("message") or "").strip() == caption.strip()), None)
+
+
+def facebook_pictures(entry: dict, leg: dict, trip, keep) -> dict:
+    trip.step("validating")
+    meta, caption, folder = Meta(account(entry["profile"], "facebook")), leg["caption"], _path(entry["key"]).parent / "files"
+    if row := _on_facebook(meta, caption):
+        return {"id": row["id"], "permalink": row.get("permalink_url"), "already": True}
+    if leg.get("sent_at") and time.time() - leg["sent_at"] < QUIET:
+        raise NotYet("Facebook has not shown it yet, so ONE is looking again before it sends anything")
+    trip.step("uploading")
+    if len(entry["files"]) == 1:
+        with (folder / entry["files"][0]).open("rb") as f:
+            keep(sent_at=time.time())
+            got = meta.post(f"{meta.id}/photos", {"caption": caption, "published": "true"}, files={"source": (entry["files"][0], f, "image/jpeg")})
+        post = str(got.get("post_id") or got.get("id") or "")
+    else:
+        for name in entry["files"][len(leg.get("photos") or []):]:  # hidden pictures; the ones already there are kept
+            with (folder / name).open("rb") as f:
+                one = str(meta.post(f"{meta.id}/photos", {"published": "false"}, files={"source": (name, f, "image/jpeg")})["id"])
+            keep(photos=[*(leg.get("photos") or []), one])
+        trip.step("publishing"); keep(sent_at=time.time())
+        try:
+            got = meta.post(f"{meta.id}/feed", {"message": caption, **{f"attached_media[{n}]": json.dumps({"media_fbid": p}) for n, p in enumerate(leg["photos"])}})
+        except NotYet:
+            keep(photos=[]); raise
+        post = str(got.get("id") or "")
+    trip.step("publishing")
+    for n in range(6):
+        if row := _on_facebook(meta, caption):
+            return {"id": row["id"], "permalink": row.get("permalink_url")}
+        time.sleep(5)
+    if post:
+        return {"id": post, "permalink": meta.get(post, fields="id,permalink_url").get("permalink_url")}
+    raise NotYet("Facebook has not confirmed it yet")
+
+
+def facebook_reel(entry: dict, leg: dict, trip, keep) -> dict:
+    from types import SimpleNamespace
+
+    from .divya.meta_reels import PublishBlocked, ReelAdapter
+    trip.step("validating")
+    page, token, _ = account(entry["profile"], "facebook")
+    line = ReelAdapter("facebook", {}, resolver=lambda *a: (SimpleNamespace(account_id=page, token=token), "https://graph.facebook.com/v27.0"))
+    item = {"media": str(_path(entry["key"]).parent / "files" / entry["files"][0]), "title": entry["title"], "caption": leg["caption"]}
+    now = dict(leg.get("reel") or {})
+    if now.get("phase") in (None, "create_sent"):  # an unfinished video number is seen by nobody
+        now = {}
+    elif now.get("remote_id"):
+        now["upload_url"] = f"https://rupload.facebook.com/video-upload/v27.0/{now['remote_id']}"
+        if now["phase"] in ("publish_sent", "publish_confirm_pending") and time.time() - now.get("asked", 0) > QUIET:
+            now["phase"] = "processing"  # step() asks first, and only finishes the same video again if it is still not public
+
+    def persist(state):
+        fresh = state.get("phase") != now.get("phase"); now.clear(); now.update(state)
+        if fresh and now["phase"] == "publish_sent":
+            now["asked"] = time.time(); trip.step("publishing")
+        elif fresh and now["phase"] == "upload_sent":
+            trip.step("uploading")
+        keep(reel={k: v for k, v in now.items() if k != "upload_url"})
+    until = time.monotonic() + 900
+    while time.monotonic() < until:
+        try:
+            got = (line.reconcile if now.get("phase") in ("publish_sent", "publish_confirm_pending") else line.step)(item, dict(now), persist)
+        except PublishBlocked as exc:
+            if now.get("phase") not in ("publish_sent", "publish_confirm_pending"):
+                keep(reel=None)
+            raise NotYet(str(exc)) from None
+        if got["status"] == "PUBLISHED":
+            link = now.get("permalink") or ""
+            return {"id": now["remote_id"], "permalink": link if link.startswith("http") else "https://www.facebook.com" + link}
+        time.sleep(got.get("delay", 15))
+    raise NotYet("Facebook has not confirmed the reel yet")
+
+
+def youtube(entry: dict, leg: dict, trip, keep) -> dict:
+    from . import aibyvineet_shorts, imagineindia_shorts
+    line = aibyvineet_shorts.line if entry["profile"] == "aibyvineet" else imagineindia_shorts
+    video = _path(entry["key"]).parent / "files" / entry["files"][0]
+    os.environ["ONE_UNIVERSE_JOIN"] = f"{trip.id}:{trip.stop['i']}" if trip.id else ""  # the uploader records on this same ship
+    try:
+        row = line.after_reel(entry["key"], {**entry["youtube"], "final_video_with_audio": {**(entry["youtube"].get("final_video_with_audio") or {}), "path": str(video)}}, entry["title"])
+    finally:
+        os.environ.pop("ONE_UNIVERSE_JOIN", None)
+    if row["state"] == "switched_off":
+        raise universe.SwitchedOff(row.get("why") or "YouTube is switched off")
+    if row["state"] not in ("private", "public") or row.get("unverified"):
+        raise NotYet(row.get("why") or "YouTube is not finished yet")
+    return {"id": row["video_id"], "permalink": row.get("permalink"), "visibility": row["state"]}
+
+
+def sender(entry: dict, platform: str):
+    return {"instagram": instagram, "youtube": youtube, "facebook": facebook_reel if entry["form"] == "reel" else facebook_pictures}[platform]
+
+
+# ---- the line
+def put(key: str, profile: str, kind: str, title: str, caption: str, files: list, route: list[str], *, form: str, youtube: dict | None = None, job: str = "") -> dict:
+    """Writes one post down, once. The same key again is the same post, whatever new files somebody brings."""
+    path = _path(key)
+    if path.is_file():
+        return load(key)
+    today = time.strftime("%Y-%m-%d")
+    other = next((e for e in entries() if e["profile"] == profile and e["kind"] == kind and e["day"] == today and open_legs(e)), None)
+    if other:
+        raise RuntimeError(f"Today's earlier {kind.lower()} ({other['title'][:60]}) is still going out, so this second one was not sent")
+    folder = path.parent / "files"; folder.mkdir(parents=True, exist_ok=True)
+    names = []
+    for n, source in enumerate(files, 1):
+        names.append(f"{n:02d}{Path(source).suffix.lower()}")
+        shutil.copy2(source, folder / names[-1])
+    entry = {"key": key, "job": job, "day": today, "created": time.time(), "profile": profile, "kind": kind, "form": form, "title": " ".join(title.split())[:120],
+             "caption": caption, "files": names, "route": route, "youtube": youtube or {}, "mission": None, "legs": {p: {"state": "waiting", "tries": 0, "next": 0} for p in route}}
+    save(entry)
+    return entry
+
+
+def run(key: str, wait: float = 0) -> dict:
+    """Every platform that is due, one by one. A problem on one never stops the others."""
+    with _only_one(_path(key).with_name("entry.lock"), wait) as mine:
+        entry = load(key)
+        if not mine:
+            return entry
+        due = [p for p in open_legs(entry) if entry["legs"][p]["next"] <= time.time()]
+        if not due:
+            return entry
+        shown = False
+        if not entry["mission"]:
+            entry["mission"], shown = universe.voyage(entry["profile"], entry["route"], entry["title"], entry["kind"]); save(entry)
+        for platform in due:
+            leg = entry["legs"][platform]
+            keep = lambda **more: (leg.update(more), save(entry))  # noqa: E731
+            keep(state="sending", tries=leg["tries"] + 1)
+            trip = universe.Flight.leg(entry["profile"], platform, entry["mission"], entry["route"].index(platform), leg["tries"], shown)
+            try:
+                universe.require(entry["profile"], platform)
+                if "caption" not in leg and platform != "youtube":
+                    keep(caption=trip.seo(entry["caption"], entry["title"]))  # fixed from here on, because it is also how the post is found again
+                got = sender(entry, platform)(entry, leg, trip, keep)
+                keep(state="posted", id=got["id"], permalink=got.get("permalink"), visibility=got.get("visibility", "public"), why="", at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+                trip.landed(f"{NAME[platform]} shows it.", got.get("permalink"), got.get("visibility", "public"), got["id"] if platform == "youtube" else None, already=bool(got.get("already")))
+            except universe.SwitchedOff as exc:
+                keep(state="off", why=str(exc)); trip.skipped(str(exc))
+            except Exception as exc:  # noqa: BLE001 - every other stop is saved and tried again from here
+                old = time.time() - entry["created"] > GIVE_UP
+                pause = WAITS[min(leg["tries"], len(WAITS)) - 1]
+                keep(state="stuck" if old else "waiting", next=time.time() + pause, why=universe.clean(exc if isinstance(exc, NotYet) else f"{type(exc).__name__}: {exc}"))
+                trip.failed(leg["why"], fix="Check this account. ONE has stopped trying" if old else f"ONE goes on by itself at {time.strftime('%H:%M', time.localtime(leg['next']))}", needs_you=old or leg["tries"] >= 4)
+        if not open_legs(entry):
+            universe.arrived(entry["mission"], sum(leg["state"] == "posted" for leg in entry["legs"].values()), sum(leg["state"] != "posted" for leg in entry["legs"].values()))
+        _tell_manifest(entry)
+        return entry
+
+
+def _tell_manifest(entry: dict) -> None:
+    """KAIROS wrote its manifest when the job ended. A post that landed later is noted there too, because it learns from it."""
+    leg = entry["legs"].get("instagram") or {}
+    if entry["profile"] != "aibyvineet" or leg.get("state") != "posted" or not entry.get("job"):
+        return
+    try:
+        for path in (universe.home().parent / "agent_outputs" / "aibyvineet").glob(f"{entry['job']}*/manifest.json"):
+            got = json.loads(path.read_text(encoding="utf-8"))
+            if got.get("job_id", entry["job"]) == entry["job"] and not got.get("published"):
+                got.update(published=True, publish_blocked_reason="", publish_receipt=receipt(entry, "instagram"))
+                path.write_text(json.dumps(got, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def receipt(entry: dict, only: str | None = None) -> dict:
+    """What happened, for the agent's own report. verified = every ticked platform (or the one asked for) shows it."""
+    legs = {p: leg for p, leg in entry["legs"].items() if only in (None, p)}
+    done = [p for p, leg in legs.items() if leg["state"] == "posted"]
+    ok = bool(done) and all(leg["state"] in ("posted", "off") for leg in legs.values())
+    first = legs[done[0]] if done else {}
+    return {"status": "published" if ok else "going_out", "verified": ok, "outbox": entry["key"], "mission": entry["mission"], "media_id": first.get("id", ""), "permalink": first.get("permalink") or "",
+            "platforms": {p: {"status": leg["state"], "id": leg.get("id", ""), "permalink": leg.get("permalink") or "", "why": leg.get("why", "")} for p, leg in entry["legs"].items()}}
+
+
+def deliver(key: str, *args, beat=None, **more) -> dict:
+    """Writes the post down and sends it from its own process, so that a stopped worker never cuts a post in half."""
+    put(key, *args, **more)
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return run(key)
+    home().mkdir(parents=True, exist_ok=True)
+    with (home() / "outbox.log").open("ab") as log:
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(__file__).resolve().parents[2]), os.environ.get("PYTHONPATH", "")]), "PYTHONUTF8": "1"}
+        child = subprocess.Popen([sys.executable, "-W", "ignore", "-m", "openjarvis.one_agents.outbox", "--run", key], stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        until = time.monotonic() + 3600
+        while child.poll() is None and time.monotonic() < until:
+            time.sleep(5)
+            if beat:
+                beat()
+    return load(key)
+
+
+def note(profile: str, platform: str, title: str, kind: str, remote_id: str, permalink: str | None, evidence: str) -> str:
+    """A post that something else already sent, read back from the platform. It is shown as found, not as a flight."""
+    mission, _ = universe.voyage(profile, [platform], title, kind, quiet=True)
+    trip = universe.Flight.leg(profile, platform, mission, 0, 1, False)
+    trip.landed(evidence, permalink, already=True); universe.arrived(mission, 1, 0)
+    return mission
+
+
+def keep_going() -> list[str]:
+    with _only_one(home() / "keeper.lock") as mine:
+        if not mine:
+            return []
+        out = []
+        for entry in entries():
+            if any(entry["legs"][p]["next"] <= time.time() for p in open_legs(entry)):
+                try:
+                    run(entry["key"]); out.append(entry["key"])
+                except Exception as exc:  # noqa: BLE001 - one broken post never holds the others back
+                    print(entry["key"], universe.clean(exc), flush=True)
+        universe.sweep()
+        return out
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    if "--run" in sys.argv:
+        run(sys.argv[sys.argv.index("--run") + 1], wait=1800)
+    elif "--keep" in sys.argv:
+        print(time.strftime("%Y-%m-%d %H:%M"), keep_going())
+    else:
+        for e in entries():
+            print(e["day"], e["mission"], e["profile"], e["kind"], "|", e["title"][:50])
+            for p in e["route"]:
+                print("   ", p, e["legs"][p]["state"], e["legs"][p].get("permalink") or "", e["legs"][p].get("why") or "")

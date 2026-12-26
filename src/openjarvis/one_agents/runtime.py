@@ -9532,41 +9532,12 @@ def _run_muse_carousel(job: dict[str, Any], brief: dict[str, Any]) -> dict[str, 
         receipt["required_order"] = [p for p in receipt["required_order"] if choices[p]["on"]]
         if not receipt["required_order"]:
             raise universe.SwitchedOff("Facebook and Instagram are both switched off for ImagineIndia in ONE UNIVERSE")
-        if "facebook" in receipt["required_order"]:
-            stages.set_stage("muse", stages.EXECUTING, "Publishing carousel to ImagineIndia Facebook")
-            with universe.flight("imagineindia", "facebook", topic_line, "Carousel") as trip:
-                facebook_token = _resolve_lao_secret(os.environ.get(
-                    "LAO_FACEBOOK_PUBLISH_ASSET", "imagineIndiaFacebookPublishingToken"))
-                page_id = os.environ.get("IMAGINEINDIA_FACEBOOK_PAGE_ID", "1208655322324462")
-                facebook_caption = trip.seo(caption, topic_line)
-                trip.step("uploading")
-                facebook_receipt = trip.receipt(module.publish_facebook(
-                    page_id=page_id, token=facebook_token, slides=slides, caption=facebook_caption))
-            receipt["platforms"]["facebook"] = facebook_receipt
-            if not facebook_receipt.get("verified"):
-                raise RuntimeError("Facebook did not return a verified carousel receipt; Instagram was not attempted")
-
-        if "instagram" in receipt["required_order"]:
-            stages.set_stage("muse", stages.EXECUTING, "Publishing carousel to ImagineIndia Instagram")
-            with universe.flight("imagineindia", "instagram", topic_line, "Carousel") as trip:
-                instagram_token = _resolve_lao_secret(os.environ.get(
-                    "LAO_INSTAGRAM_PUBLISH_ASSET", "imagineIndiaInstagramPublishingToken"))
-                account_id = os.environ.get("IMAGINEINDIA_INSTAGRAM_ACCOUNT_ID", "28638709669130556")
-                cloudflared = Path(os.environ.get("CLOUDFLARED_EXE", str(Path.home() / "AppData/Local/Programs/cloudflared/cloudflared.exe")))
-                if not cloudflared.is_file():
-                    raise RuntimeError("cloudflared is required to give Meta temporary HTTPS access to slides")
-                instagram_caption = trip.seo(caption, topic_line)
-                trip.step("uploading")
-                instagram_receipt = trip.receipt(module.publish_instagram(
-                    account_id=account_id, token=instagram_token, slides=slides,
-                    caption=instagram_caption, cloudflared=cloudflared))
-            receipt["platforms"]["instagram"] = instagram_receipt
-        published = all(
-            bool(receipt["platforms"].get(platform, {}).get("verified"))
-            for platform in receipt["required_order"]
-        )
-        if not published:
-            raise RuntimeError("MUSE cannot complete until every switched-on platform verifies")
+        from . import outbox
+        stages.set_stage("muse", stages.EXECUTING, "Sending the carousel to " + ", ".join(p.capitalize() for p in receipt["required_order"]) + ", one by one")
+        entry = outbox.deliver(str(job["id"]), "imagineindia", "Carousel", topic_line, caption, slides, receipt["required_order"],
+                               form="images", job=str(job["id"]), beat=lambda: job_recovery.heartbeat(_connect, job["id"]))
+        receipt.update(outbox.receipt(entry))
+        published = receipt["verified"]  # when not: ONE goes on by itself from the saved step
 
     title = str(winner.get("title") or topic)
     memory.remember(
@@ -9586,6 +9557,39 @@ def _run_muse_carousel(job: dict[str, Any], brief: dict[str, Any]) -> dict[str, 
             "published": published, "publish_receipt": receipt,
             "content": f"Carousel finished: {title}. {selection['decision']}",
             "handed_to": {"agent": "IRIS"}}
+
+
+def _muse_send(job: dict[str, Any], lao_job_id: str, out: dict[str, Any], title: str, run_dir: str,
+               picture: bool, only: str = "") -> tuple[bool, dict[str, Any]]:
+    """One finished ImagineIndia post to every ticked account, one after the other. (on all of them, receipt)."""
+    from . import outbox
+
+    results = (out.get("meta_publish_result") or {}).get("results") or {}
+    if results.get("facebook") or results.get("instagram"):
+        # A robot run that was started before 2026-12-26 has already sent it. Never send that one again.
+        return False, {"platforms": results}
+    choices = universe.connections()["imagineindia"]
+    wanted = [only] if only else ["instagram", "facebook"] + ([] if picture else ["youtube"])
+    route = [p for p in wanted if choices[p]["on"]]
+    if not route:
+        return False, {"platforms": {}, "note": "Every account of ImagineIndia is switched off in ONE UNIVERSE"}
+    source = Path(run_dir)
+    if not source.is_file():
+        raise RuntimeError("The robot reported success, but its finished file is not there; nothing was sent")
+    caption = "\n\n".join(filter(None, [str(out.get("minimal_caption") or "").strip(), str(out.get("seo_hashtags") or "").strip()] if picture else
+                                  [str(out.get("instagram_caption") or "").strip(), str(out.get("instagram_hashtags") or "").strip()]))
+    if not caption:
+        raise RuntimeError("The robot returned no caption; nothing was sent")
+    if not picture:
+        universe.form("imagineindia", "instagram", source)
+    words = {k: out[k] for k in ("chosen_location", "overlay_hook_text", "facebook_caption", "instagram_caption", "facebook_hashtags",
+                                 "instagram_hashtags", "final_video_with_audio", "ambient_track") if k in out}
+    stages.set_stage("muse", stages.EXECUTING, "Sending it to " + ", ".join(p.capitalize() for p in route) + ", one by one")
+    entry = outbox.deliver(f"muse-{lao_job_id}", "imagineindia", "Before and after" if picture else "Reel", title or "ImagineIndia", caption, [source], route,
+                           form="image" if picture else "reel", youtube={} if picture else words, job=str(job["id"]),
+                           beat=lambda: job_recovery.heartbeat(_connect, job["id"]))
+    receipt = outbox.receipt(entry)
+    return receipt["verified"], receipt
 
 
 def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
@@ -9618,6 +9622,7 @@ def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
     is_before_after = content_type in ("before_after", "before-after", "beforeafter")
     is_trend_spotlight = content_type in ("trend_spotlight", "trend-spotlight", "spotlight")
     is_news_hook = content_type in ("news_hook", "news-hook")
+    one_by_one = not (is_trend_spotlight or is_news_hook)  # the two the robot has published by itself until now
     kind_label = (
         "before/after post" if is_before_after
         else "trend spotlight" if is_trend_spotlight
@@ -9733,6 +9738,10 @@ def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
             if not research_path or not Path(research_path).is_file():
                 raise RuntimeError("V10 research handoff is missing; no production job started")
             lao_input_args["researchBriefPath"] = research_path
+        if one_by_one:
+            # Owner's order, 2026-12-26: the robot only makes the post. ONE sends it to each ticked account, one after
+            # the other, through its outbox, so every platform is seen and nothing is ever sent twice.
+            lao_input_args["publishMode"] = "manual_review"
         started = tool.execute(
             action="start", mode="dry_run", process_name=process_name,
             scope="production",
@@ -9888,24 +9897,15 @@ def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
 
     publish_receipt: dict[str, Any] = {"platforms": (out.get("meta_publish_result") or {}).get("results") or {}}
     publish_target = str(brief.get("publish_target") or "").strip().lower()
-    if (is_before_after and bool(brief.get("publish_authorized"))
-            and publish_target == "facebook" and not published):
-        manifest_path = Path(run_dir).with_name("before_after_publish_manifest.json")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        stages.set_stage("muse", stages.EXECUTING, "Publishing to ImagineIndia Facebook via Graph API")
-        with universe.flight("imagineindia", "facebook", title, "Before and after") as trip:
-            facebook_caption = trip.seo(str(manifest.get("caption") or ""), title)
-            trip.step("uploading")
-            publish_receipt = trip.receipt(_muse_publish_facebook(run_dir, facebook_caption))
-        published = bool(publish_receipt.get("verified"))
-        if not published:
-            raise RuntimeError("Facebook delivery did not return verified publication evidence")
-    if bool(brief.get("publish_authorized")) and not is_before_after and (out.get("final_video_with_audio") or {}).get("path"):
+    if one_by_one and not published:
+        published, publish_receipt = _muse_send(job, lao_job_id, out, title, run_dir, is_before_after,
+                                                only=publish_target if publish_target in ("facebook", "instagram") else "")
+    elif bool(brief.get("publish_authorized")) and not is_before_after and (out.get("final_video_with_audio") or {}).get("path"):
         # The finished reel also becomes a YouTube Short: private first, through ONE UNIVERSE. It never raises.
         from .imagineindia_shorts import after_reel
         stages.set_stage("muse", stages.EXECUTING, "Sending the reel to YouTube Shorts")
         publish_receipt["youtube_short"] = after_reel(lao_job_id, out, title)
-    if bool(brief.get("publish_authorized")) and not published:
+    if bool(brief.get("publish_authorized")) and not published and not publish_receipt.get("outbox"):
         from .imagineindia_progress import publication_issue
         detail = publication_issue(out)
         if brief.get("creative_bible") == "V10":
@@ -9966,7 +9966,8 @@ def _run_muse(job: dict[str, Any]) -> dict[str, Any]:
         "title": title,
         "published": published,
         "publish_receipt": publish_receipt,
-        "content": f"{kind_label.capitalize()} finished: {title}",
+        "content": f"{kind_label.capitalize()} finished: {title}" + (
+            "" if published or not publish_receipt.get("outbox") else ". Not on every account yet: ONE goes on by itself from the saved step"),
         "handed_to": {"agent": "IRIS"},
     }
 
@@ -10874,12 +10875,32 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     host = media.MediaHost.from_env() if media is not None else None
     job_id = str(job.get("id") or "")
 
+    slides: dict[str, Path] = {}
+
     def upload(path: Path, pathname: str) -> str:
-        return media.upload_slide(host, path, pathname)
+        url = media.upload_slide(host, path, pathname)
+        slides[url] = Path(path)
+        return url
+
+    def send(kind: str, title: str, caption: str, files: list[Path], route: list[str], **more: Any) -> dict[str, Any]:
+        """The post is written down first, then each ticked account gets it, one by one (outbox.py)."""
+        from . import outbox
+
+        entry = outbox.deliver(job_id, "aibyvineet", kind, title, caption, files, route, job=job_id,
+                               beat=lambda: job_recovery.heartbeat(_connect, job_id), **more)
+        got = outbox.receipt(entry)
+        leg = entry["legs"].get("instagram") or {}
+        if leg.get("state") != "posted":
+            raise RuntimeError(f"not on Instagram yet, ONE goes on by itself from the saved step ({leg.get('why') or 'waiting'})")
+        return {**got, "status": "published", "verified": True, "media_id": leg.get("id", ""), "permalink": leg.get("permalink") or ""}
 
     def publish(image_urls: list[str], caption: str) -> dict[str, Any]:
         from openjarvis.core import social_accounts
 
+        universe.require("aibyvineet", "instagram")
+        if all(url in slides for url in image_urls):
+            route = [p for p in ("instagram", "facebook") if universe.connections()["aibyvineet"][p]["on"]]
+            return send("Carousel", caption.split("\n", 1)[0], caption, [slides[url] for url in image_urls], route, form="images")
         with universe.flight("aibyvineet", "instagram", caption.split("\n", 1)[0], "Carousel") as trip:
             account = social_accounts.resolve_for_post("aibyvineet", "instagram")
             caption = trip.seo(caption)
@@ -10891,6 +10912,14 @@ def _run_kairos(job: dict[str, Any]) -> dict[str, Any]:
     posted_reel: dict[str, Any] = {}
 
     def publish_reel(video: Path, caption: str) -> dict[str, Any]:
+        if not os.environ.get("ONE_UNIVERSE_FLIGHT") and "kairos-owner" not in job_id:
+            universe.require("aibyvineet", "instagram")
+            universe.form("aibyvineet", "instagram", video)  # only upright reels
+            route = [p for p in ("instagram", "facebook", "youtube") if universe.connections()["aibyvineet"][p]["on"]]
+            name = Path(video).with_name("headline.txt")
+            title = name.read_text(encoding="utf-8").strip() if name.is_file() else caption.split("\n", 1)[0]
+            return send("Reel", title, caption, [video], route, form="reel", youtube={"caption": caption})
+        # A mission the owner launches by hand records its own steps (tools/live.py).
         receipt = publish_reel_instagram(video, caption)
         if receipt.get("verified"):
             posted_reel.update(video=video, caption=caption)

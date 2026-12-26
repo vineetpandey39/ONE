@@ -269,8 +269,8 @@ class Steps:
     """Turns what a publisher and a file server really do into events for one stop."""
     KIND = {"validating": "validation_started", "preparing": "preparation_started", "uploading": "upload_started", "processing": "processing_started", "publishing": "verification_started"}
 
-    def __init__(self, emit, platform):
-        self.emit, self.at, self.stop, self.mark = emit, "", {"i": 0, "platform": platform}, 0
+    def __init__(self, emit, platform, i=0):
+        self.emit, self.at, self.stop, self.mark = emit, "", {"i": i, "platform": platform}, 0
 
     def __call__(self, name):
         self.at, self.mark = name, 0
@@ -290,7 +290,7 @@ class Flight:
     """One real post on its way. Recording is best effort: a full disk must never stop or repeat a post."""
 
     def __init__(self, profile, platform, title, kind, quiet=False):
-        self.profile, self.platform, self.id, self.done = profile, platform, None, False
+        self.profile, self.platform, self.id, self.done, self.alone = profile, platform, None, False, True
         self.stop, self.step = {"i": 0, "platform": platform}, Steps(self.emit, platform)
         if quiet:
             return
@@ -318,6 +318,23 @@ class Flight:
             if leave and shown:  # it arrives before the upload starts, or it would jump to the planet
                 time.sleep(TRANSIT)
 
+    @classmethod
+    def leg(cls, profile, platform, mission, i, tries=1, shown=False):
+        """One stop of a mission that goes to several platforms (outbox.py). voyage() starts such a mission and arrived() ends it."""
+        self = cls(profile, platform, "", "", quiet=True)
+        self.id, self.alone, self.stop = mission, False, {"i": i, "platform": platform}
+        self.step = Steps(self.emit, platform, i)
+        if tries:
+            self.emit("destination.departed", eta=6500, **self.stop)
+            if shown:
+                time.sleep(TRANSIT)
+        if tries > 1:
+            self.emit("destination.recovery_started", attempts=tries, **self.stop)
+        return self
+
+    def skipped(self, why):
+        self.done = True; self.emit("destination.skipped", reason=clean(why), code="SWITCHED_OFF", **self.stop)
+
     def emit(self, kind, **data):
         try:
             if self.id:
@@ -340,7 +357,9 @@ class Flight:
         if already:
             self.emit("destination.reconciled", reason="It was already there, so nothing was uploaded again.", **self.stop)
         self.emit("destination.published", attempts=1, eta=1300, evidence=evidence, permalink=permalink or None, visibility=visibility, video_id=video_id, **self.stop)
-        self.emit("mission.completed", landed=1, skipped=0); self.done = True
+        if self.alone:
+            self.emit("mission.completed", landed=1, skipped=0)
+        self.done = True
 
     def receipt(self, got: dict) -> dict:
         """The Instagram and Facebook publishers of floor 4 all answer with this shape."""
@@ -348,8 +367,12 @@ class Flight:
             self.landed(permalink=got.get("permalink"), already=got.get("status") == "already_published")
         return got
 
-    def failed(self, why):
+    def failed(self, why, fix=None, needs_you=False):
         if self.done:
+            return
+        if fix:  # the outbox goes on by itself from the saved step
+            self.done = True
+            self.emit("destination.failed", code="STOPPED", outbox="NEEDS_YOU" if needs_you else "RETRY", reason=clean(why) or "It stopped.", fix=fix, **self.stop)
             return
         unsure = self.step.at in ("processing", "publishing"); self.done = True
         self.emit("destination.failed", code="OUTCOME_UNKNOWN" if unsure else "UPLOAD_FAILED", outbox="UNKNOWN" if unsure else "RETRY", reason=clean(why) or "It stopped.",
@@ -359,7 +382,36 @@ class Flight:
 def begin(profile: str, platform: str, title: str, kind: str = "Post") -> Flight:
     """Raises SwitchedOff before anything is sent. A mission the owner launched by hand records itself (tools/live.py)."""
     require(profile, platform)
+    if os.environ.get("ONE_UNIVERSE_JOIN"):  # the outbox has this ship in the air already; its process sends one post at a time
+        mission, i = os.environ["ONE_UNIVERSE_JOIN"].split(":")
+        trip = Flight.leg(profile, platform, mission, int(i), 0); trip.landed = trip.failed = lambda *a, **k: None
+        return trip
     return Flight(profile, platform, title, kind, quiet=bool(os.environ.get("ONE_UNIVERSE_FLIGHT")))
+
+
+def voyage(profile: str, route: list[str], title: str, kind: str, quiet: bool = False) -> tuple[str | None, bool]:
+    """One post for several platforms: (mission, can somebody see it). Docks once; the outbox then visits each stop."""
+    try:
+        with _locked():
+            log = _read(); mission, rows = _launch(log, profile, route[0], title, kind); rows[0][2]["route"] = list(route); _add(rows[:1], log)
+    except Exception:  # noqa: BLE001 - recording never stops a post
+        return None, False
+    shown = not quiet and _screen()
+    try:
+        if shown:
+            write(mission, "mission.launch_scheduled", eta=int(DOCK * 1000), docking=True, floor=PROFILES[profile]["floor"]); time.sleep(DOCK)
+        write(mission, "mission.launched")
+    except Exception:  # noqa: BLE001
+        pass
+    return mission, shown
+
+
+def arrived(mission: str | None, landed: int, skipped: int) -> None:
+    try:
+        if mission:
+            write(mission, "mission.completed", landed=landed, skipped=skipped)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @contextmanager
@@ -383,6 +435,8 @@ def released(profile: str, video_id: str, at: str | None = None) -> None:
                 _save_after(now)
     except Exception:  # noqa: BLE001
         pass
+    if os.environ.get("ONE_UNIVERSE_JOIN"):  # the outbox records this landing itself, as public
+        return
     try:
         with _locked():
             log = _read()
@@ -402,7 +456,7 @@ def sweep() -> None:
         log = _read(); last = {e["mission_id"]: e for e in log if e["mission_id"].startswith("POST-")}
         done = {e["mission_id"] for e in log if e["type"].endswith("mission.completed")}
         route = {e["mission_id"]: e["route"][0] for e in log if "route" in e}
-        rows = [(m, "destination.failed", {"code": "OUTCOME_UNKNOWN", "outbox": "UNKNOWN", "reason": "The program stopped without saying how it ended.", "fix": "Check the platform first", "i": 0, "platform": route[m]})
+        rows = [(m, "destination.failed", {"code": "OUTCOME_UNKNOWN", "outbox": "UNKNOWN", "reason": "The program stopped without saying how it ended.", "fix": "Check the platform first", "i": e.get("i", 0), "platform": e.get("platform") or route[m]})
                 for m, e in last.items() if m not in done and not e["type"].endswith("destination.failed") and time.time() * 1000 - e["t"] > STALE * 1000]
         if rows:
             _add(rows, log)

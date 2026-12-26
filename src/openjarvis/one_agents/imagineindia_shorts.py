@@ -107,7 +107,8 @@ def make_public(video_id: str, mod=None) -> dict:
 def after_reel(job_id: str, out: dict, title: str = "", *, execute: bool = True) -> dict:
     """One finished reel, once. Returns what happened and never raises."""
     sent = _read("sent.json"); old = sent.get(job_id) or {}
-    if old.get("video_id"):
+    always = bool(_read("settings.json").get("always"))
+    if old.get("video_id") and not old.get("unverified") and (old.get("state") == "public" or not (always and old.get("opens"))):
         return old
     row = {"title": title, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:
@@ -124,24 +125,29 @@ def after_reel(job_id: str, out: dict, title: str = "", *, execute: bool = True)
         pkg = home() / f"{job_id}.json"
         pkg.write_text(json.dumps(package(out, video, title), ensure_ascii=False, indent=2), encoding="utf-8")
         mod = uploader()
-        try:
-            report = mod.run(pkg, video=video, thumbnail=None, synthetic="yes", execute=execute)
+        done = mod.ledger_load().get(mod.file_sha256(video)) or {} if old.get("unverified") else {}
+        try:  # an upload whose own steps are all finished only still has to be opened
+            report = {"video_id": done["video_id"]} if done.get("video_id") and done.get("delivery_verified_at") else mod.run(pkg, video=video, thumbnail=None, synthetic="yes", execute=execute)
         except Exception:
             # the upload may have landed before the later step failed: the ledger knows
             saved = mod.ledger_load().get(mod.file_sha256(video)) or {}
             if not saved.get("video_id"):
                 raise
-            report = {"executed": True, "video_id": saved["video_id"], "unverified": True}
+            if not execute:
+                raise
+            _write("sent.json", {**_read("sent.json"), job_id: {**row, "video_id": saved["video_id"], "state": "private", "unverified": True}})
+            row.update(video_id=saved["video_id"], state="private", unverified=True)  # the next call goes on from here
+            raise
         if not execute:
             return {**row, "state": "checked", "channel": report["channel"], "youtube_title": report["title"]}
-        row.update(video_id=report["video_id"], state="private", permalink=f"https://youtube.com/shorts/{report['video_id']}")
+        row.update(video_id=report["video_id"], state="private", permalink=f"https://youtube.com/shorts/{report['video_id']}", **({"opens": True} if always else {}))
         _write("sent.json", {**_read("sent.json"), job_id: row})
-        if _read("settings.json").get("always") and not report.get("unverified"):
+        if always:
             row.update(make_public(row["video_id"], mod))
     except universe.SwitchedOff as exc:
         row.update(state="switched_off", why=str(exc))
     except Exception as exc:  # noqa: BLE001 - the reel itself is already finished
-        row.update(state=row.get("state") or "failed", why=f"{type(exc).__name__}: {str(exc)[:300]}")
+        row.update(state=row.get("state") or "failed", **({"unverified": True} if row.get("opens") else {}), why=f"{type(exc).__name__}: {str(exc)[:300]}")
     if execute:
         _write("sent.json", {**_read("sent.json"), job_id: row})
     return row

@@ -590,6 +590,18 @@ if (Test-Path $universeServer) {
     }
 }
 
+# Floor 4's outbox (owner's order, 2026-12-26): a post that stopped half way goes on from its saved step. Only one runs at a time.
+try {
+    Start-Process -FilePath $pythonExe `
+        -ArgumentList @("-W", "ignore", "-m", "openjarvis.one_agents.outbox", "--keep") `
+        -WorkingDirectory $sourceRoot `
+        -RedirectStandardOutput (Join-Path $oneRoot "one-outbox.log") `
+        -RedirectStandardError (Join-Path $oneRoot "one-outbox-error.log") `
+        -WindowStyle Hidden | Out-Null
+} catch {
+    Write-Host "Outbox skipped: $($_.Exception.Message)" -ForegroundColor DarkYellow
+}
+
 # The governed dispatch pipeline's own worker (floors/_work/worker.py) - a
 # completely different process from one_agent_worker.py above, which only
 # drains ONE's runtime-plane queue. Without this running continuously, a job
