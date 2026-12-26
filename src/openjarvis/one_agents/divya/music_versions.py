@@ -4,6 +4,27 @@ from .core import Blocked, read, write, digest, fingerprint
 from .lyric_audit import occurrence_audit
 from .suno_music import request
 
+ASR_MODEL_REPOSITORY = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+ASR_MODEL_REVISION = "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
+
+
+def _offline_model_path():
+    from os import environ
+    from huggingface_hub import constants
+
+    cache_dirs = [
+        Path(environ.get("OPENJARVIS_HOME", Path.home() / ".openjarvis"))
+        / "model_cache" / "huggingface" / "hub",
+        Path(constants.HF_HUB_CACHE),
+    ]
+    model_dir = "models--" + ASR_MODEL_REPOSITORY.replace("/", "--")
+    for cache in cache_dirs:
+        snapshot = cache / model_dir / "snapshots" / ASR_MODEL_REVISION
+        if all((snapshot / name).is_file() for name in ("model.bin", "config.json", "tokenizer.json")):
+            return snapshot
+    raise Blocked("Cached offline ASR model missing from ONE and Hugging Face model caches")
+
+
 def approve_selected(root,payload):
     import shutil
     from .suno_music import intake
@@ -55,8 +76,6 @@ def audit_versions(root):
         raise Blocked('Generated audio request differs from the approved lyric package')
     if len(manifest.get('versions',[]))!=1:
         raise Blocked('Exactly one downloaded Suno version required by the shared allowance policy')
-    model_path=Path('C:/Users/pc/.cache/huggingface/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf')
-    if not (model_path/'model.bin').is_file():raise Blocked('Cached offline ASR model missing')
     model=None;results=[]
     for row in manifest['versions']:
         audio=Path(row['path']).resolve()
@@ -71,7 +90,7 @@ def audit_versions(root):
         else:
             if model is None:
                 from faster_whisper import WhisperModel
-                model=WhisperModel(str(model_path),device='cpu',compute_type='int8',cpu_threads=6,local_files_only=True)
+                model=WhisperModel(str(_offline_model_path()),device='cpu',compute_type='int8',cpu_threads=6,local_files_only=True)
             segments,info=model.transcribe(str(audio),language='hi',word_timestamps=True,
                 vad_filter=False,beam_size=5,condition_on_previous_text=False)
             rows=[]
