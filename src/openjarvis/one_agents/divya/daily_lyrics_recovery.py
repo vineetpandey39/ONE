@@ -39,6 +39,80 @@ def consume_revision(payload):
     return {'draft_path': str(target), 'draft_sha256': digest(target), 'structure_audit': audit}
 
 
+def _default_lao_orphan_lookup(cutoff_epoch):
+    """Read-only: any LAO job created at/after cutoff that could be an orphaned
+    draft dispatch. Studio run-draft jobs never surface a 'name' field, so this
+    greps the one marker daily_lyrics_provider's prompt always embeds."""
+    import os
+    from datetime import datetime
+    from openjarvis.tools.lao_orchestrator import _LaoClient, DEFAULT_LAO_BASE_URL
+    client = _LaoClient(os.environ.get('LAO_BASE_URL', DEFAULT_LAO_BASE_URL),
+                         os.environ.get('LAO_EMAIL', 'admin@example.com'),
+                         os.environ.get('LAO_PASSWORD', 'ChangeMe123!'), 15)
+    client.login()
+    hits = []
+    for scope in ('non-production', 'production'):
+        for row in client.get('/jobs', scope=scope, limit=200) or []:
+            created = row.get('created_at')
+            try:
+                stamp = datetime.fromisoformat(str(created).replace('Z', '+00:00')).timestamp()
+            except (TypeError, ValueError):
+                continue
+            if stamp >= cutoff_epoch and 'begin_shloka_daily_lyrics_json' in json.dumps(row, ensure_ascii=False).lower():
+                hits.append(row.get('id'))
+    return hits
+
+
+def reconcile_ambiguous_dispatch(job_id, evidence_dir, *, lao_lookup=None):
+    """A failed run_draft call that raised before any job_id was obtained leaves
+    an intent marker with no checkpoint -- daily_lyrics_provider.generate()
+    then refuses to redispatch forever ('Ambiguous prior dispatch'), by design,
+    since it cannot itself tell a dropped response from a silently accepted
+    job. This performs the one check that can: ask LAO's own job history for
+    anything matching this mission created since the stuck intent, and only
+    then archives the stale marker so a fresh dispatch is possible."""
+    from openjarvis.one_agents import runtime
+    from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
+    from .autonomy import load_policy
+    from .continuation import validate_request
+
+    job = runtime.get_job(job_id)
+    result = json.loads(job['result'])
+    task = json.loads(job['task'])
+    if (job['agent_id'] != 'raag' or job['status'] not in ('completed', 'blocked', 'failed')
+            or task.get('action') != 'daily_lyrics_draft' or result.get('_blocked') is not True
+            or result.get('blocked_reason') != 'Provider stopped or dispatch ambiguous; preserve checkpoint, no fallback/retry'):
+        raise Blocked('Exact ambiguous-dispatch RAAG daily draft required')
+    root = validate_request(task, load_policy())
+    base = root.parent.parent / 'runtime/agent-daily-draft' / root.name
+    intent_path = base.with_suffix('.intent.json')
+    checkpoint_path = base.with_suffix('.provider.json')
+    if not intent_path.exists() or checkpoint_path.exists():
+        raise Blocked('Not an ambiguous-dispatch stop: checkpoint already bound or intent absent')
+    cutoff = intent_path.stat().st_mtime
+    matches = (lao_lookup or _default_lao_orphan_lookup)(cutoff)
+    if matches:
+        raise Blocked('Possible orphan provider job found; manual reconciliation required, no auto-clear')
+    with external_repair_guard(runtime._connect, job):
+        with runtime._connect() as db:
+            active = db.execute("SELECT id FROM jobs WHERE status IN ('running','queued','reserved') AND (agent_id='raag' OR json_extract(CASE WHEN json_valid(task) THEN task ELSE '{}' END,'$.mission_id')=?)", (task['mission_id'],)).fetchone()
+        if active or (root / 'mission.json').exists():
+            raise Blocked('Existing active work or mission must be reconciled')
+        for stop in (root/'stop.request', root/'runtime/stop.request', root/'runtime/owner-stop-pilot.json', root/'reviews/release-hold.json'):
+            if stop.exists():
+                raise Blocked('Operator hold: ' + str(stop))
+        validate_request(task, load_policy())
+        archived = intent_path.with_name(intent_path.stem + '.superseded-' + str(job_id) + '.json')
+        intent_path.rename(archived)
+        payload = {**task, 'repair_of': job_id}
+        queued = runtime.enqueue_job('raag', json.dumps(payload, ensure_ascii=False), mode='execute',
+                                      reserved=True, dedupe_key=f'shloka:daily-dispatch-retry:{job_id}')
+        write(Path(evidence_dir)/'daily-lyrics-dispatch-reconciliation.json', {
+            'previous_job': job_id, 'replacement_job': queued['id'], 'mission_id': task['mission_id'],
+            'archived_intent': str(archived), 'lao_lookup_cutoff': cutoff, 'lao_matches': matches})
+        return queued
+
+
 def resume_draft(job_id, revised_path, evidence_dir):
     from openjarvis.one_agents import runtime
     from openjarvis.one_agents.helios_repair_coordination import external_repair_guard
