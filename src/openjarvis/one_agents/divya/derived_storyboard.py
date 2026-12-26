@@ -54,8 +54,11 @@ def _populate(root,m,plan):
    for i,(spec,(a,b)) in enumerate(zip(specs,intervals,strict=True)):
     scene=scenes[spec['id']]
     annotation=annotations[scene['image']]
+    if 'focus_region_index' in spec:
+     from .portrait_story_motion import shot_head_bounds
+     annotation={**annotation,'head_bounds':shot_head_bounds(spec,annotation),'focus_region_index':spec['focus_region_index']}
     if (scene['image']!=spec['image'] or digest(root/scene['image'])!=spec['image_sha256']
-            or (a<10 and not annotation.get('hook_headroom_eligible'))
+            or (a<10 and annotation['head_bounds'][1]<.14)
             or not _safe_crop(root,scene,annotation,a,b,i)):
      raise Blocked('Reviewed Lanka shot changed or moving crop would cover a head')
     chosen.append((scene,annotation))
@@ -74,14 +77,16 @@ def _populate(root,m,plan):
     for ax,ay,bx,by in row['protected_regions']:
      intersects=ax*w<left+cw and bx*w>left and ay*h<top+ch and by*h>top
      if intersects and not (left<=ax*w<bx*w<=left+cw and top<=ay*h<by*h<=top+ch):raise Blocked('Actual moving crop partially clips another observed human/deity/animal head')
-   rows.append({'image':scene['image'],'image_sha256':row['image_sha256'],'start_offset':a,'end_offset':b,'head_bounds':row['head_bounds'],'portrait_transition':'cut'})
+   shot={'image':scene['image'],'image_sha256':row['image_sha256'],'start_offset':a,'end_offset':b,'head_bounds':row['head_bounds'],'portrait_transition':'cut'}
+   if 'focus_region_index' in row:shot['focus_region_index']=row['focus_region_index']
+   rows.append(shot)
   cut.update(portrait_visuals=rows,dynamic_portrait_story=True,portrait_transition='cut')
   require_storyboard_policy(root,cut)
  return plan
 
 def build(root,payload=None):
  root=Path(root);payload=payload or {};path=root/'edit/v2/vocals-first-plan.json'
- if not path.exists():return bootstrap(root,payload)
+ if not path.exists() or payload.get('refresh_portrait_directions') is True:return bootstrap(root,payload)
  plan=read(path)
  if plan.get('local_derivative_sources') is not True:raise Blocked('Derived storyboard requires actual admitted derivative plan')
  from .short_render_source import validate_plan

@@ -117,8 +117,11 @@ class Revision(Motion):
 
     def long_camera_options(self,asset):
         scene=self.portrait_scenes[asset]
-        return {'max_zoom':1.20,'protected_regions':scene.get('reviewed_source_face_regions'),
-                'prominent_motion':True}
+        regions=list(scene.get('reviewed_source_face_regions') or [])
+        if scene['id']=='scene-01':
+            # Keep the full standing pose in the opening coastal establishing shot.
+            regions.append((.08,.5,.34,.98))
+        return {'max_zoom':1.20,'protected_regions':regions,'prominent_motion':True}
 
     def camera(self,index,t):
         if getattr(self,'long_motion',False) and not self._portrait_follow_active:
@@ -168,7 +171,8 @@ class Revision(Motion):
                 row=rows[k];asset=next(i for i,scene in enumerate(self.portrait_scenes) if scene['image']==row['image'])
                 if short and short.get('dynamic_portrait_story'):
                     from .portrait_story_motion import view as story_view
-                    return cv2.resize(story_view(self.images[asset],self.portrait_follow[row['image']],row['start_offset'],row['end_offset'],offset,k),(W,H),interpolation=cv2.INTER_LINEAR)
+                    subject=row['head_bounds'] if row.get('focus_region_index') is not None else self.portrait_follow[row['image']]
+                    return cv2.resize(story_view(self.images[asset],subject,row['start_offset'],row['end_offset'],offset,k),(W,H),interpolation=cv2.INTER_LINEAR)
                 return cv2.resize(tracked_camera(self.images[asset],self.portrait_follow.get(row['image']),row['start_offset'],row['end_offset'],offset,asset,fullbleed=True),(W,H),interpolation=cv2.INTER_LINEAR)
             current=view(n)
             if short and short.get('dynamic_portrait_story'):return current
@@ -240,6 +244,14 @@ class Revision(Motion):
                     if not box[0]<box[2] or not box[1]<box[3]:raise Blocked('Landscape projection lost an observed head')
                     projected.append(box)
                 context={**context,'overlay_face_regions':projected}
+                if prominent:
+                    # The authored coast shots have water to the right of the figures.
+                    ocean={'scene-01':(.41,.50,1.,.83),'scene-02':(.76,.51,1.,.80)}.get(scene['id'])
+                    if ocean:
+                        x0,y0,x1,y1=ocean
+                        context['water_glint_region']=[
+                            x0*z+tx/(width-1),y0*z+ty/(height-1),
+                            x1*z+tx/(width-1),y1*z+ty/(height-1)]
             if prominent:
                 context={**context,'prominent_long_overlays':True,'opening_overlay':index==0}
                 if index==0:
@@ -259,7 +271,9 @@ class Revision(Motion):
             if static_center is not None:width,height=self._hook_source_sizes[scene['image']]
             if (getattr(self,'active_short',None) or {}).get('dynamic_portrait_story') and static_center is None:
                 from .portrait_story_motion import project as story_project
-                rows=(getattr(self,'active_short',None) or {}).get('portrait_visuals',[]);shot=next((i for i,row in enumerate(rows) if row['image']==scene['image'] and row['start_offset']==start),k)
+                rows=(getattr(self,'active_short',None) or {}).get('portrait_visuals',[])
+                shot,row=next((i,row) for i,row in enumerate(rows) if row['image']==scene['image'] and row['start_offset']==start)
+                if row.get('focus_region_index') is not None:head=row['head_bounds']
                 return story_project(regions,width,height,head,start,end,offset,shot)
             return project_protected_regions(regions,head,width,height,start,end,offset,k,
                 output=(1080,1920) if static_center is not None else (608,1080),static_center_x=static_center)
@@ -493,7 +507,7 @@ def encode_frames(target,width,height,frames,seconds,log):
 
 def main():
     cv2.setNumThreads(1)
-    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--long-motion',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');ap.add_argument('--audio-only',action='store_true');ap.add_argument('--silent-sha256');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--reaction-shorts',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--long-motion',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');ap.add_argument('--audio-only',action='store_true');ap.add_argument('--silent-sha256');args=ap.parse_args()
     if args.audio_only and (not args.shorts_only or not args.short_id or not args.silent_sha256):raise ValueError('Audio-only recovery requires one Short, Shorts-only mode and exact silent picture SHA')
     root=args.root.resolve()
     from .release_quality import require_no_hold
@@ -515,7 +529,9 @@ def main():
         require_music_content_review(root)
     if args.long_motion and not args.long_only:
         ap.error('The enhanced landscape revision is a Long-only export')
-    out=root/('edit/long-motion-v2' if args.long_motion else 'edit/unbranded' if args.unbranded else 'edit/v2')
+    if args.reaction_shorts and not args.shorts_only:
+        ap.error('The reaction revision is a Shorts-only export')
+    out=root/('edit/shorts-sita-reactions-v2' if args.reaction_shorts else 'edit/long-motion-v2' if args.long_motion else 'edit/unbranded' if args.unbranded else 'edit/v2')
     out.mkdir(parents=True,exist_ok=True)
     motion=Revision(root,'' if args.unbranded else 'D I V Y A',long_motion=args.long_motion)
     beatmap=read(root/'edit/v2/beat-map.json')
@@ -573,6 +589,9 @@ def main():
         encode_frames(tmp,W,H,frame_sequence(motion.frame,start,math.ceil(seconds*30)),seconds,out/'encode.log')
         tmp.replace(p);write(rec,{'signature':signature,'sha256':digest(p),'additional_credits':0})
     target=out/('master.mp4' if motion.profile else 'shiva-sharan-v2.mp4')
+    if args.reaction_shorts:
+        revised_long=root/'edit/long-motion-v2/master.mp4'
+        target=revised_long if revised_long.is_file() else root/'edit/unbranded/master.mp4'
     if not args.shorts_only:
         listing=chunks/'concat.txt';listing.write_text('\n'.join("file '"+p.name+"'" for p in paths),encoding='utf-8')
         _run(['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(listing),'-i',str(root/'audio/master.wav'),'-t',str(motion.duration),'-map','0:v','-map','1:a','-c:v','copy','-c:a','aac','-b:a','320k','-movflags','+faststart',str(target)])

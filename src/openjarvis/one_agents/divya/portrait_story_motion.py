@@ -23,6 +23,17 @@ def project(regions,width,height,head,start,end,time,shot):
   box=[max(0,(x0*width-left)/cw),max(0,y0*height/ch),min(1,(x1*width-left)/cw),min(1,y1*height/ch)]
   if box[0]<box[2] and box[1]<box[3]:out.append(box)
  return out
+def shot_head_bounds(row, annotation):
+    region=row.get('focus_region_index')
+    if region is None:
+        return annotation['head_bounds']
+    regions=annotation['protected_regions']
+    if type(region) is not int or not 0<=region<len(regions) or row.get('head_bounds')!=regions[region]:
+        from .core import Blocked
+        raise Blocked('Alternate subject crop must match an exact reviewed head region')
+    return regions[region]
+
+
 def require_storyboard_policy(root,cut):
     """New commissions fail closed until the agent supplies reviewed scene variety."""
     from pathlib import Path
@@ -38,6 +49,6 @@ def require_storyboard_policy(root,cut):
         if abs(a-previous)>1e-6 or not 0<b-a<=4.000001 or image not in approved or not annotation:raise Blocked('Reviewed contiguous <=4s scene timeline required')
         sha=digest(artifact(root,image))
         if row.get('image_sha256')!=sha or annotation.get('image_sha256')!=sha:raise Blocked('Storyboard source or head review changed')
-        if a<10 and annotation['head_bounds'][1]<.14:raise Blocked('Actual top hook crown headroom review required')
+        if a<10 and shot_head_bounds(row,annotation)[1]<.14:raise Blocked('Actual top hook crown headroom review required')
         previous=b
     if abs(previous-duration)>1e-6:raise Blocked('Storyboard must cover entire Short including natural ending')

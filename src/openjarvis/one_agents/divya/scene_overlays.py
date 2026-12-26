@@ -101,11 +101,16 @@ def rgba(t,scene,size=(480,270),envelope=1.0):
         elif effect=='water_glints':
             bands=np.maximum(0,np.sin(y*180+t*1.2))**18
             glints=np.maximum(0,np.sin(x*64+t*.6))**12
-            add(bands*glints*np.exp(-((y-.73)/.12)**2)*.58,(255,230,145))
+            window=1.
+            if scene.get('water_glint_region'):
+                xa,ya,xb,yb=scene['water_glint_region']
+                edge=np.minimum(np.minimum(x-xa,xb-x),np.minimum(y-ya,yb-y))
+                window=np.clip(edge/.055,0,1)
+            add(window*bands*glints*np.exp(-((y-.73)/.12)**2)*.58,(255,230,145))
             if prominent:
                 ripple=np.maximum(0,np.cos(y*132+t*2.3+x*2.8))**9
                 gaps=(.5+.5*np.sin(x*52+t*1.5+y*9))**3
-                add(ripple*gaps*np.exp(-((y-.66)/.12)**2)*.42,(228,237,250))
+                add(window*ripple*gaps*np.exp(-((y-.66)/.12)**2)*.42,(228,237,250))
         elif effect=='diya_bloom':
             glow=np.exp(-((x-.13)**2/.018+(y-.72)**2/.07))
             glow+=np.exp(-((x-.87)**2/.018+(y-.72)**2/.07))

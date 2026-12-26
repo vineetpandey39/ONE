@@ -429,6 +429,9 @@ def _run_local(job):
                 cmd.append('--long-motion')
             if action=='render_review':cmd.append('--review-export')
             if action=='reframe_shorts':cmd.append('--shorts-only')
+            if payload.get('reaction_shorts') is True:
+                if action!='reframe_shorts':raise Blocked('Reaction edits are a Shorts-only output')
+                cmd.append('--reaction-shorts')
             if action=='reframe_shorts' and payload.get('short_id') in {'short-01','short-02'}:
                 cmd.extend(['--short-id',payload['short_id']])
             if action=='reframe_shorts' and payload.get('audio_only') is True:
@@ -440,7 +443,8 @@ def _run_local(job):
             log=root/'runtime/floor12-render.log';log.parent.mkdir(exist_ok=True)
             with log.open('a',encoding='utf-8') as stream:
                 subprocess.run(cmd,stdout=stream,stderr=stream,check=True)
-            output='edit/long-motion-v2' if payload.get('long_motion') is True else 'edit/unbranded'
+            output=('edit/shorts-sita-reactions-v2' if payload.get('reaction_shorts') is True else
+                    'edit/long-motion-v2' if payload.get('long_motion') is True else 'edit/unbranded')
             result={'status':'COMPLETE','output':str(root/output),'log':str(log)}
         else:
             qa_path=root/'edit/unbranded/qa.json'
