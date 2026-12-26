@@ -41,12 +41,21 @@ def bindings(root):
  names.append('audio/composition.wav')
  return {name:digest(root/name) for name in names if (root/name).is_file()}
 
+def provider_poll_seconds(root, payload):
+    # This changes only read-only status calls for in-order native image QC.
+    config = root / 'config.json'
+    if payload.get('action') == 'native_image_review' and config.is_file():
+        if read(config).get('fast_native_image_qc_status') is True:
+            return 30
+    return 120
+
+
 def pending(job,payload,exc):
  root=Path(payload['root']);native=getattr(exc,'provider_job_id',None)
  if not native:return
  path=root/'runtime/provider-continuations'/(''.join(c for c in str(job['id']) if c.isalnum() or c in '-_')+'.json')
  if path.exists():return
- write(path,{'status':'WAITING_PROVIDER','original_job_id':job['id'],'agent_id':job['agent_id'],'payload':json.loads(job['task']) if job.get('task') else payload,'native_job_id':native,'bindings':bindings(root),'next_poll':time.time()+120,'new_provider_requests':0})
+ write(path,{'status':'WAITING_PROVIDER','original_job_id':job['id'],'agent_id':job['agent_id'],'payload':json.loads(job['task']) if job.get('task') else payload,'native_job_id':native,'bindings':bindings(root),'next_poll':time.time()+provider_poll_seconds(root,payload),'new_provider_requests':0})
 
 def resume(root,enqueue,inspect=None,now=None):
  root=Path(root);now=time.time() if now is None else now;results=[]
@@ -58,7 +67,8 @@ def resume(root,enqueue,inspect=None,now=None):
    if polled>=20:break
    polled+=1
    if bindings(root)!=v['bindings']:v['status']='SOURCE_CHANGED_REVIEW_REQUIRED';write(path,v);continue
-   v['next_poll']=now+120;write(path,v)
+   next_poll=now+provider_poll_seconds(root,v['payload'])
+   v['next_poll']=next_poll;write(path,v)
    if inspect is None:
     from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
     observed=LaoOrchestratorTool().execute(action='status',job_id=v['native_job_id'],process_name='')
@@ -70,7 +80,7 @@ def resume(root,enqueue,inspect=None,now=None):
     queued=enqueue(v['agent_id'],json.dumps(payload,ensure_ascii=False),mode='execute',reserved=True,dedupe_key='shloka:provider-result:'+v['original_job_id']+':'+v['native_job_id'])
     v.update(status='RESULT_CONSUMPTION_QUEUED',consumption_job_id=queued['id'])
    elif status in ('Failed','Stopped','Cancelled','Canceled'):v.update(status='PROVIDER_TERMINAL_REVIEW_REQUIRED',provider_status=status)
-   else:v['next_poll']=now+120
+   else:v['next_poll']=next_poll
    write(path,v);results.append(v['status'])
  return results
 
