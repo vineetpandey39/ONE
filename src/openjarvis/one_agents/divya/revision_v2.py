@@ -33,7 +33,8 @@ class Revision(Motion):
         n=max(i for i,row in enumerate(rows) if offset>=row['start_offset']-.000001)
         return rows,n,offset
 
-    def __init__(self,root,brand_label='D I V Y A'):
+    def __init__(self,root,brand_label='D I V Y A',*,long_motion=False):
+        self.long_motion=long_motion
         self.brand_label=brand_label
         self._portrait_local=threading.local()
         self.hook_root=root
@@ -93,6 +94,11 @@ class Revision(Motion):
             shots=self.profile['shots']
             self.bounds=[s['start'] for s in shots]+[shots[-1]['end']]
             self.order=[self.bank.index(artifact(root,s['image'])) for s in shots]
+            if long_motion and len(self.order)>1 and self.cues and self.bounds[1]>self.cues[0]['start']>=10:
+                # Establish the shore, show the encouragement, then return on the first sung line.
+                first_lyric=float(self.cues[0]['start'])
+                self.bounds[1:1]=[round(first_lyric*.48,3),first_lyric]
+                self.order[1:1]=[self.order[1],self.order[0]]
             self.beats=np.array(read(root/'edit/v2/beat-map.json')['beats'])
             self.smallgray=np.zeros((270,480),np.float32)
             return
@@ -109,7 +115,18 @@ class Revision(Motion):
         self.order=[3,5,0,8,3,4,7,0,6,1,8,4,5,6,8,7,4,3,0,6,8,1,2,7,3,5,2]
         self.smallgray=np.zeros((270,480),np.float32)
 
+    def long_camera_options(self,asset):
+        scene=self.portrait_scenes[asset]
+        return {'max_zoom':1.20,'protected_regions':scene.get('reviewed_source_face_regions'),
+                'prominent_motion':True}
+
     def camera(self,index,t):
+        if getattr(self,'long_motion',False) and not self._portrait_follow_active:
+            from .portrait_follow import landscape_camera
+            asset=self.order[index]
+            scene=self.portrait_scenes[asset]
+            return landscape_camera(self.images[asset],self.portrait_follow.get(scene['image']),
+                *self.bounds[index:index+2],t,index,**self.long_camera_options(asset))
         # Landscape source safety is independent of portrait camera defaults.
         # Tight native crown margins cannot be restored after a zoom crop.
         if not self._portrait_follow_active:
@@ -207,19 +224,26 @@ class Revision(Motion):
             context=self.overlay_scenes[asset]
             scene=self.portrait_scenes[asset]
             identity=(scene.get('landscape_preserve_full_frame') is True or scene.get('landscape_max_zoom')==1.0 or scene.get('portrait_preserve_full_frame') is True)
-            if self.profile and self.mission.get('safe_landscape_deity_camera') and scene.get('landscape_max_zoom') is not None and not identity:
+            prominent=getattr(self,'long_motion',False)
+            if prominent or (getattr(self,'profile',None) and self.mission.get('safe_landscape_deity_camera') and scene.get('landscape_max_zoom') is not None and not identity):
                 from .portrait_follow import landscape_affine
                 from .core import Blocked
                 head=self.portrait_follow.get(scene['image']);regions=scene.get('reviewed_source_face_regions') or ([head] if head else [])
                 if not head or not regions:raise Blocked('Capped landscape overlays require observed head regions')
                 height,width=self.images[asset].shape[:2]
-                z,tx,ty=map(float,np.float32(landscape_affine(head,width,height,*self.bounds[index:index+2],t,index,max_zoom=scene['landscape_max_zoom'],protected_regions=regions)))
+                options=(self.long_camera_options(asset) if prominent else
+                         {'max_zoom':scene['landscape_max_zoom'],'protected_regions':regions})
+                z,tx,ty=map(float,np.float32(landscape_affine(head,width,height,*self.bounds[index:index+2],t,index,**options)))
                 projected=[]
                 for a,b,c,d in regions:
                     box=[max(0.,min(1.,(a*(width-1)*z+tx)/(width-1))),max(0.,min(1.,(b*(height-1)*z+ty)/(height-1))),max(0.,min(1.,(c*(width-1)*z+tx)/(width-1))),max(0.,min(1.,(d*(height-1)*z+ty)/(height-1)))]
                     if not box[0]<box[2] or not box[1]<box[3]:raise Blocked('Landscape projection lost an observed head')
                     projected.append(box)
                 context={**context,'overlay_face_regions':projected}
+            if prominent:
+                context={**context,'prominent_long_overlays':True,'opening_overlay':index==0}
+                if index==0:
+                    context['overlay_layers']=['cloud_drift','water_glints','low_mist']
             return asset,context,t-self.bounds[index],self.bounds[index+1]-self.bounds[index]
         from .portrait_follow import project_protected_regions
         from .core import Blocked
@@ -255,6 +279,28 @@ class Revision(Motion):
             start,end=self.bounds[index:index+2];regions=project(asset,start,end)
             offset=t
         return asset,{**self.overlay_scenes[asset],'overlay_face_regions':regions},offset-start+(.55 if dynamic else 0),end-start+(1.1 if dynamic else 0)
+
+    def write_long_motion_proof(self,out):
+        from .core import Blocked
+        from .portrait_follow import landscape_affine
+        from .scene_overlays import rgba,direction
+        shots=[]
+        for index,asset in enumerate(self.order):
+            a,b=self.bounds[index:index+2]
+            head=self.portrait_follow.get(self.portrait_scenes[asset]['image'])
+            h,w=self.images[asset].shape[:2]
+            first=landscape_affine(head,w,h,a,b,a,index,**self.long_camera_options(asset))
+            last=landscape_affine(head,w,h,a,b,b,index,**self.long_camera_options(asset))
+            _,context,offset,length=self._scene_overlay_context(asset,index,(a+b)/2,None)
+            alpha=rgba((a+b)/2,context)[:,:,3]
+            if abs(last[0]-first[0])<.015 or np.count_nonzero(alpha>=24)<100:
+                raise Blocked('Long motion or overlay is below visible threshold in shot '+str(index+1))
+            shots.append({'source':self.portrait_scenes[asset]['image'],'start':a,'end':b,
+                          'start_affine':first,'end_affine':last,'overlay_layers':list(direction(context)),
+                          'visible_overlay_pixels':int(np.count_nonzero(alpha>=24))})
+        write(out/'long-motion-proof.json',{'shots':shots,'sampled_overlay_threshold':24})
+        for time,label in ((.35,'opening'),(3.,'push'),(6.,'pan'),(9.,'second-shot')):
+            cv2.imwrite(str(out/f'motion-{label}.jpg'),self.frame(time))
 
     def text_tile(self,text,title=False):
         # Parent constructor requires this, but never draws through Pillow in V2.
@@ -447,7 +493,7 @@ def encode_frames(target,width,height,frames,seconds,log):
 
 def main():
     cv2.setNumThreads(1)
-    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');ap.add_argument('--audio-only',action='store_true');ap.add_argument('--silent-sha256');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--root',type=Path,required=True);ap.add_argument('--proof',action='store_true');ap.add_argument('--unbranded',action='store_true');ap.add_argument('--shorts-only',action='store_true');ap.add_argument('--long-only',action='store_true');ap.add_argument('--long-motion',action='store_true');ap.add_argument('--short-id',choices=['short-01','short-02']);ap.add_argument('--review-export',action='store_true');ap.add_argument('--audio-only',action='store_true');ap.add_argument('--silent-sha256');args=ap.parse_args()
     if args.audio_only and (not args.shorts_only or not args.short_id or not args.silent_sha256):raise ValueError('Audio-only recovery requires one Short, Shorts-only mode and exact silent picture SHA')
     root=args.root.resolve()
     from .release_quality import require_no_hold
@@ -467,14 +513,22 @@ def main():
     if not args.proof and not args.review_export:
         from .release_quality import require_music_content_review
         require_music_content_review(root)
-    out=root/('edit/unbranded' if args.unbranded else 'edit/v2');out.mkdir(parents=True,exist_ok=True);motion=Revision(root,'' if args.unbranded else 'D I V Y A');beatmap=read(root/'edit/v2/beat-map.json')
+    if args.long_motion and not args.long_only:
+        ap.error('The enhanced landscape revision is a Long-only export')
+    out=root/('edit/long-motion-v2' if args.long_motion else 'edit/unbranded' if args.unbranded else 'edit/v2')
+    out.mkdir(parents=True,exist_ok=True)
+    motion=Revision(root,'' if args.unbranded else 'D I V Y A',long_motion=args.long_motion)
+    beatmap=read(root/'edit/v2/beat-map.json')
     from .core import selected_music
     music=selected_music(root)
     from .scene_overlays import spec as overlay_spec
     write(out/'scene-manifest.json',{'distinct_images':len(motion.bank),'shots':[{'start':a,'end':b,'asset':str(motion.bank[i]),'sha256':digest(motion.bank[i]),'devotional_overlays':overlay_spec(motion.overlay_scenes[i])} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'source_music':digest(music),'additional_music_credits':0})
+    if args.long_motion:
+        motion.write_long_motion_proof(out)
     for t in [3,9,20,27,34,40,49,60,80,92,130,160]:
         if t<motion.duration:cv2.imwrite(str(out/f'proof-{t:03}.jpg'),motion.frame(t))
-    cv2.imwrite(str(out/'portrait-proof.jpg'),motion.portrait(min(52,motion.duration/2)))
+    if not args.long_motion:
+        cv2.imwrite(str(out/'portrait-proof.jpg'),motion.portrait(min(52,motion.duration/2)))
     if args.proof:return
     # New renders must use the measured vocal-first plan; historic exports stay intact.
     from .shorts_policy import validate_cut, validate_retention_hooks, validate_pair_sections

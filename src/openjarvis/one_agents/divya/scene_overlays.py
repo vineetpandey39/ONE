@@ -50,7 +50,7 @@ def direction(scene):
     return ('golden_rays','cloud_drift','sun_pollen')
 
 def spec(scene):
-    return {'version':VERSION,'layers':list(direction(scene)),'strength':'visible',
+    return {'version':VERSION,'layers':list(direction(scene)),'strength':'prominent' if scene.get('prominent_long_overlays') else 'visible',
         'face_protected':True,'lyrics_protected':True,'transition_seconds':.55,
         'protected_regions':[list(bounds) for bounds in protection(scene)],
         'source':'deterministic animated graphics; no stock footage claimed'}
@@ -75,11 +75,12 @@ def protection(scene):
     return [*validated,(0,.78,1,1)]
 
 def rgba(t,scene,size=(480,270),envelope=1.0):
+    prominent=bool(scene.get("prominent_long_overlays"))
     w,h=size;yy,xx=np.mgrid[:h,:w].astype(np.float32);x=xx/w;y=yy/h
     rgb=np.zeros((h,w,3),np.float32);alpha=np.zeros((h,w),np.float32)
     def add(mask,color):
         nonlocal rgb,alpha
-        mask=np.clip(mask,0,.65).astype(np.float32)
+        mask=np.clip(mask*(1.55 if prominent else 1.),0,.65).astype(np.float32)
         total=alpha+mask
         rgb=(rgb*alpha[:,:,None]+np.array(color,dtype=np.float32)*mask[:,:,None])/np.maximum(total[:,:,None],1e-6)
         alpha=np.clip(total,0,.65)
@@ -101,6 +102,10 @@ def rgba(t,scene,size=(480,270),envelope=1.0):
             bands=np.maximum(0,np.sin(y*180+t*1.2))**18
             glints=np.maximum(0,np.sin(x*64+t*.6))**12
             add(bands*glints*np.exp(-((y-.73)/.12)**2)*.58,(255,230,145))
+            if prominent:
+                ripple=np.maximum(0,np.cos(y*132+t*2.3+x*2.8))**9
+                gaps=(.5+.5*np.sin(x*52+t*1.5+y*9))**3
+                add(ripple*gaps*np.exp(-((y-.66)/.12)**2)*.42,(228,237,250))
         elif effect=='diya_bloom':
             glow=np.exp(-((x-.13)**2/.018+(y-.72)**2/.07))
             glow+=np.exp(-((x-.87)**2/.018+(y-.72)**2/.07))
@@ -132,6 +137,8 @@ def rgba(t,scene,size=(480,270),envelope=1.0):
 
 def apply(frame,t,scene,local_time,shot_duration):
     envelope=min(1,max(0,local_time/.55),max(0,(shot_duration-local_time)/.55))
+    if scene.get("prominent_long_overlays") and scene.get("opening_overlay"):
+        envelope=.48+.52*envelope
     layer=rgba(t,scene,envelope=envelope)
     rgb=cv2.resize(layer[:,:,:3],(frame.shape[1],frame.shape[0]),interpolation=cv2.INTER_LINEAR)[:,:,::-1]
     alpha=cv2.resize(layer[:,:,3],(frame.shape[1],frame.shape[0]),interpolation=cv2.INTER_LINEAR).astype(np.float32)[:,:,None]/255

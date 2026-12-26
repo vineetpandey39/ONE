@@ -87,7 +87,7 @@ def tracked_camera(frame,bounds,start,end,time,shot,preserve=False, *, fullbleed
     return follow(moved,moved_bounds,fullbleed=fullbleed)
 
 
-def landscape_affine(bounds,width,height,start,end,time,shot, *, max_zoom=None, protected_regions=None):
+def landscape_affine(bounds,width,height,start,end,time,shot, *, max_zoom=None, protected_regions=None, prominent_motion=False):
     """Shared opt-in affine for picture and protected-mask projection."""
     cap=1.22 if max_zoom is None else float(max_zoom)
     if isinstance(max_zoom,bool) or not math.isfinite(cap) or cap<1:
@@ -107,7 +107,12 @@ def landscape_affine(bounds,width,height,start,end,time,shot, *, max_zoom=None, 
     w=width-1;h=height-1
     u=float(np.clip((time-start)/max(.001,end-start),0,1));ease=u*u*(3-2*u)
     # A small continuous motion remains when the reviewed union permits it.
-    zoom=1+(cap-1)*(ease if shot%2==0 else 1-ease)
+    phase=ease if shot%2==0 else 1-ease
+    if prominent_motion:
+        # Start moving immediately, with smooth deceleration at each shot edge.
+        sweep=.74*u+.26*ease
+        phase=.12+.88*(sweep if shot%2==0 else 1-sweep)
+    zoom=1+(cap-1)*phase
     if zoom<=1+1e-12:return (1.0,0.0,0.0)
     tx=w/2*(1-zoom)+min(26.,w*.02)*(zoom-1)*math.sin(u*math.pi)*(1 if shot%3 else -1)
     ty=h/2*(1-zoom)+min(10.,h*.02)*(zoom-1)*math.sin(u*math.pi)
@@ -115,15 +120,21 @@ def landscape_affine(bounds,width,height,start,end,time,shot, *, max_zoom=None, 
     lx=max(w*(1-zoom),-x0*w*zoom);rx=min(0.,w-x1*w*zoom)
     ly=max(h*(1-zoom),-y0*h*zoom);ry=min(0.,h-y1*h*zoom)
     if lx>rx+1e-8 or ly>ry+1e-8:return (1.0,0.0,0.0)
+    if prominent_motion:
+        # Travel across the allowed crop window. Axis clamps retain every reviewed head.
+        x_bias=.18+.64*(u if shot%2==0 else 1-u)
+        y_bias=.32+.36*(u if shot%3==0 else 1-u)
+        tx=lx+(rx-lx)*x_bias
+        ty=ly+(ry-ly)*y_bias
     tx=max(lx,min(rx,tx));ty=max(ly,min(ry,ty))
     return (zoom,tx,ty)
 
 
-def landscape_camera(frame,bounds,start,end,time,shot, *, max_zoom=None, protected_regions=None):
+def landscape_camera(frame,bounds,start,end,time,shot, *, max_zoom=None, protected_regions=None, prominent_motion=False):
     """Optional capped single-affine camera retaining every reviewed source head."""
     if max_zoom is not None or protected_regions is not None:
         height,width=frame.shape[:2]
-        zoom,tx,ty=landscape_affine(bounds,width,height,start,end,time,shot,max_zoom=max_zoom,protected_regions=protected_regions)
+        zoom,tx,ty=landscape_affine(bounds,width,height,start,end,time,shot,max_zoom=max_zoom,protected_regions=protected_regions,prominent_motion=prominent_motion)
         if zoom==1.0 and tx==0.0 and ty==0.0:return frame.copy()
         return cv2.warpAffine(frame,np.float32([[zoom,0,tx],[0,zoom,ty]]),(width,height),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
     if bounds is None:return frame.copy()

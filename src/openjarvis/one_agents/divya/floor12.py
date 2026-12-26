@@ -424,6 +424,9 @@ def _run_local(job):
             cmd=[sys.executable,'-m','openjarvis.one_agents.divya.revision_v2','--root',str(root),'--unbranded']
             if action=='proof':cmd.append('--proof')
             if payload.get('long_only') is True:cmd.append('--long-only')
+            if payload.get('long_motion') is True:
+                if payload.get('long_only') is not True:raise Blocked('Long motion requires a Long-only output')
+                cmd.append('--long-motion')
             if action=='render_review':cmd.append('--review-export')
             if action=='reframe_shorts':cmd.append('--shorts-only')
             if action=='reframe_shorts' and payload.get('short_id') in {'short-01','short-02'}:
@@ -437,7 +440,8 @@ def _run_local(job):
             log=root/'runtime/floor12-render.log';log.parent.mkdir(exist_ok=True)
             with log.open('a',encoding='utf-8') as stream:
                 subprocess.run(cmd,stdout=stream,stderr=stream,check=True)
-            result={'status':'COMPLETE','output':str(root/'edit/unbranded'),'log':str(log)}
+            output='edit/long-motion-v2' if payload.get('long_motion') is True else 'edit/unbranded'
+            result={'status':'COMPLETE','output':str(root/output),'log':str(log)}
         else:
             qa_path=root/'edit/unbranded/qa.json'
             try:
