@@ -290,29 +290,27 @@ class Revision(Motion):
         asset,overlay_scene,overlay_time,overlay_duration=self._scene_overlay_context(asset,idx,t,selection)
         energy=float(self.energy[min(int(t*30),len(self.energy)-1)])
         treatment=self.portrait_scenes[asset].get('motion_treatment') if self.profile else None
-        # Rich portrait layers already protect projected face/crown regions.
-        # Do not add a second, unmasked legacy particle pass underneath them.
-        if (self._portrait_follow_active and self.profile
-                and self.mission.get('devotional_overlay_policy')=='scene-rich-v1'):
+        # Curated layers already mask approved face/crown regions in both formats.
+        # Keep the legacy unmasked treatment for older, non-curated landscapes only.
+        if (self.profile and self.mission.get('devotional_overlay_policy')=='scene-rich-v1'
+                and (self._portrait_follow_active or self.portrait_scenes[asset].get('overlay_layers'))):
             treatment='protected_scene_layers_only'
-        # Ornaments, petals and restrained light streaks occupy image edges, not the sacred face.
-        overlay=np.zeros_like(frame)
         gold=(100,183,229)
-        for cx,cy in [(175,310),(1745,310)]:
-            r=115+3*energy
-            cv2.ellipse(overlay,(cx,cy),(int(r),int(r)),t*2,0,360,gold,1,cv2.LINE_AA)
-            for j in range(8):
-                ang=j*math.pi/4+t*.025;px=int(cx+55*math.cos(ang));py=int(cy+55*math.sin(ang))
-                cv2.ellipse(overlay,(px,py),(17,55),ang*180/math.pi+90,0,360,gold,1,cv2.LINE_AA)
-        for j in range(16):
-            x=int((j*149+t*(8+j%4))%2100)-90;y=int((j*113+t*(13+j%5))%1250)-100
-            if abs(x-960)>370 or y<140 or y>900:
-                cv2.ellipse(overlay,(x,y),(5+j%3,14),t*18+j*39,0,360,(150,160,235),-1,cv2.LINE_AA)
-        for j in range(3):
-            xx=int((t*35+j*650)%2400)-250
-            cv2.line(overlay,(xx,0),(xx+200,310),(66,115,150),3,cv2.LINE_AA)
-        # Commissioned scenes do not receive the same decorative overlay on every shot.
         if treatment is None:
+            overlay=np.zeros_like(frame)
+            for cx,cy in [(175,310),(1745,310)]:
+                r=115+3*energy
+                cv2.ellipse(overlay,(cx,cy),(int(r),int(r)),t*2,0,360,gold,1,cv2.LINE_AA)
+                for j in range(8):
+                    ang=j*math.pi/4+t*.025;px=int(cx+55*math.cos(ang));py=int(cy+55*math.sin(ang))
+                    cv2.ellipse(overlay,(px,py),(17,55),ang*180/math.pi+90,0,360,gold,1,cv2.LINE_AA)
+            for j in range(16):
+                x=int((j*149+t*(8+j%4))%2100)-90;y=int((j*113+t*(13+j%5))%1250)-100
+                if abs(x-960)>370 or y<140 or y>900:
+                    cv2.ellipse(overlay,(x,y),(5+j%3,14),t*18+j*39,0,360,(150,160,235),-1,cv2.LINE_AA)
+            for j in range(3):
+                xx=int((t*35+j*650)%2400)-250
+                cv2.line(overlay,(xx,0),(xx+200,310),(66,115,150),3,cv2.LINE_AA)
             frame=cv2.addWeighted(frame,1,overlay,.32,0)
         elif treatment=='petals':
             petals=np.zeros_like(frame)

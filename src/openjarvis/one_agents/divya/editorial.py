@@ -51,6 +51,36 @@ def shot_plan(scenes,beats,duration):
         return shots
     return [{'start':a,'end':b,'image':scenes[i%len(scenes)]['image']} for i,(a,b) in enumerate(zip(bounds,bounds[1:]))]
 
+def lyric_bound_shot_plan(root, scenes, cues, duration):
+    direction = read(root/'reviews/long-lyric-shot-direction.json')
+    if direction.get('cue_sha256') != digest(root/'lyrics-cues.json'):
+        raise Blocked('Long-form lyric storyboard timing changed')
+    approved = {scene['id']: scene for scene in scenes}
+    rows = []
+    used = set()
+    for cut in direction['shots']:
+        scene = approved[cut['scene_id']]
+        if cut['source_sha256'] != digest(artifact(root, scene['image'])):
+            raise Blocked('Long-form lyric storyboard source changed')
+        cue = cut['cue_index']
+        if cue == 0 and not rows:
+            start = 0.
+        elif type(cue) is int and cue in scene.get('source_line_indices', []):
+            start = float(cues[cue]['start'])
+        else:
+            raise Blocked('Selected image does not support the attached lyric occurrence')
+        if rows and start <= rows[-1]['start']:
+            raise Blocked('Long-form lyric storyboard must follow measured song order')
+        rows.append({'start':start, 'image':scene['image'], 'source_line_index':cue,
+                     'motion_treatment':scene['motion_treatment']})
+        used.add(scene['id'])
+    if used != set(approved):
+        raise Blocked('Long-form lyric storyboard must use every approved source')
+    for index, shot in enumerate(rows):
+        shot['end'] = rows[index+1]['start'] if index+1<len(rows) else duration
+    return rows
+
+
 def _short_plan_for_role(root,long_only=False):
     if long_only:return {'shorts':[],'files':[]}
     from .shorts_policy import plan
@@ -102,7 +132,9 @@ def prepare(root, draft=False, long_only=False):
     import math
     minimum=max(6,math.floor(duration/20)) if duration>=300 else 6
     if len(set(images))<minimum:raise Blocked(f'{minimum} distinct image hashes required, not duplicate files')
-    profile={'duration':duration,'review_status':'DRAFT_UNREVIEWED' if draft else 'REVIEWED','title':m['display_title'],'shots':shot_plan(m['scenes'],beatmap['beats'],duration),
+    direction=root/'reviews/long-lyric-shot-direction.json'
+    shots=lyric_bound_shot_plan(root,m['scenes'],cs,duration) if direction.exists() else shot_plan(m['scenes'],beatmap['beats'],duration)
+    profile={'duration':duration,'review_status':'DRAFT_UNREVIEWED' if draft else 'REVIEWED','title':m['display_title'],'shots':shots,
              'audio_sha256':digest(audio),'image_sha256':images,
              'camera_modes':[s.get('camera_mode','motion') for s in m['scenes']],'output_role':'long_only' if long_only else 'all'}
     write(root/'edit/v2/editorial-profile.json',profile)
