@@ -26,6 +26,8 @@ FULL = ('codex', 'claude')
 # About 35 repairs a day each: a Claude run counts roughly 100k tokens, a Codex run 44k (measured 2026-12-25).
 DEFAULTS = {'mode': 'off', 'daily_token_cap': {'codex': 1_500_000, 'claude': 3_500_000}, 'reserve_percent': 90}
 UNKNOWN_OUTAGE_SECONDS = 1800
+# Limits are sometimes lifted before the stated date (Codex, 2026-12-26: a day early), so try again this often.
+PROBE_SECONDS = 3 * 3600
 PROVIDER_WAIT_SECONDS = 2 * 3600
 LOCAL = 'Local check: '
 SCHEMA = '''
@@ -276,7 +278,8 @@ def reset_time(text: str, now: float | None = None) -> float | None:
 
 
 def mark_down(governor, provider: str, message: str) -> float:
-    until = reset_time(message) or time.time() + UNKNOWN_OUTAGE_SECONDS
+    now = time.time()
+    until = min(reset_time(message) or now + UNKNOWN_OUTAGE_SECONDS, now + PROBE_SECONDS)
     lines = [s.strip() for s in (message or '').splitlines() if 'limit' in s.lower()]
     with governor.store() as db:
         db.executescript(SCHEMA)
