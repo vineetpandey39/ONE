@@ -111,6 +111,9 @@ class ReelAdapter:
             if response.get('status_code')=='PUBLISHED':
                 state['phase']='published';persist(state)
                 return {'status':'PUBLISHED','checkpoint':state}
+            if state.get('phase') in {'processing', 'upload_sent'} and response.get('status_code') == 'FINISHED':
+                state['phase'] = 'processing'; persist(state)
+                return {'status':'RETRY','delay':20,'checkpoint':state}
             if state.get('phase')=='processing':
                 return {'status':'RETRY','delay':20,'checkpoint':state}
         return {'status':'UNKNOWN','checkpoint':state,'reason':'Publication not authoritatively reconciled; no write replayed'}
@@ -129,10 +132,25 @@ class ReelAdapter:
                     raise PublishBlocked('Unexpected Meta upload host')
                 save(phase='upload_pending',remote_id=remote,upload_url=url)
             else:
-                url=item['public_video_url']
-                response=self._call('POST',account+'/media',data={'media_type':'REELS',
-                    'video_url':url,'caption':item['caption'],'share_to_feed':True})
-                save(phase='processing',remote_id=str(response['id']))
+                data = {'media_type':'REELS','caption':item['caption'],'share_to_feed':True}
+                local_upload = self.binding.get('login') == 'facebook'
+                if local_upload:
+                    data['upload_type'] = 'resumable'
+                else:
+                    data['video_url'] = item['public_video_url']
+                response = self._call('POST', account+'/media', data=data)
+                remote = str(response['id'])
+                if local_upload:
+                    url = response.get('uri') or f'https://rupload.facebook.com/ig-api-upload/{self.version}/{remote}'
+                    parsed = urlparse(url)
+                    if (parsed.scheme != 'https' or parsed.netloc != 'rupload.facebook.com'
+                            or not parsed.path.startswith('/ig-api-upload/')
+                            or parsed.path.rstrip('/').split('/')[-1] != remote
+                            or parsed.query or parsed.fragment):
+                        raise PublishBlocked('Unexpected Instagram resumable upload URI')
+                    save(phase='upload_pending', remote_id=remote, upload_url=url)
+                else:
+                    save(phase='processing', remote_id=remote)
             return {'status':'RETRY','checkpoint':state,'delay':10}
         if phase=='create_sent':
             # A lost creation response has no remote id to reconcile safely.
@@ -169,6 +187,17 @@ class ReelAdapter:
             return {'status':'RETRY','checkpoint':state,'delay':15}
         response=self._call('GET',remote,params={'fields':'status_code,status'})
         code=response.get('status_code')
+        if phase == 'upload_pending':
+            if code in {'ERROR', 'EXPIRED'}:
+                raise PublishBlocked('Instagram container is ' + code)
+            if code != 'FINISHED':
+                save(phase='upload_sent')
+                uploaded = self.graph.request('POST', state['upload_url'], self.account.token,
+                                              upload=item['media'], offset=0)
+                if uploaded.get('success') is not True:
+                    raise UnknownOutcome('Instagram did not confirm the upload')
+            save(phase='processing')
+            return {'status':'RETRY','checkpoint':state,'delay':10}
         if code=='PUBLISHED':
             # Container publication is authoritative even if media_publish's
             # response was lost. Never create a duplicate to obtain a link.

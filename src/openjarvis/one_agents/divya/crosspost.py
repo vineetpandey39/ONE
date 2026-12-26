@@ -100,7 +100,7 @@ def gate(item,binding):
     if (mode!='original_crossplatform' or rights.get('verified') is not True
             or rights.get('media_sha256')!=item['media_sha256'] or not rights.get('evidence')):
         return 'BLOCKED_RIGHTS','Verified cross-platform audio rights required'
-    if platform=='instagram' and (not public_https(item.get('public_video_url',''))
+    if platform=='instagram' and binding.get('login')!='facebook' and (not public_https(item.get('public_video_url',''))
             or item.get('public_video_url_sha256')!=item['media_sha256']):
         return 'BLOCKED_MEDIA_HOST','Instagram API requires a hash-bound publicly accessible HTTPS video URL'
     return 'READY',''
@@ -152,7 +152,11 @@ def prepare(home,manifest_path,platforms=PLATFORMS):
     media=bound_path(root,m['media'])
     if not media.is_file() or media.suffix.lower()!='.mp4':raise PublishBlocked('Approved local MP4 required')
     sha=digest(media);clean=read(bound_path(root,m['clean_master_receipt']));approval=m.get('approval') or {}
-    if (clean.get('media_sha256')!=sha or clean.get('contains_youtube_subscribe') is not False
+    retain_cta = (clean.get('contains_youtube_subscribe') is True
+                  and approval.get('retain_existing_cta') is True
+                  and approval.get('media_sha256') == sha
+                  and (m.get('rights') or {}).get('mode') == 'original_crossplatform')
+    if (clean.get('media_sha256')!=sha or (clean.get('contains_youtube_subscribe') is not False and not retain_cta)
             or clean.get('contains_youtube_library_audio') is not False
             or clean.get('platform_watermark_free') is not True):
         raise PublishBlocked('Need a clean hash-bound Meta master without YouTube CTA, captured song or platform watermark')
