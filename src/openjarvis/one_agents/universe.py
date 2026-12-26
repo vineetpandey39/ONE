@@ -170,11 +170,11 @@ def keep_after(key: str, **more) -> dict:
         return now[key]
 
 
-def claim_after(key: str) -> dict | None:
+def claim_after(key: str, mission: str | None = None) -> dict | None:
     """Only one process may send, and a send that died is never repeated blindly."""
     with _locked():
         now = _after(); entry = now[key]
-        if entry["state"] != "due":
+        if entry["state"] != "due" or entry.get("flight") != mission:
             return None
         entry.update(state="sending", since=int(time.time())); _save_after(now)
         return dict(entry)

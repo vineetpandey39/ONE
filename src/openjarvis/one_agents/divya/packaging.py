@@ -510,4 +510,32 @@ def assemble(root):
     write(p,{'brand':'shloka_by_shloka','channel_id':channel_id,
         'outputs':files,'status':'AWAITING_REVIEW','privacy':'private','pronunciation_review':pronunciation_review,
         'visual_review':visual_review,'published':False,'additional_music_credits':0})
+    if not (root/'publishing/platform-seo.json').exists():
+        draft_platform_seo(root, p, mission)
     return {'status':'AWAITING_REVIEW','files':[str(p)]}
+
+
+def draft_platform_seo(root, package, mission):
+    """Use the reviewed channel copy to make platform-native, episode-bound captions."""
+    from openjarvis.one_agents import universe
+
+    source = root/'publishing/seo.json'
+    seo = read(source)
+    shorts = []
+    for item in seo['shorts']:
+        title = re.sub(r'\s*#Shorts\b', '', item['title'], flags=re.I).strip()
+        lines = [line.strip() for line in item['description'].splitlines() if line.strip()]
+        body = [line for line in lines if not any(word in line.casefold() for word in ('subscribe', 'http://', 'https://', 'full song', 'पूरा गीत')) and not line.startswith('#')]
+        tags = [tag for tag in universe.TAG.findall(item['description']) if tag.casefold() not in ('#shorts', '#ytshorts')]
+        rows = {'id': item['id']}
+        for platform, lead, tag_limit in (('facebook', body[:2], 3), ('instagram', [title, *body[1:2]], 5)):
+            caption = '\n\n'.join([*lead, ' '.join(dict.fromkeys(tags[:tag_limit]))]).strip()
+            rows[platform] = {'title': title, 'caption': universe.fit(platform, caption, title)[0]}
+        shorts.append(rows)
+    hook = mission.get('display_title') or mission['title'].split('|', 1)[0].strip()
+    opening = seo['description'].split('\n\n', 1)[0]
+    write(root/'publishing/platform-seo.json', {
+        'mission_id': mission['mission_id'], 'package_sha256': digest(package),
+        'youtube': {'seo_path': 'publishing/seo.json', 'seo_sha256': digest(source)},
+        'long_facebook': {'hook': hook, 'caption': f'{opening}\n\n{{youtube_url}}\n\nMade with the help of AI.'},
+        'shorts': shorts, 'music_library_route': 'phone', 'original_music_route': 'api'})

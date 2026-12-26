@@ -4,6 +4,7 @@ Official API contracts reviewed 2026-12-05. No global/ImagineIndia token fallbac
 Every write phase is journaled by the outbox before the network request.
 """
 from pathlib import Path
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 from openjarvis.core import social_accounts
 
@@ -91,6 +92,19 @@ class ReelAdapter:
     def _call(self,method,path,**kwargs):
         return self.graph.request(method,self.base+'/'+path,self.account.token,**kwargs)
 
+    def instagram_link(self, item, state):
+        if state.get('media_id'):
+            return self._call('GET', state['media_id'], params={'fields':'id,permalink'})
+        if not state.get('created_at') or not item.get('caption'):
+            return {}
+        recent = self._call('GET', self.account.account_id+'/media',
+                            params={'fields':'id,caption,media_product_type,permalink,timestamp','limit':30})
+        expected = datetime.fromisoformat(state['created_at'])
+        hits = [row for row in recent.get('data', []) if row.get('caption') == item['caption']
+                and row.get('media_product_type') == 'REELS' and row.get('timestamp')
+                and datetime.fromisoformat(row['timestamp']) >= expected]
+        return hits[0] if len(hits) == 1 else {}
+
     def reconcile(self,item,checkpoint,persist):
         """Read only. Never resend publish while investigating a lost response."""
         state=dict(checkpoint);remote=state.get('remote_id')
@@ -109,6 +123,11 @@ class ReelAdapter:
         else:
             response=self._call('GET',remote,params={'fields':'status_code,status'})
             if response.get('status_code')=='PUBLISHED':
+                details = self.instagram_link(item, state)
+                if item.get('universe_flight') and not details.get('permalink'):
+                    return {'status':'UNKNOWN','checkpoint':state,'reason':'Published container is waiting for an exact Reel link'}
+                if details.get('permalink'):
+                    state.update(media_id=details.get('id'),permalink=details['permalink'])
                 state['phase']='published';persist(state)
                 return {'status':'PUBLISHED','checkpoint':state}
             if state.get('phase') in {'processing', 'upload_sent'} and response.get('status_code') == 'FINISHED':
@@ -148,9 +167,9 @@ class ReelAdapter:
                             or parsed.path.rstrip('/').split('/')[-1] != remote
                             or parsed.query or parsed.fragment):
                         raise PublishBlocked('Unexpected Instagram resumable upload URI')
-                    save(phase='upload_pending', remote_id=remote, upload_url=url)
+                    save(phase='upload_pending', remote_id=remote, upload_url=url, created_at=datetime.now(timezone.utc).isoformat(timespec='seconds'))
                 else:
-                    save(phase='processing', remote_id=remote)
+                    save(phase='processing', remote_id=remote, created_at=datetime.now(timezone.utc).isoformat(timespec='seconds'))
             return {'status':'RETRY','checkpoint':state,'delay':10}
         if phase=='create_sent':
             # A lost creation response has no remote id to reconcile safely.
@@ -165,11 +184,11 @@ class ReelAdapter:
                 return {'status':'PUBLISHED','checkpoint':state}
             if phase in {'publish_sent','published','publish_confirm_pending'}:
                 return {'status':'UNKNOWN','checkpoint':state,'reason':'Awaiting authoritative publish reconciliation'}
-            uploading=status.get('uploading_phase',{});processing=status.get('processing_phase',{})
+            uploading=status.get('uploading_phase',{})
             if status.get('video_status') in {'error','expired','upload_failed'}:
                 raise PublishBlocked('Facebook reported a failed upload/processing phase')
             if phase in {'upload_pending','upload_sent'} and uploading.get('status') not in {'complete','completed'}:
-                offset=int(uploading.get('bytes_transfered',0));size=Path(item['media']).stat().st_size
+                offset=int(uploading.get('bytes_transferred',uploading.get('bytes_transfered',0)));size=Path(item['media']).stat().st_size
                 if not 0<=offset<=size:raise PublishBlocked('Invalid Facebook upload offset')
                 if offset<size:
                     save(phase='upload_sent',offset=offset)
@@ -177,7 +196,8 @@ class ReelAdapter:
                                        upload=item['media'],offset=offset)
                 save(phase='processing')
                 return {'status':'RETRY','checkpoint':state,'delay':15}
-            if processing.get('status') not in {'complete','completed'} and status.get('video_status')!='ready':
+            # Meta starts encoding only after finish. A completed upload is enough to submit it.
+            if uploading.get('status') not in {'complete','completed'} and status.get('video_status')!='ready':
                 return {'status':'RETRY','checkpoint':state,'delay':20}
             save(phase='publish_sent')
             response=self._call('POST',account+'/video_reels',data={'upload_phase':'finish',
@@ -201,10 +221,13 @@ class ReelAdapter:
         if code=='PUBLISHED':
             # Container publication is authoritative even if media_publish's
             # response was lost. Never create a duplicate to obtain a link.
-            save(phase='published')
-            if state.get('media_id'):
-                details=self._call('GET',state['media_id'],params={'fields':'id,permalink'})
-                save(permalink=details.get('permalink'))
+            details = self.instagram_link(item, state)
+            if item.get('universe_flight') and not details.get('permalink'):
+                return {'status':'UNKNOWN','checkpoint':state,'reason':'Published container is waiting for an exact Reel link'}
+            if details.get('permalink'):
+                save(phase='published',media_id=details.get('id'),permalink=details['permalink'])
+            else:
+                save(phase='published')
             return {'status':'PUBLISHED','checkpoint':state}
         if phase in {'publish_sent','publish_confirm_pending','published'}:
             return {'status':'UNKNOWN','checkpoint':state,'reason':'Instagram publish outcome not yet reconciled'}

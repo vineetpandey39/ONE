@@ -355,8 +355,8 @@ def waiting_for(entry: dict, now: float) -> str | None:
     return None
 
 
-def post(key: str) -> dict:
-    entry = universe.claim_after(key)
+def post(key: str, mission: str | None = None) -> dict:
+    entry = universe.claim_after(key, mission)
     if entry is None:
         return {"key": key, "state": "busy"}
     profile, platform = entry["profile"], entry["platform"]
@@ -407,7 +407,7 @@ def recheck(entry: dict) -> dict:
 def run(send_now: bool = False) -> list[dict]:
     out = []
     for entry in universe.after_youtube():
-        if entry["state"] in ("posted", "failed", "sending"):
+        if entry.get("flight") or entry["state"] in ("posted", "failed", "sending"):
             out.append(entry)
         elif entry["state"] == "unknown":
             out.append(recheck(entry) if send_now else entry)

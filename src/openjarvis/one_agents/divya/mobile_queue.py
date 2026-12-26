@@ -63,7 +63,7 @@ def key(platform, source, sha):
     return hashlib.sha256(json.dumps([BRAND,platform,source,sha]).encode()).hexdigest()[:32]
 
 
-def ingest(home, path):
+def ingest(home, path, platforms=PLATFORMS):
     p=policy(home); path=Path(path).resolve(); root=path.parent.parent; m=read(path)
     if m.get('brand')!=BRAND or m.get('channel_id')!=CHANNEL:
         raise GateError('Wrong source channel')
@@ -88,7 +88,7 @@ def ingest(home, path):
     elif rights.get('mode')!='platform_native' or rights.get('youtube_audio_removed') is not True:
         raise GateError('Native route needs a silent clean master or licensed embedded original audio')
     rows=[]
-    for platform in PLATFORMS:
+    for platform in platforms:
         binding=p['accounts'][platform]; meta=m['platform_metadata'][platform]
         if platform not in approval.get('platforms',[]) or approval.get('target_ids',{}).get(platform)!=binding['account_id']:
             raise GateError('Exact platform target approval required')
@@ -101,7 +101,8 @@ def ingest(home, path):
         plan=m.get('mobile_plans',{}).get(platform)
         payload={'root':str(root),'manifest':str(path),'media':str(media),
                  'platform':platform,'source':m['source_video_id'],'media_sha256':sha,
-                 'account':binding,'caption':meta['caption'],'plan':plan,'audio_mode':rights.get('mode')}
+                 'account':binding,'caption':meta['caption'],'plan':plan,'audio_mode':rights.get('mode'),
+                 'universe_flight':m.get('universe_flight')}
         state='BLOCKED_HUMAN' if p.get('holds',{}).get(platform) else ('READY' if plan else 'BLOCKED_PLAN')
         with database(home) as db:
             old=db.execute('SELECT state,checkpoint FROM deliveries WHERE id=?',(ident,)).fetchone()
@@ -154,7 +155,7 @@ def verify_plan(payload, plan):
         raise GateError('Exactly one journalled publish operation required')
 
 
-def worker(home, *, publish_authorized=False, adapter_factory=None):
+def worker(home, *, publish_authorized=False, adapter_factory=None, target_id=None):
     p=policy(home)
     if not p.get('enabled') or not publish_authorized:
         return {'status':'PAUSED','published':False}
@@ -169,7 +170,10 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
         if lease and lease['until_time']>now:return {'status':'QUEUED_PHONE_BUSY','published':False}
         # Only platforms the owner left switched on in ONE UNIVERSE; the others wait here untouched.
         choices=universe.connections()[BRAND]; on=[q for q in PLATFORMS if choices[q]['on']]
-        row=db.execute(f"SELECT * FROM deliveries WHERE state IN ('READY','RETRY') AND next_attempt<=? AND platform IN ({','.join('?'*len(on))}) ORDER BY updated LIMIT 1",(now,*on)).fetchone()
+        row=db.execute(f"""SELECT * FROM deliveries WHERE state IN ('READY','RETRY') AND next_attempt<=?
+             AND platform IN ({','.join('?'*len(on))}) AND (? IS NULL OR id=?)
+             AND (? IS NOT NULL OR json_extract(payload,'$.universe_flight') IS NULL)
+             ORDER BY updated LIMIT 1""",(now,*on,target_id,target_id,target_id)).fetchone()
         if not row:return {'status':'IDLE','published':False}
         db.execute('INSERT OR REPLACE INTO lease VALUES(?,?,?)',(p['phone_serial'],owner,now+1800))
         db.execute("UPDATE deliveries SET state='RUNNING',attempts=attempts+1,updated=? WHERE id=?",(now,row['id']))
@@ -212,8 +216,9 @@ def worker(home, *, publish_authorized=False, adapter_factory=None):
             if not cp.get('permalink') or not cp.get('published_identity_verified'):
                 raise GateError('Published owner and permalink read-back required')
         checkpoint(home,row['id'],'PUBLISHED_UI_VERIFIED',cp)
-        try:universe.begin(BRAND,item['platform'],item.get('title') or item.get('caption') or 'Shloka Reel','Reel, by phone').landed('Read back in the phone app.',cp['permalink'])
-        except universe.SwitchedOff:pass  # switched off while the phone was already posting
+        if not item.get('universe_flight'):
+            try:universe.begin(BRAND,item['platform'],item.get('title') or item.get('caption') or 'Shloka Reel','Reel, by phone').landed('Read back in the phone app.',cp['permalink'])
+            except universe.SwitchedOff:pass  # switched off while the phone was already posting
         return {'id':row['id'],'platform':item['platform'],'status':'PUBLISHED_UI_VERIFIED','published':True,'permalink':cp['permalink'],'verification':'native_app_ui_not_graph'}
     except Exception as exc:
         uncertain=bool(cp.get('publish_sent') or cp.get('operation_pending') in {'tap','drag','text','share_media','publish'})

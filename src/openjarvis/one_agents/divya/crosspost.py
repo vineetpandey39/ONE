@@ -141,7 +141,8 @@ def prepare_api(home,path):
 
 def api_due(home):
     with connection(home) as db:
-        return bool(db.execute("SELECT 1 FROM outbox WHERE status IN ('READY','RETRY') AND next_attempt<=? LIMIT 1",(time.time(),)).fetchone())
+        return bool(db.execute("""SELECT 1 FROM outbox WHERE status IN ('READY','RETRY') AND next_attempt<=?
+             AND json_extract(payload,'$.universe_flight') IS NULL LIMIT 1""",(time.time(),)).fetchone())
 
 
 def prepare(home,manifest_path,platforms=PLATFORMS):
@@ -178,7 +179,8 @@ def prepare(home,manifest_path,platforms=PLATFORMS):
         item={'platform':platform,'source_video_id':m['source_video_id'],'media':str(media),'media_sha256':sha,
               'permission_id':approval['permission_id'],'approval':approval,'rights':m.get('rights') or {},
               'title':meta['title'],'caption':meta['caption'],'public_video_url':m.get('public_video_url',''),
-              'public_video_url_sha256':m.get('public_video_url_sha256',''),'mission_root':str(root)}
+              'public_video_url_sha256':m.get('public_video_url_sha256',''),'mission_root':str(root),
+              'universe_flight':m.get('universe_flight')}
         item['provenance']={'ares_source_seo':{'path':str(seo_path),'sha256':digest(seo_path)},
             'alankaar_clean_master':{'path':str(bound_path(root,m['clean_master_receipt'])),'sha256':sha},
             'meta_caption_review':'media-specific crosspost approval; no separate agent job claimed'}
@@ -217,14 +219,17 @@ def status(home):
             'outbox':[dict(row) for row in rows]}
 
 
-def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAdapter,now=None,reconcile_id=None):
+def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAdapter,now=None,reconcile_id=None,target_id=None):
     config=initialize(home);now=time.time() if now is None else now
     if not publish_authorized and not reconcile_id:return {'status':'DRY_RUN','published':False}
     with connection(home) as db:
         db.execute('BEGIN IMMEDIATE')
         db.execute("UPDATE outbox SET status='UNKNOWN',lease_until=0,error='Worker lease expired; reconcile before retry' WHERE status='LEASED' AND lease_until<?",(now,))
         if reconcile_id:row=db.execute('SELECT * FROM outbox WHERE id=?',(reconcile_id,)).fetchone()
-        else:row=db.execute("SELECT * FROM outbox WHERE status IN ('READY','RETRY') AND next_attempt<=? AND (? IS NULL OR platform=?) ORDER BY created LIMIT 1",(now,platform,platform)).fetchone()
+        else:row=db.execute("""SELECT * FROM outbox WHERE status IN ('READY','RETRY') AND next_attempt<=?
+             AND (? IS NULL OR platform=?) AND (? IS NULL OR id=?)
+             AND (? IS NOT NULL OR json_extract(payload,'$.universe_flight') IS NULL)
+             ORDER BY created LIMIT 1""",(now,platform,platform,target_id,target_id,target_id)).fetchone()
         if not row:return {'status':'IDLE','published':False}
         row=dict(row)
         if row['status']=='PUBLISHED':return {'id':row['id'],'status':'PUBLISHED','published':True}
@@ -258,7 +263,7 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
     with connection(home) as db:
         db.execute('UPDATE outbox SET status=?,error=?,next_attempt=?,lease_until=0,updated=? WHERE id=?',
              (outcome['status'],outcome.get('reason',''),next_at,time.time(),row['id']))
-    if outcome['status']=='PUBLISHED':
+    if outcome['status']=='PUBLISHED' and not item.get('universe_flight'):
         try:universe.begin(BRAND,row['platform'],item['title'],'Reel').landed(permalink=(outcome.get('checkpoint') or {}).get('permalink'))
         except universe.SwitchedOff:pass  # switched off while Meta was already publishing
     return {'id':row['id'],'platform':row['platform'],'status':outcome['status'],'published':outcome['status']=='PUBLISHED'}
