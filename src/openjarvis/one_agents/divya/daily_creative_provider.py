@@ -31,6 +31,15 @@ def _history(root):
         if len(rows)==5:break
     return rows
 
+def lyric_index_map(mission):
+    line_sections={};section_roles={};cursor=0
+    for i,section in enumerate(mission['lyric_sections']):
+        label=section['label'].casefold()
+        section_roles[i]='mukhda' if any(x in label for x in ('मुखड़ा','मुखड़ा','mukhda','chorus')) else 'antara' if any(x in label for x in ('अंतरा','antara','verse')) else 'closing'
+        for j in range(cursor,cursor+len(section['lines'])):line_sections[j]=i
+        cursor+=len(section['lines'])
+    return line_sections,section_roles
+
 def validate_package(value,mission):
     if value.get('deity')!=mission['deity']:raise DraftStopped('Creative deity mismatch')
     if value.get('source_lyrics_sha256')!=fingerprint(mission['lyrics']):raise DraftStopped('Creative lyric source mismatch')
@@ -38,12 +47,8 @@ def validate_package(value,mission):
     if not isinstance(value.get('visual_consistency_bible'),str) or len(value['visual_consistency_bible'])<80:raise DraftStopped('Identity and native-frame direction required')
     scenes=value.get('scenes')
     if not isinstance(scenes,list) or len(scenes)!=24:raise DraftStopped('Exactly24 native scene briefs required')
-    coverage=set();line_sections={};section_roles={};cursor=0
-    for i,section in enumerate(mission['lyric_sections']):
-        label=section['label'].casefold()
-        section_roles[i]='mukhda' if any(x in label for x in ('मुखड़ा','मुखड़ा','mukhda','chorus')) else 'antara' if any(x in label for x in ('अंतरा','antara','verse')) else 'closing'
-        for j in range(cursor,cursor+len(section['lines'])):line_sections[j]=i
-        cursor+=len(section['lines'])
+    coverage=set()
+    line_sections,section_roles=lyric_index_map(mission)
     for n,s in enumerate(scenes,1):
         if s.get('id')!=f'scene-{n:02d}' or s.get('image')!=f'images-daily-v1/scene-{n:02d}.png':raise DraftStopped('Ordered owned native PNG targets required')
         for key in ('prompt','pose','camera','setting','story_action'):
@@ -77,6 +82,30 @@ def repair_structured_bible(record, mission):
     """Losslessly render a provider's labeled textual directions as one string."""
     value = record['response']
     bible = value.get('visual_consistency_bible')
+    if mission.get('composition_type') == 'original_bhajan_with_traditional_quotes':
+        if not isinstance(bible, dict) or not bible:
+            raise DraftStopped('Expected a structured visual consistency bible')
+        line_sections, section_roles = lyric_index_map(mission)
+        scenes = []
+        for scene in value['scenes']:
+            indices = scene.get('source_line_indices')
+            if not isinstance(indices, list) or not indices or any(
+                type(i) is not int or i not in line_sections for i in indices
+            ):
+                raise DraftStopped('Scene needs actual authored-line indices')
+            section_ids = sorted({line_sections[i] for i in indices})
+            scenes.append({
+                **scene,
+                'lyric_section_ids': section_ids,
+                'lyric_roles': sorted({section_roles[i] for i in section_ids}),
+            })
+        revised = {
+            **value,
+            'visual_consistency_bible': json.dumps(bible, ensure_ascii=False),
+            'scenes': scenes,
+        }
+        validate_package(revised, mission)
+        return revised
     if not isinstance(bible, dict) or not bible or not all(
         isinstance(key, str) and key.strip() and isinstance(direction, str) and direction.strip()
         for key, direction in bible.items()
