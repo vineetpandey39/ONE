@@ -34,6 +34,23 @@ def marker_markup(text,indices,*,role="long"):
     spans=' '.join('<span class="word '+('active' if i in indices else '')+'">'+escape(w)+'</span>' for i,w in enumerate(text.split()))
     return ('<html lang="hi"><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;background:transparent}#tile{width:1440px;height:180px;display:flex;gap:8px;align-items:center;justify-content:center;font:900 99px/1.4 "Nirmala UI";color:#fff6db;white-space:nowrap;BASE_GLYPH_CSS}.word{display:inline-block;padding:0 9px;border-radius:12px}.active{background:#f7ce64;color:#08121f;ACTIVE_GLYPH_CSSbox-shadow:0 0 0 2px #ffe4a599}</style><div id="tile">'+spans+'</div></html>').replace('font:900 99px','font:900 99px' if role=='short' else 'font:800 88px').replace('color:#08121f','color:#08121f' if role=='short' else 'color:#14233b').replace('BASE_GLYPH_CSS',BASE_GLYPH_CSS if role=='short' else 'text-shadow:0 3px 5px #071627,0 0 3px #071627;').replace('ACTIVE_GLYPH_CSS',ACTIVE_GLYPH_CSS if role=='short' else 'text-shadow:none;')
 
+
+def fit_marker_line(tile):
+    # Fit the authored line before rasterizing any active-word variant.
+    return tile.evaluate('''tile => {
+        const base = parseFloat(getComputedStyle(tile).fontSize);
+        const inner = tile.getBoundingClientRect();
+        const fits = () => [...tile.children].every(word => {
+            const bounds = word.getBoundingClientRect();
+            return bounds.left >= inner.left + 12 && bounds.right <= inner.right - 12;
+        });
+        for (let size = base; size >= 56; size -= 2) {
+            tile.style.fontSize = size + 'px';
+            if (fits()) return true;
+        }
+        return false;
+    }''')
+
 def activate_prepared(root):
     """Enable the real consumer only after every existing measured tile is fresh."""
     from pathlib import Path
@@ -81,7 +98,8 @@ def prepare(root,payload=None):
             entry={'key':key}
             for role,suffix in (('long',''),('short','-short')):
                 p.set_content(marker_markup(text,indices,role=role));p.evaluate('document.fonts.ready')
-                if p.locator('#tile').evaluate('(e)=>e.scrollWidth>e.clientWidth'):raise Blocked('Gold marker line overflows; use measured phrase layout')
+                tile=p.locator('#tile')
+                if not fit_marker_line(tile):raise Blocked('Gold marker line cannot fit at the minimum readable size')
                 path=root/f'edit/v2/word-marker-atlas/{number:03}{suffix}.png';path.parent.mkdir(parents=True,exist_ok=True)
                 p.locator('#tile').screenshot(path=str(path),omit_background=True)
                 entry.update({'file' if role=='long' else 'short_file':str(path.relative_to(root)), 'sha256' if role=='long' else 'short_sha256':digest(path)})
