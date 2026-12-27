@@ -292,7 +292,8 @@ def resume_vista_delivery(job_id: str, checkpoint_revision: str) -> dict:
     previous = runtime.get_job(job_id)
     if (not previous or previous["agent_id"] != "echo" or previous["mode"] != "execute"
             or previous["status"] != "failed"
-            or "youtube_studio_thumbnail.py" not in previous["error"]):
+            or not ("youtube_studio_thumbnail.py" in previous["error"]
+                    or previous["error"].startswith("Locator.screenshot: Timeout"))):
         raise ValueError("Expected a failed ECHO Studio thumbnail attempt")
     day = datetime.now(IST).date()
     if not is_current_ist_job(previous):
