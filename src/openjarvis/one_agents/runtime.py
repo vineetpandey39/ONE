@@ -13021,6 +13021,14 @@ def _run_oculus(job: dict[str, Any]) -> dict[str, Any]:
         visuals_receipt=visuals_receipt,
         integrity=integrity,
     )
+    if payload.get("hold_for_director_rebind") is True:
+        # A scoped proof repair must bind the new recording hash into its
+        # frozen director before any automatic render can consume it.
+        stages.clear_stage("oculus")
+        return {"agent": "OCULUS", "stage": "capture", "production_complete": False,
+                "status": "awaiting_director_rebind", "captures": captures,
+                "integrity": integrity, "oculus_receipt": str(capture_receipt),
+                "handed_to": None}
     stages.set_stage("oculus", stages.CARRYING_TO_HEAD,
                      "Returning the sealed capture checkpoint to YATRA render")
     _require_active_job(job, "hand verified captures to YATRA render")
