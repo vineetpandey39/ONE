@@ -324,11 +324,12 @@ def send_instagram_reel(account, entry, trip, sending) -> str:
             sending()
         trip.step(name)
     caption = reel_text(entry, trip)
+    graph_base = social_accounts.account_graph_base(entry["profile"], "instagram")
     with tempfile.TemporaryDirectory(prefix="after-youtube-") as folder:
         shutil.copy2(entry["path"], Path(folder) / "reel.mp4")
         with tunnel.public_https(Path(folder), Path(cloudflared)) as base:
             got = media.publish_reel(account_id=account.account_id, token=account.token, video_url=f"{base}/reel.mp4", caption=caption, settle_seconds=40.0,
-                                     graph_base=social_accounts.PLATFORMS["instagram"]["graph_base"], on_step=step)
+                                     graph_base=graph_base, on_step=step)
     if not got.get("verified"):
         raise Lost("Instagram did not confirm the reel")
     return got["permalink"]
@@ -397,7 +398,8 @@ def recheck(entry: dict) -> dict:
                 link = link if link.startswith("http") else "https://www.facebook.com" + link
         else:
             first = words(entry)[:60]
-            got = answer(http().get(f"{social_accounts.PLATFORMS['instagram']['graph_base']}/{account.account_id}/media", headers={"Authorization": "Bearer " + account.token}, params={"fields": "caption,permalink", "limit": 25}, timeout=30))
+            graph_base = social_accounts.account_graph_base(entry["profile"], "instagram")
+            got = answer(http().get(f"{graph_base}/{account.account_id}/media", headers={"Authorization": "Bearer " + account.token}, params={"fields": "caption,permalink", "limit": 25}, timeout=30))
             link = next((r.get("permalink") for r in got.get("data", []) if first and first in (r.get("caption") or "")), None)
     except Exception:  # noqa: BLE001
         return entry

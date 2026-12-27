@@ -113,7 +113,8 @@ def account(profile: str, platform: str) -> tuple[str, str, str]:
                 _resolve_lao_secret(os.environ.get("LAO_FACEBOOK_PUBLISH_ASSET", "imagineIndiaFacebookPublishingToken")), GRAPH_FB)
     from openjarvis.core import social_accounts
     got = social_accounts.resolve_for_post(profile.replace("_", "-") if profile == "shloka_by_shloka" else profile, platform)
-    return got.account_id, got.token, social_accounts.PLATFORMS["instagram"]["graph_base"] if platform == "instagram" else GRAPH_FB
+    graph_base = social_accounts.account_graph_base(profile, platform) if platform == "instagram" else GRAPH_FB
+    return got.account_id, got.token, graph_base
 
 
 class Meta:

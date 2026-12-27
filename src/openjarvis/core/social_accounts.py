@@ -96,6 +96,13 @@ def slugify(name: str) -> str:
     return slug
 
 
+def account_graph_base(channel: str, platform: str) -> str:
+    """Return the Graph API host for the channel's configured login type."""
+    if platform == "instagram" and slugify(channel) == "toonly-moonly":
+        return "https://graph.facebook.com/v27.0"
+    return PLATFORMS[platform]["graph_base"]
+
+
 def _section(slug: str, platform: str) -> str:
     if platform not in PLATFORMS:
         raise ValueError(f"Unknown platform '{platform}' (expected one of {list(PLATFORMS)})")
@@ -194,7 +201,9 @@ def configure_account(
 
     expected = clean.get(spec["expected_key"])
     if verify:
-        live, err = _graph_identity(spec["graph_base"], account_id, token, spec["identity_field"])
+        live, err = _graph_identity(
+            account_graph_base(slug, platform), account_id, token, spec["identity_field"]
+        )
         if live is None:
             return False, f"Could not verify {spec['label']} for '{channel}': {err}. Nothing was saved."
         if expected and live.strip().lower() != expected.lower():
@@ -310,7 +319,7 @@ def verify_account(channel: str, platform: str, *, path=None) -> tuple[bool, str
     if acct is None:
         return False, f"{spec['label']} for '{channel}' is not fully configured (missing token or account id)."
     live, err = _graph_identity(
-        spec["graph_base"], acct.account_id, acct.token, spec["identity_field"]
+        account_graph_base(channel, platform), acct.account_id, acct.token, spec["identity_field"]
     )
     if live is None:
         return False, f"Could not verify {spec['label']} for '{acct.channel_name}': {err}"
