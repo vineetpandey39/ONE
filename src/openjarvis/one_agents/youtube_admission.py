@@ -31,8 +31,22 @@ def predicate(agents):
         return f"lower(replace(json_extract(CASE WHEN json_valid({alias}.task) THEN {alias}.task ELSE '{{}}' END,'$.root'),char(92),'/'))"
     def brand(alias):
         return f"json_extract(CASE WHEN json_valid({alias}.task) THEN {alias}.task ELSE '{{}}' END,'$.brand')"
+    def field(alias, key):
+        return f"json_extract(CASE WHEN json_valid({alias}.task) THEN {alias}.task ELSE '{{}}' END,'$.{key}')"
+    def checkpoint(alias):
+        return f"coalesce(nullif({field(alias, 'checkpoint')},''),nullif({field(alias, 'preproduction_job')},''),'')"
+    # Stock acquisition owns the provider/browser; rendering consumes sealed
+    # local receipts. Allow one of each for different Sonia productions only.
+    # Same-stage, same-checkpoint, unknown and other-channel work stay serialized.
+    pair = (f"jobs.agent_id='yatra' AND {brand('jobs')}='sonia_travel_vlogs' "
+            f"AND {brand('active_seat')}='sonia_travel_vlogs' "
+            f"AND (({field('jobs','stage')}='render' AND {field('active_seat','stage')}='visuals') "
+            f"OR ({field('jobs','stage')}='visuals' AND {field('active_seat','stage')}='render')) "
+            f"AND {checkpoint('jobs')}!='' AND {checkpoint('active_seat')}!='' "
+            f"AND {checkpoint('jobs')}!={checkpoint('active_seat')}")
     return (f"(jobs.agent_id NOT IN ({ids}) OR NOT EXISTS (SELECT 1 FROM jobs active_seat "
-            "WHERE active_seat.status='running' AND active_seat.agent_id=jobs.agent_id)) "
+            f"WHERE active_seat.status='running' AND active_seat.agent_id=jobs.agent_id "
+            f"AND NOT coalesce(({pair}),0))) "
             f"AND (coalesce({brand('jobs')},'')!='shloka_by_shloka' OR NOT EXISTS ("
             "SELECT 1 FROM jobs active_mission WHERE active_mission.status='running' "
             f"AND {root('active_mission')}={root('jobs')}))")
