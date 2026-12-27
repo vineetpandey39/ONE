@@ -404,7 +404,15 @@ def post(key: str, mission: str | None = None) -> dict:
         if entry["form"] == "reel" and universe.form(profile, platform, entry["path"]) != "reel":
             raise RuntimeError("This is not an upright reel")
         with universe.flight(profile, platform, entry["title"], "Reel" if entry["form"] == "reel" else "Hooked post") as trip:
-            account = social_accounts.resolve_for_post(SLUG.get(profile, profile), platform)  # checks the account's name live
+            # Verify the credential before any platform send or retry budget is consumed.
+            try:
+                account = social_accounts.resolve_for_post(SLUG.get(profile, profile), platform)
+            except social_accounts.CrossPostGuardError:
+                if profile not in ("shloka_by_shloka", "toonly_moonly"):
+                    raise
+                reason = "Waiting for Meta connection recovery in Connection Center."
+                trip.failed(reason, fix="Recover Meta and resume this delivery", needs_you=True)
+                return keep(state="due", why=reason)
             link = (send_post(account, entry, trip, sending) if entry["form"] == "post" else
                     send_facebook_reel(account, entry, trip, sending, keep) if platform == "facebook" else send_instagram_reel(account, entry, trip, sending))
             trip.landed(permalink=link)

@@ -335,6 +335,25 @@ def social(root, state, seo, platform):
     name = 'one-universe-native-youtube.json' if native else 'public-release-receipt.json'
     rows = {item['id']: item for item in read(root / 'publishing' / name)['items']}
     links = state['stops'][platform]
+    if not native or (platform == 'facebook' and not links.get('long')):
+        from openjarvis.core.social_accounts import SocialAccountError
+        from .meta_reels import PublishBlocked, verified_account
+
+        config = read(crosspost.DEFAULT_HOME / 'config.json')
+        try:
+            verified_account(platform, config.get('platforms', {}).get(platform, {}), config.get('api_version', 'v27.0'))
+        except (PublishBlocked, SocialAccountError):
+            if state.get('meta_hold') != platform:
+                state['meta_hold'] = platform
+                write(root / STATE, state)
+                universe.write(state['id'], 'destination.failed', i=state['index'], platform=platform,
+                               code='META_SIGN_IN', outbox='RETRY', reason='Waiting for Meta connection recovery.',
+                               fix='Recover Meta in Connection Center. This mission resumes from this stop.')
+            return None
+        if state.get('meta_hold') == platform:
+            state.pop('meta_hold')
+            write(root / STATE, state)
+            universe.write(state['id'], 'destination.recovery_started', i=state['index'], platform=platform, attempts=2)
     if platform == 'facebook' and not links.get('long'):
         link = hooked_post(root, state, seo, rows['long'])
         if not link:
