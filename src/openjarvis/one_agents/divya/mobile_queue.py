@@ -13,7 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from .. import universe
 from .core import read, write, digest
-from .crosspost import BRAND, CHANNEL, PLATFORMS, api_due, bound_path, drain, prepare_api, released_source, route
+from .crosspost import (BRAND, CHANNEL, PLATFORMS, api_due, bound_path, can_stage_for_flight, drain,
+                        flight_api_reserved, prepare_api, released_source, route)
 
 SCHEMA = 'one.shloka-native-meta/v1'
 TERMINAL = {'PUBLISHED_UI_VERIFIED', 'UNKNOWN'}
@@ -95,9 +96,7 @@ def ingest(home, path, platforms=PLATFORMS):
         if not 1<=len(meta.get('caption',''))<=2200 or 'subscribe' in meta['caption'].casefold():
             raise GateError('Invalid platform caption')
         ident=key(platform,m['source_video_id'],sha)
-        if route(home,m,sha,platform)=='api':  # our own song: crosspost.py sends it, never the phone too
-            with database(home) as db:db.execute("UPDATE deliveries SET state='BY_API',error='',updated=? WHERE id=?",(time.time(),ident))
-            rows.append({'id':ident,'platform':platform,'state':'BY_API'});continue
+        by_api = route(home,m,sha,platform)=='api'
         plan=m.get('mobile_plans',{}).get(platform)
         payload={'root':str(root),'manifest':str(path),'media':str(media),
                  'platform':platform,'source':m['source_video_id'],'media_sha256':sha,
@@ -105,10 +104,19 @@ def ingest(home, path, platforms=PLATFORMS):
                  'universe_flight':m.get('universe_flight')}
         state='BLOCKED_HUMAN' if p.get('holds',{}).get(platform) else ('READY' if plan else 'BLOCKED_PLAN')
         with database(home) as db:
-            old=db.execute('SELECT state,checkpoint FROM deliveries WHERE id=?',(ident,)).fetchone()
-            # Ingestion never resets an executed step or an uncertain write.
-            if old and (old['state'] in TERMINAL or json.loads(old['checkpoint'])):
-                rows.append({'id':ident,'platform':platform,'state':old['state']});continue
+            db.execute('BEGIN IMMEDIATE')
+            old=db.execute("SELECT *,json_extract(payload,'$.universe_flight') AS flight FROM deliveries WHERE id=?",(ident,)).fetchone()
+            if old:
+                started = (old['state'] in TERMINAL|{'RUNNING','RETRY'} or old['attempts'] > 0
+                           or bool(json.loads(old['checkpoint'])))
+                if not can_stage_for_flight(old,payload['universe_flight'],started=started):
+                    rows.append({'id':ident,'platform':platform,'state':'BLOCKED_FLIGHT_OWNER'});continue
+                if old['state'] in TERMINAL|{'RUNNING','RETRY'} or json.loads(old['checkpoint']):
+                    rows.append({'id':ident,'platform':platform,'state':old['state']});continue
+            if by_api:
+                if old and old['flight'] is None:
+                    db.execute("UPDATE deliveries SET state='BY_API',error='',updated=? WHERE id=?",(time.time(),ident))
+                rows.append({'id':ident,'platform':platform,'state':'BY_API'});continue
             db.execute('''INSERT INTO deliveries(id,platform,source,media_sha256,payload,state,updated)
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 payload=excluded.payload,state=excluded.state,updated=excluded.updated''',
@@ -155,7 +163,7 @@ def verify_plan(payload, plan):
         raise GateError('Exactly one journalled publish operation required')
 
 
-def worker(home, *, publish_authorized=False, adapter_factory=None, target_id=None):
+def worker(home, *, publish_authorized=False, adapter_factory=None, target_id=None, flight_id=None):
     p=policy(home)
     if not p.get('enabled') or not publish_authorized:
         return {'status':'PAUSED','published':False}
@@ -165,20 +173,23 @@ def worker(home, *, publish_authorized=False, adapter_factory=None, target_id=No
     with database(home) as db:
         db.execute('BEGIN IMMEDIATE')
         # A dead owner may have posted; do not replay its UI writes.
-        db.execute("UPDATE deliveries SET state='UNKNOWN',error='Interrupted phone operation; reconcile before retry' WHERE state='RUNNING' AND updated<?",(now-1800,))
+        db.execute("""UPDATE deliveries SET state='UNKNOWN',error='Interrupted phone operation; reconcile before retry'
+                   WHERE state='RUNNING' AND updated<? AND json_extract(payload,'$.universe_flight') IS ?""",(now-1800,flight_id))
         lease=db.execute('SELECT * FROM lease WHERE resource=?',(p['phone_serial'],)).fetchone()
         if lease and lease['until_time']>now:return {'status':'QUEUED_PHONE_BUSY','published':False}
         # Only platforms the owner left switched on in ONE UNIVERSE; the others wait here untouched.
         choices=universe.connections()[BRAND]; on=[q for q in PLATFORMS if choices[q]['on']]
         row=db.execute(f"""SELECT * FROM deliveries WHERE state IN ('READY','RETRY') AND next_attempt<=?
              AND platform IN ({','.join('?'*len(on))}) AND (? IS NULL OR id=?)
-             AND (? IS NOT NULL OR json_extract(payload,'$.universe_flight') IS NULL)
-             ORDER BY updated LIMIT 1""",(now,*on,target_id,target_id,target_id)).fetchone()
+             AND json_extract(payload,'$.universe_flight') IS ?
+             ORDER BY updated LIMIT 1""",(now,*on,target_id,target_id,flight_id)).fetchone()
         if not row:return {'status':'IDLE','published':False}
         db.execute('INSERT OR REPLACE INTO lease VALUES(?,?,?)',(p['phone_serial'],owner,now+1800))
         db.execute("UPDATE deliveries SET state='RUNNING',attempts=attempts+1,updated=? WHERE id=?",(now,row['id']))
     row=dict(row); item=json.loads(row['payload']); cp=json.loads(row['checkpoint'])
     try:
+        if flight_api_reserved(home,item['platform'],item['source']):
+            raise GateError('This video is reserved for an Ek Udaan API delivery')
         # Re-read authorization and provenance even for resumed jobs.
         manifest=read(item['manifest'])
         if p.get('holds',{}).get(item['platform']):raise HumanRequired('Native account needs owner human verification')

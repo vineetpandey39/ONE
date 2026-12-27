@@ -110,8 +110,22 @@ def phone_started(home,platform,video):
     if not (Path(home)/'mobile.sqlite3').exists():return False
     from .mobile_queue import TERMINAL,database
     with database(home) as db:
-        return any(r['state'] in TERMINAL|{'RUNNING'} or json.loads(r['checkpoint']) for r in
-                   db.execute('SELECT state,checkpoint FROM deliveries WHERE platform=? AND source=?',(platform,video)))
+        return any(r['state'] != 'BY_API' and (r['flight'] or r['state'] in TERMINAL|{'RUNNING'}
+                   or json.loads(r['checkpoint'])) for r in db.execute(
+                   "SELECT state,checkpoint,json_extract(payload,'$.universe_flight') AS flight "
+                   'FROM deliveries WHERE platform=? AND source=?',(platform,video)))
+
+
+def flight_api_reserved(home, platform, video):
+    if not (Path(home)/'outbox.sqlite3').exists():return False
+    with connection(home) as db:
+        return db.execute("""SELECT 1 FROM outbox WHERE platform=? AND source_video_id=?
+             AND json_extract(payload,'$.universe_flight') IS NOT NULL LIMIT 1""",(platform,video)).fetchone() is not None
+
+
+def can_stage_for_flight(row, flight, *, started):
+    """Only an untouched legacy row may be adopted; an assigned flight never changes."""
+    return row['flight'] == flight or (row['flight'] is None and flight is not None and not started)
 
 
 def route(home,manifest,sha,platform):
@@ -121,6 +135,7 @@ def route(home,manifest,sha,platform):
     Whichever route started a video finishes it, so it can never be posted by both.
     """
     home=Path(home);video=manifest['source_video_id']
+    if flight_api_reserved(home,platform,video):return 'api'
     policy=read(home/'mobile-policy.json') if (home/'mobile-policy.json').exists() else {}
     if policy.get('api_route_enabled') is not True:return 'phone'
     with connection(home) as db:
@@ -187,9 +202,15 @@ def prepare(home,manifest_path,platforms=PLATFORMS):
         state,reason=gate(item,config['platforms'][platform]);ident=hashlib.sha256(
             json.dumps([BRAND,platform,m['source_video_id'],sha]).encode()).hexdigest()[:32]
         with connection(home) as db:
-            old=db.execute('SELECT * FROM outbox WHERE id=?',(ident,)).fetchone()
-            if old and (old['status'] in {'PUBLISHED','UNKNOWN','LEASED'} or json.loads(old['checkpoint'])):
-                queued.append({'id':ident,'platform':platform,'status':old['status']});continue
+            db.execute('BEGIN IMMEDIATE')
+            old=db.execute("SELECT *,json_extract(payload,'$.universe_flight') AS flight FROM outbox WHERE id=?",(ident,)).fetchone()
+            if old:
+                started = (old['status'] in {'PUBLISHED','UNKNOWN','LEASED','RETRY'}
+                           or old['attempts'] > 0 or bool(json.loads(old['checkpoint'])))
+                if not can_stage_for_flight(old,item['universe_flight'],started=started):
+                    queued.append({'id':ident,'platform':platform,'status':'BLOCKED_FLIGHT_OWNER'});continue
+                if old['status'] in {'PUBLISHED','UNKNOWN','LEASED','RETRY'} or json.loads(old['checkpoint']):
+                    queued.append({'id':ident,'platform':platform,'status':old['status']});continue
             db.execute('''INSERT INTO outbox(id,platform,source_video_id,media_sha256,permission_id,
                account_id,status,payload,error,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id,status=excluded.status,
@@ -219,17 +240,19 @@ def status(home):
             'outbox':[dict(row) for row in rows]}
 
 
-def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAdapter,now=None,reconcile_id=None,target_id=None):
+def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAdapter,now=None,reconcile_id=None,target_id=None,flight_id=None):
     config=initialize(home);now=time.time() if now is None else now
     if not publish_authorized and not reconcile_id:return {'status':'DRY_RUN','published':False}
     with connection(home) as db:
         db.execute('BEGIN IMMEDIATE')
-        db.execute("UPDATE outbox SET status='UNKNOWN',lease_until=0,error='Worker lease expired; reconcile before retry' WHERE status='LEASED' AND lease_until<?",(now,))
-        if reconcile_id:row=db.execute('SELECT * FROM outbox WHERE id=?',(reconcile_id,)).fetchone()
+        db.execute("""UPDATE outbox SET status='UNKNOWN',lease_until=0,error='Worker lease expired; reconcile before retry'
+                   WHERE status='LEASED' AND lease_until<? AND json_extract(payload,'$.universe_flight') IS ?""",(now,flight_id))
+        if reconcile_id:
+            row=db.execute("SELECT * FROM outbox WHERE id=? AND json_extract(payload,'$.universe_flight') IS ?",(reconcile_id,flight_id)).fetchone()
         else:row=db.execute("""SELECT * FROM outbox WHERE status IN ('READY','RETRY') AND next_attempt<=?
              AND (? IS NULL OR platform=?) AND (? IS NULL OR id=?)
-             AND (? IS NOT NULL OR json_extract(payload,'$.universe_flight') IS NULL)
-             ORDER BY created LIMIT 1""",(now,platform,platform,target_id,target_id,target_id)).fetchone()
+             AND json_extract(payload,'$.universe_flight') IS ?
+             ORDER BY created LIMIT 1""",(now,platform,platform,target_id,target_id,flight_id)).fetchone()
         if not row:return {'status':'IDLE','published':False}
         row=dict(row)
         if row['status']=='PUBLISHED':return {'id':row['id'],'status':'PUBLISHED','published':True}
@@ -237,9 +260,12 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
             return {'id':row['id'],'status':row['status'],'published':False}
         db.execute("UPDATE outbox SET status='LEASED',lease_until=?,attempts=attempts+1,updated=? WHERE id=?",(now+300,now,row['id']))
     item=json.loads(row['payload']);checkpoint=json.loads(row['checkpoint']);binding=config['platforms'][row['platform']]
+    attempt=row['attempts']+1
     def persist(value):
-        with connection(home) as db:db.execute('UPDATE outbox SET checkpoint=?,updated=? WHERE id=?',
-             (json.dumps(value),time.time(),row['id']))
+        with connection(home) as db:
+            changed=db.execute("UPDATE outbox SET checkpoint=?,updated=? WHERE id=? AND status='LEASED' AND attempts=?",
+                               (json.dumps(value),time.time(),row['id'],attempt)).rowcount
+        if not changed:raise UnknownOutcome('Outbox lease expired before checkpoint was saved')
     try:
         state,reason=gate(item,binding)
         if state!='READY':outcome={'status':state,'reason':reason,'checkpoint':checkpoint}
@@ -261,8 +287,10 @@ def worker(home,*,platform=None,publish_authorized=False,adapter_factory=ReelAda
         outcome={'status':'BLOCKED','reason':type(exc).__name__+': account, media or publishing gate requires review'}
     next_at=now+max(10,float(outcome.get('delay',30))) if outcome['status']=='RETRY' else 0
     with connection(home) as db:
-        db.execute('UPDATE outbox SET status=?,error=?,next_attempt=?,lease_until=0,updated=? WHERE id=?',
-             (outcome['status'],outcome.get('reason',''),next_at,time.time(),row['id']))
+        changed=db.execute("""UPDATE outbox SET status=?,error=?,next_attempt=?,lease_until=0,updated=?
+                            WHERE id=? AND status='LEASED' AND attempts=?""",
+             (outcome['status'],outcome.get('reason',''),next_at,time.time(),row['id'],attempt)).rowcount
+    if not changed:return {'id':row['id'],'platform':row['platform'],'status':'UNKNOWN','published':False}
     if outcome['status']=='PUBLISHED' and not item.get('universe_flight'):
         try:universe.begin(BRAND,row['platform'],item['title'],'Reel').landed(permalink=(outcome.get('checkpoint') or {}).get('permalink'))
         except universe.SwitchedOff:pass  # switched off while Meta was already publishing
@@ -317,6 +345,8 @@ def reconcile_mobile(home,ident,receipt_path,*,owner_verifier=verify_mobile_owne
         row=db.execute('SELECT * FROM outbox WHERE id=?',(ident,)).fetchone()
         if not row:raise PublishBlocked('Unknown mobile outbox id')
         item=json.loads(row['payload']);platform=row['platform'];binding=config['platforms'][platform]
+        if item.get('universe_flight'):
+            raise PublishBlocked('This delivery belongs to the Ek Udaan flight')
         if (item['approval'].get('target_ids',{}).get(platform)!=binding.get('account_id')
                 or not binding.get('account_id') or item['approval'].get('approved') is not True):
             raise PublishBlocked('Native completion target is not approved and bound')
@@ -338,9 +368,11 @@ def reconcile_mobile(home,ident,receipt_path,*,owner_verifier=verify_mobile_owne
         remote_permalink=owner_verifier(platform,binding,proof['remote_id'],config.get('api_version','v27.0'))
         if remote_permalink.rstrip('/')!=proof['permalink'].rstrip('/'):
             raise PublishBlocked('Native publication permalink does not match the verified owner read-back')
-        db.execute("UPDATE outbox SET status='PUBLISHED',checkpoint=?,error='',lease_until=0,updated=? WHERE id=?",
+        changed=db.execute("""UPDATE outbox SET status='PUBLISHED',checkpoint=?,error='',lease_until=0,updated=?
+                           WHERE id=? AND json_extract(payload,'$.universe_flight') IS NULL AND status<>'LEASED'""",
             (json.dumps({'phase':'published','mobile_proof':str(Path(receipt_path).resolve()),
-                'proof_sha256':digest(Path(receipt_path)),'remote_id':proof['remote_id'],'permalink':proof['permalink']}),time.time(),ident))
+                'proof_sha256':digest(Path(receipt_path)),'remote_id':proof['remote_id'],'permalink':proof['permalink']}),time.time(),ident)).rowcount
+        if not changed:raise PublishBlocked('Delivery ownership changed during mobile reconciliation')
     return {'id':ident,'platform':platform,'status':'PUBLISHED','published':True}
 
 

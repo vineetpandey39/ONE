@@ -285,18 +285,20 @@ def original_manifest(root, state, seo, source, number):
 
 def reel(root, state, seo, source, number, platform):
     home = crosspost.DEFAULT_HOME
+    flight_id = state['id']
     path, manifest = reel_manifest(root, state, seo, source, number)
     native = manifest['rights']['mode'] == 'platform_native'
     if native:
         prepared = mobile_queue.ingest(home, path, platforms=(platform,))[0]
+        if prepared['state'] in ('BLOCKED_FLIGHT_OWNER', 'BY_API'):
+            raise Blocked('This Short is already assigned to another delivery. Reconcile it before retrying.')
         if prepared['state'] == 'BLOCKED_HUMAN' and not mobile_queue.policy(home).get('holds', {}).get(platform):
             with mobile_queue.database(home) as db:
-                row = db.execute('SELECT checkpoint FROM deliveries WHERE id=?', (prepared['id'],)).fetchone()
-                checkpoint = json.loads(row['checkpoint'])
-                if not checkpoint.get('publish_sent') and not checkpoint.get('operation_pending'):
-                    db.execute("UPDATE deliveries SET state='RETRY',next_attempt=0 WHERE id=? AND state='BLOCKED_HUMAN'",
-                               (prepared['id'],))
-        mobile_queue.worker(home, publish_authorized=True, target_id=prepared['id'])
+                db.execute("""UPDATE deliveries SET state='RETRY',next_attempt=0 WHERE id=? AND state='BLOCKED_HUMAN'
+                           AND json_extract(payload,'$.universe_flight') IS ?
+                           AND coalesce(json_extract(checkpoint,'$.publish_sent'),0)=0
+                           AND json_extract(checkpoint,'$.operation_pending') IS NULL""", (prepared['id'],flight_id))
+        mobile_queue.worker(home, publish_authorized=True, target_id=prepared['id'], flight_id=flight_id)
         with mobile_queue.database(home) as db:
             row = db.execute('SELECT state,checkpoint,error FROM deliveries WHERE id=?', (prepared['id'],)).fetchone()
         status, checkpoint, why = row
@@ -308,11 +310,13 @@ def reel(root, state, seo, source, number, platform):
         if crosspost.phone_started(home, platform, source['video_id']):
             raise Blocked('This exact Short already started on the phone; reconcile that delivery first')
         prepared = crosspost.prepare(home, path, platforms=(platform,))[0]
+        if prepared['status'] == 'BLOCKED_FLIGHT_OWNER':
+            raise Blocked('This Short is already assigned to another delivery. Reconcile it before retrying.')
         ident = prepared['id']
         if prepared['status'] == 'UNKNOWN':
-            crosspost.worker(home, reconcile_id=ident)
+            crosspost.worker(home, reconcile_id=ident, flight_id=flight_id)
         else:
-            crosspost.worker(home, platform=platform, target_id=ident, publish_authorized=True)
+            crosspost.worker(home, platform=platform, target_id=ident, publish_authorized=True, flight_id=flight_id)
         with crosspost.connection(home) as db:
             row = db.execute('SELECT status,checkpoint,error FROM outbox WHERE id=?', (ident,)).fetchone()
         status, checkpoint, why = row
