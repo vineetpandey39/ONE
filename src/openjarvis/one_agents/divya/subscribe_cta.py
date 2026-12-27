@@ -123,7 +123,7 @@ def short_schedule(seconds: float, *, click_at=1.8, after_hook=False) -> dict:
     """One small card after the hook; a second at the end of 45s+ Shorts."""
     if not math.isfinite(seconds) or seconds<10:
         raise Blocked('Short subscribe CTA requires at least ten seconds')
-    if after_hook and seconds<10+HOLD:raise Blocked('Original Short needs room after its ten-second retention hook')
+    if after_hook and seconds<10+HOLD:raise Blocked('Short needs room after its ten-second retention hook')
     cues=[min(10.2 if after_hook else 8.0,seconds-HOLD)]
     if seconds>=45:cues.append(seconds-HOLD)
     placements=[{'start':round(at,3),'hold':HOLD,'x':60,'y':1140,'width':420,'height':106,
@@ -135,7 +135,7 @@ def short_schedule(seconds: float, *, click_at=1.8, after_hook=False) -> dict:
 
 
 def apply_short(root, movie, width=1080, height=1920, *, seconds=None,
-                preserve_source_audio=False) -> dict:
+                preserve_source_audio=False, after_hook=False) -> dict:
     """Return a distinct portrait export with shared cursor/bell and own SFX.
 
     Library clips default to bell audio only; YouTube attaches their licensed
@@ -147,7 +147,7 @@ def apply_short(root, movie, width=1080, height=1920, *, seconds=None,
     if seconds is None:
         from openjarvis.one_agents.chandan_render import _probe
         seconds=float(_probe(movie)['format']['duration'])
-    schedule=short_schedule(float(seconds),click_at=shared.CLICK_AT,after_hook=preserve_source_audio)
+    schedule=short_schedule(float(seconds),click_at=shared.CLICK_AT,after_hook=after_hook or preserve_source_audio)
     work=movie.parent/'subscribe-short';work.mkdir(parents=True,exist_ok=True)
     animation=shared.render_animation(work/'subscribe-bell-click.mov')
     asset={'id':'original-bell-click-animation','path':str(animation),'duration':HOLD,
