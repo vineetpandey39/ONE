@@ -50,3 +50,18 @@ def predicate(agents):
             f"AND (coalesce({brand('jobs')},'')!='shloka_by_shloka' OR NOT EXISTS ("
             "SELECT 1 FROM jobs active_mission WHERE active_mission.status='running' "
             f"AND {root('active_mission')}={root('jobs')}))")
+
+
+def install_trigger(db, agents):
+    """Keep the legacy database guard consistent with atomic claim admission."""
+    name = "shloka_youtube_seat_admission_v1"
+    sql = (f"CREATE TRIGGER {name} BEFORE UPDATE OF status ON jobs "
+           "WHEN NEW.status='running' AND OLD.status!='running' AND NOT ("
+           + predicate(agents).replace('jobs.', 'NEW.')
+           + ") BEGIN SELECT RAISE(IGNORE); END")
+    previous = db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?", (name,)).fetchone()
+    if previous and previous[0] == sql:
+        return False
+    db.execute(f"DROP TRIGGER IF EXISTS {name}")
+    db.execute(sql)
+    return True

@@ -811,7 +811,8 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         # that second row fail at the lease boundary.  Keep it queued instead;
         # BEGIN IMMEDIATE makes this admission check and the claim atomic even
         # when more than one worker process is polling the queue.
-        from openjarvis.one_agents.youtube_admission import predicate
+        from openjarvis.one_agents.youtube_admission import predicate, install_trigger
+        install_trigger(db, AGENTS)
         planexium_available = '(' + predicate(AGENTS) + ')'
         # Print editions share one persistent KDP profile and one book state.
         # Parallel paperback/hardcover claims can close each other's browser.
