@@ -691,7 +691,7 @@ def metadata_from_model(record: dict, packaging: dict, llm: LLM | None,
 
 
 def description_audit(description: str, primary_query: str, tags: list[str],
-                      channel: ChannelProfile = SONIA) -> dict[str, Any]:
+                      channel: ChannelProfile = SONIA, *, chapters_required: bool = True) -> dict[str, Any]:
     """Mechanical metadata checks that ARES can enforce before upload.
 
     This is not a prediction of views. It covers YouTube's description guidance
@@ -709,8 +709,8 @@ def description_audit(description: str, primary_query: str, tags: list[str],
         "unique_description_over_300_chars": len(description) >= 300,
         "primary_query_in_first_200_chars": bool(query and query in first_200),
         "viewer_payoff_before_fold": bool(PAYOFF.search(first_200)),
-        "chapters_present": chapter_count >= 3 and bool(re.search(r"(?m)^0:00\s+", description)),
-        "search_grouped_chapters": 3 <= chapter_count <= 8,
+        "chapters_present": not chapters_required or (chapter_count >= 3 and bool(re.search(r"(?m)^0:00\s+", description))),
+        "search_grouped_chapters": not chapters_required or 3 <= chapter_count <= 8,
         "official_sources_present": ("OFFICIAL SOURCES\n" in description or
                                      (channel.brand == "shloka_by_shloka" and
                                       ("not a scripture quotation" in description.casefold() or
