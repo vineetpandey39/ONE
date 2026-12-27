@@ -14,8 +14,9 @@ def scheduled_origin(runtime, job_id: str, require_today: bool = True):
     """Fresh research is day-bound; sealed paid delivery may finish overnight."""
     previous = runtime.get_job(job_id)
     if (not previous or previous["agent_id"] != "helios" or previous["mode"] != "execute"
-            or previous["status"] != "blocked"
-            or not previous["error"].startswith("RuntimeError: No corroborated Sanjeevani yt-dlp outlier;")
+            or (require_today and (previous["status"] != "blocked"
+                or not previous["error"].startswith("RuntimeError: No corroborated Sanjeevani yt-dlp outlier;")))
+            or (not require_today and previous["status"] not in {"blocked", "completed"})
             or (require_today and datetime.fromisoformat(previous["created_at"]).astimezone(IST).date() != datetime.now(IST).date())
             or not runtime._job_fired_by_trigger(TRIGGER, job_id)):
         raise ValueError("Expected today's scheduled Sonia research block")
