@@ -335,6 +335,36 @@ def send_instagram_reel(account, entry, trip, sending) -> str:
     return got["permalink"]
 
 
+def toonly_reel_hold(entry: dict) -> str | None:
+    """Keep library audio and unverified masters out of Toonly's API route."""
+    import hashlib
+
+    if entry["profile"] != "toonly_moonly" or entry["form"] != "reel":
+        return None
+    if not universe.connections()[entry["profile"]][entry["platform"]].get("music"):
+        return "Toonly's own-music API route is off."
+    master = Path(entry["path"])
+    try:
+        release = json.loads(master.with_suffix(".release.json").read_text(encoding="utf-8-sig"))
+        if not isinstance(release, dict) or release.get("music_source") != "own_music":
+            return "Only the own-music master goes by API. Attach library sound on the phone."
+        with master.open("rb") as stream:
+            if release.get("master_sha256") != hashlib.file_digest(stream, "sha256").hexdigest():
+                return "The own-music record does not match this final master."
+    except (OSError, ValueError):
+        return "Waiting for the final master's own-music clearance. Library cuts use the phone."
+    if entry["platform"] == "instagram" and not any(
+        prior["video_id"] == entry["video_id"]
+        and prior["profile"] == entry["profile"]
+        and prior["platform"] == "facebook"
+        and prior["state"] == "posted"
+        and prior.get("permalink")
+        for prior in universe.after_youtube()
+    ):
+        return "Waiting for the same Short to be confirmed on Facebook."
+    return None
+
+
 def waiting_for(entry: dict, now: float) -> str | None:
     """Why it cannot go yet, in the owner's words. Local checks only."""
     profile, platform = entry["profile"], entry["platform"]
@@ -353,7 +383,7 @@ def waiting_for(entry: dict, now: float) -> str | None:
     path = Path(entry["path"])
     if not path.is_file() or path.stat().st_size != entry["size"]:
         return "The video file was moved or changed."
-    return None
+    return toonly_reel_hold(entry)
 
 
 def post(key: str, mission: str | None = None) -> dict:
@@ -367,6 +397,8 @@ def post(key: str, mission: str | None = None) -> dict:
     def sending():
         keep(finishing=True); may_be_out.append(1)  # written down before the one request that publishes
     try:
+        if hold := toonly_reel_hold(entry):
+            return keep(state="due", why=hold)
         if not public_on_youtube(entry["video_id"]):
             return keep(state="due", why="YouTube does not show it as public yet.")
         if entry["form"] == "reel" and universe.form(profile, platform, entry["path"]) != "reel":
