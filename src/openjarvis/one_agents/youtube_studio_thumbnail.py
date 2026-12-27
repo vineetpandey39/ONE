@@ -151,6 +151,17 @@ def _wait_for_uploaded_thumbnail_evidence(
     return evidence
 
 
+def _capture_editor_proof(page, editor, proof: Path) -> None:
+    """Retain visible evidence even when Studio's editor keeps animating."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+    try:
+        editor.screenshot(path=str(proof), animations="disabled", timeout=10_000)
+    except PlaywrightTimeoutError:
+        # The caller already verified the exact video's persisted uploaded tile.
+        # A viewport capture has no locator stability wait and preserves evidence.
+        page.screenshot(path=str(proof), animations="disabled", full_page=False)
+
+
 def set_short_thumbnail(video_id: str, thumbnail: Path, *, receipt_path: Path | None = None) -> dict[str, Any]:
     """Upload, save and verify one custom thumbnail on the exact private Short."""
     video_id = str(video_id or "").strip()
@@ -214,7 +225,7 @@ def set_short_thumbnail(video_id: str, thumbnail: Path, *, receipt_path: Path | 
                 editor = page.locator(THUMBNAIL_EDITOR_SELECTOR).first
                 editor.wait_for(state="visible", timeout=30_000)
                 editor.scroll_into_view_if_needed(timeout=30_000)
-                editor.screenshot(path=str(proof))
+                _capture_editor_proof(page, editor, proof)
                 return _write_thumbnail_receipt(
                     receipt_path, video_id=video_id, thumbnail=thumbnail,
                     digest=digest, studio_url=studio_url,
@@ -270,7 +281,7 @@ def set_short_thumbnail(video_id: str, thumbnail: Path, *, receipt_path: Path | 
             editor = page.locator(THUMBNAIL_EDITOR_SELECTOR).first
             editor.wait_for(state="visible", timeout=30_000)
             editor.scroll_into_view_if_needed(timeout=30_000)
-            editor.screenshot(path=str(proof))
+            _capture_editor_proof(page, editor, proof)
         finally:
             page.close()
 
