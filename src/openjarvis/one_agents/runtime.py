@@ -11794,7 +11794,7 @@ def _yatra_narrate(tool: Any, plan_record: dict[str, Any], asset_folder: str,
                 and Path(s["path"]).stat().st_size > 0
                 and float(s.get("seconds") or 0) > 0 for s in segments)
             if matching and valid:
-                return {"ok": True, "status": "Reused", "reused": True,
+                return {"ok": True, "status": "Successful", "reused": True,
                         "script_file": str(script_file), "manifest": str(manifest_file),
                         "minutes": existing.get("total_minutes"), "cues": len(segments),
                         "timeline": [{k: s.get(k) for k in ("cue", "start", "end", "seconds")}
@@ -11802,6 +11802,9 @@ def _yatra_narrate(tool: Any, plan_record: dict[str, Any], asset_folder: str,
             return {"ok": False, "detail": "Existing narration does not match the script or has missing segments. Preserve it; approve a targeted voice repair instead of regenerating the full track."}
         except (ValueError, OSError, TypeError, KeyError) as exc:
             return {"ok": False, "detail": f"Existing narration checkpoint needs repair; no credits spent: {exc}"}
+    if job and _json_task(job).get("existing_narration_only"):
+        return {"ok": False, "status": "Blocked", "existing_audio_only": True,
+                "detail": "Owner requested saved narration only; no complete matching audio cache. No provider request sent."}
     # ElevenLabs takes at most 10,000 characters per request; the robot stays under it by speaking each
     # bracketed cue on its own. A long script with no cues would be refused after LAO had already started.
     if len(re.findall(r"(?m)^\[\d{1,2}:\d{2}", full_script)) < 2 and len(full_script) > 9500:
