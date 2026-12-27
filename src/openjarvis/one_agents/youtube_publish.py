@@ -47,9 +47,17 @@ def media_metadata_blockers(pkg: dict[str, Any]) -> list[str]:
     from openjarvis.one_agents.footage_geography import package_blockers
     blockers: list[str] = package_blockers(pkg)
     chapters = list(pkg.get("chapters") or [])
+    saved_audio_edit = False
+    if pkg.get("owner_audio_edit"):
+        try:
+            from .vista_saved_audio_edit import validate as validate_saved_audio
+            checked = validate_saved_audio(Path(pkg["master"]).parent.parent)
+            saved_audio_edit = checked["ok"] and 0 < float(pkg.get("duration_seconds") or 0) < 30
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            blockers.append("MEDIA saved-audio edit binding: " + str(exc))
     audit = pkg.get("description_audit")
     if str(pkg.get("schema_version") or "") >= "1.1":
-        if not 3 <= len(chapters) <= 8:
+        if not saved_audio_edit and not 3 <= len(chapters) <= 8:
             blockers.append(f"MEDIA metadata gate requires 3-8 grouped search chapters (found {len(chapters)})")
         if not isinstance(audit, dict):
             blockers.append("MEDIA metadata gate requires description_audit for schema 1.1+")
@@ -73,7 +81,7 @@ def media_metadata_blockers(pkg: dict[str, Any]) -> list[str]:
     if pkg.get("content_format") == "youtube_short":
         if not isinstance(provenance, dict) or not provenance.get("fresh_for_this_run"):
             blockers.append("MEDIA footage gate: Short has no fresh per-run Envato provenance")
-        elif int(provenance.get("unique_vertical_clips") or 0) < 4:
+        elif int(provenance.get("unique_vertical_clips") or 0) < (int(pkg["planned_clip_count"]) if saved_audio_edit else 4):
             blockers.append("MEDIA footage gate: Short needs at least 4 unique vertical Envato clips")
     return blockers
 
