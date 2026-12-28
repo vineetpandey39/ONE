@@ -9447,9 +9447,16 @@ def _iris_report_brand(job: dict[str, Any], brand: dict[str, Any], *,
     gate_note = ""
     seo_payload = payload.get("seo") if isinstance(payload.get("seo"), dict) else {}
     gate = seo_payload.get("upload_gate")
-    if gate:
+    if gate or (brand.get("slug") == "sonia_travel_vlogs" and payload.get("stage") == "distribution_complete" and not payload.get("slot")):
         from openjarvis.one_agents import youtube_publish
-        if gate.get("status") == "awaiting_approval" and gate.get("package"):
+        if brand.get("slug") == "sonia_travel_vlogs" and payload.get("stage") == "distribution_complete" and not payload.get("slot"):
+            from openjarvis.one_agents import sonia_art_gate
+            try:
+                gate = sonia_art_gate.report_gate(payload)
+            except (KeyError, OSError, ValueError) as exc:
+                return {"agent":head_name, "mode":"blocked", "_blocked":True, "published":False,
+                        "blocked_reason":str(exc), "repair_scope":"verify_existing_delivery", "handed_to":None}
+        elif gate.get("status") == "awaiting_approval" and gate.get("package"):
             stages.set_stage(head_id, stages.EXECUTING, "Uploading the private YouTube draft under the standing policy")
             try:
                 gate = youtube_publish.autopilot_upload(Path(gate["package"]))

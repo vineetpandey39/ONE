@@ -117,3 +117,21 @@ def release_check(video_id, ledger, lookup):
     if json.loads(read(package)).get('content_format') == 'youtube_short':
         return
     return verify(package, video_id, lookup, attempts=1)
+
+
+def report_gate(payload):
+    """A completed ECHO job is evidence to read, never authority to send."""
+    package = Path(payload['package'])
+    delivery = payload.get('delivery_verification') or {}
+    if (delivery.get('verified') is not True or delivery.get('channel_id') != CHANNEL
+            or delivery.get('privacy_status') != 'private' or delivery.get('processing_status') != 'succeeded'
+            or not delivery.get('video_id')):
+        raise ValueError('Missing verified private Sonia delivery')
+    proof = json.loads(read(package.parent / 'thumbnail-readback.json'))
+    if (proof.get('verified') is not True or proof.get('channel_id') != CHANNEL
+            or proof.get('video_id') != delivery['video_id']
+            or proof.get('thumbnail_sha256') != digest(require(package))):
+        raise ValueError('Thumbnail proof does not match ECHO delivery')
+    return dict(status='uploaded_private', video_id=delivery['video_id'],
+                studio_url='https://studio.youtube.com/video/'+delivery['video_id']+'/edit',
+                thumbnail_readback=proof, cleanup=payload.get('storage_cleanup') or {})
