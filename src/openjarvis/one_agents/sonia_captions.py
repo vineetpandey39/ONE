@@ -88,25 +88,58 @@ def milliseconds(t):
     return ((h*60 + minute)*60 + sec)*1000 + ms
 
 
-def parse(text):
+def parse(text, *, allow_empty=False):
     cues = []
     last = 0
     for i, block in enumerate(re.split(r"\n\s*\n", text.replace("\r","").strip()), 1):
-        number, timing, body = block.split("\n", 2)
+        number, timing, *lines = block.split("\n", 2)
+        body = lines[0] if lines else ""
         a, b = map(milliseconds, timing.split(" --> "))
-        if int(number) != i or b <= a or a < last or not body.strip() or "\ufffd" in body:
+        if int(number) != i or b <= a or a < last or "-->" in body or (not allow_empty and not body.strip()) or "\ufffd" in body:
             raise ValueError("invalid SRT cue")
         last = b
         cues.append((timing, body.strip()))
     return cues
 
 
-def validate(original, translated):
-    src, dst = parse(original), parse(translated)
+def normalize(original, translated):
+    """YouTube may move words across cue boundaries, leaving empty timestamp rows."""
+    src = parse(original)
+    dst = parse(translated, allow_empty=True)
     if [x[0] for x in dst] != [x[0] for x in src]:
         raise ValueError("caption timing or count changed")
-    if src == dst:
-        raise ValueError("unchanged translation")
+    if src == dst or not any(line for _,line in dst):
+        raise ValueError("unchanged or empty translation")
+    groups = []
+    for timing, line in dst:
+        start,end = timing.split(" --> ")
+        if not line:
+            if groups:
+                groups[-1][1] = end
+            continue
+        if not groups:
+            start = src[0][0].split(" --> ")[0]
+        groups.append([start,end,line])
+    # Long spans of blank text can indicate a broken translation, not reflow.
+    for i,(a,b,line) in enumerate(groups):
+        if milliseconds(b)-milliseconds(a)>10000:
+            raise ValueError("translated cue too long")
+    out = "\n\n".join(f"{i}\n{a} --> {b}\n{line}" for i,(a,b,line) in enumerate(groups,1))+"\n"
+    parse(out)
+    return out
+
+
+def validate(original, translated):
+    src, dst = parse(original), parse(translated)
+    starts = {a.split(" --> ")[0] for a,_ in src}
+    ends = {a.split(" --> ")[1] for a,_ in src}
+    if (dst==src or dst[0][0].split(" --> ")[0]!=src[0][0].split(" --> ")[0]
+            or dst[-1][0].split(" --> ")[1]!=src[-1][0].split(" --> ")[1]):
+        raise ValueError("source or incomplete translation")
+    for stamp,_ in dst:
+        a,b=stamp.split(" --> ")
+        if a not in starts or b not in ends:
+            raise ValueError("cue outside source boundaries")
     return len(dst)
 
 
@@ -171,7 +204,7 @@ def process(u, vid, limit=4):
                 try:
                     if not file.exists():
                         charge(200)
-                        text = download(access,src["id"],lang)
+                        text = normalize(body.decode("utf-8-sig"), download(access,src["id"],lang))
                         validate(body.decode("utf-8-sig"),text)
                         tmp = file.with_suffix(".part")
                         tmp.write_text(text,encoding="utf8")
