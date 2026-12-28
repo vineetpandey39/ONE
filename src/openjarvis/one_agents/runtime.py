@@ -7749,6 +7749,9 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     uploader, package, master, upload_report
                 )
             if not already_public:
+                from openjarvis.one_agents import sonia_captions
+                upload_report["translated_captions"] = sonia_captions.queue_vista(
+                    package, upload_report, caption)
                 from openjarvis.one_agents import vista_studio_metadata
                 upload_report["studio_metadata"] = vista_studio_metadata.apply(
                     uploader, package, pkg, upload_report["video_id"]

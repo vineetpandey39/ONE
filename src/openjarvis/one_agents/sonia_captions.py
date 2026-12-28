@@ -47,13 +47,34 @@ def targets(source):
     return list(codes.values())
 
 
-def register(package, report, source, srt):
+def queue_vista(package, report, srt):
+    """Register only a verified private Short. Never repeat upload on queue I/O failure."""
+    from .outbox import _only_one
+    try:
+        with _only_one(home() / "registration.lock", wait=10) as held:
+            if not held:
+                return {"status": "registration_failed", "error": "queue_busy"}
+            return register(package, report, "hi", srt, vista=True)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        return {"status":"registration_failed","error":type(exc).__name__}
+
+
+def register(package, report, source, srt, *, vista=False):
     vid = report.get("video_id", "")
     proof = report.get("delivery_verification") or {}
     if (not re.fullmatch(r"[\w-]{11}", vid, re.ASCII) or proof.get("video_id") != vid
             or proof.get("verified") is not True or proof.get("channel_id") != CHANNEL
             or proof.get("processing_status") != "succeeded" or proof.get("privacy_status") != "private"
-            or load(Path(package)).get("brand") != "sonia_travel_vlogs"):
+            ):
+        return {"status": "no_verified_sonia_delivery"}
+    meta = load(Path(package))
+    if vista:
+        if (meta.get("brand") not in (None, "sonia_travel_vlogs")
+                or meta.get("content_format") != "youtube_short"
+                or meta.get("language") != source or source != "hi"
+                or Path(meta.get("caption") or "").resolve() != Path(srt).resolve()):
+            return {"status": "no_verified_sonia_delivery"}
+    elif meta.get("brand") != "sonia_travel_vlogs":
         return {"status": "no_verified_sonia_delivery"}
     folder = home() / vid
     path = folder / "state.json"
