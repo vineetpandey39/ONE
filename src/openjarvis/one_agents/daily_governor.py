@@ -534,6 +534,7 @@ def run_batch(rid, head, batch):
                 return
             if hints:
                 prompt+='\nHints from a small model that only read the error text (unverified, may be wrong):\n'+json.dumps(hints)
+    malformed = []
     for name,command in tiers:
         used=name
         tried.append(name)
@@ -550,8 +551,9 @@ def run_batch(rid, head, batch):
                 response={'error':name+' unavailable; see '+str(run_dir/(name+'.log'))}
                 continue
             response={'error':name+' returned no structured result; see '+str(run_dir/(name+'.log'))}
-            exhausted=False
-            break
+            # Read-only diagnostics cannot mutate work. Try the next provider.
+            malformed.append(name)
+            continue
         with store() as db: db.execute('UPDATE runs SET cli=? WHERE id=?',(name,rid))
         try:
             # A fresh CLI invocation can read current source without restarting healthy workers.
@@ -629,6 +631,10 @@ def run_batch(rid, head, batch):
         latest=routing.snapshot(sys.modules[__name__])
         out={**{n:'limit reached' for n in routing.FULL if latest[n]['down_until']},**skipped}
         response['retry_at']=routing.back_at(sys.modules[__name__],latest,out)
+        if exhausted and malformed and max(i['attempts'] for i in batch) < 3:
+            response['retry_at'] = min(response['retry_at'] or float('inf'), time.time()+600)
+            for entry in response['obligations']:
+                entry['reason'] = 'Invalid structured response from ' + ', '.join(malformed) + '; ' + entry['reason']
     finish_batch(rid,batch,response,used)
     if info:
         with store() as db: db.execute('UPDATE routing_picks SET actual=? WHERE run_id=?',(json.dumps(tried),rid))

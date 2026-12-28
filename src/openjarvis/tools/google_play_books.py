@@ -276,7 +276,8 @@ def primary_genre(metadata):
         for entry in metadata['categories_bisac'][1:]
     ):
         return 'Computers / Security / General'
-    aliases = {'Computers / System Administration / Windows':
+    aliases = {'Computers / Artificial Intelligence': 'Computers / Artificial Intelligence / General',
+               'Computers / System Administration / Windows':
                'Computers / System Administration / Windows Administration'}
     return aliases.get(category, category)
 
@@ -425,7 +426,7 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                         result['form_snapshot'] = active.locator('body').aria_snapshot()
                         return
             # A failed metadata edit can leave a blocking unsaved-changes dialog.
-            if active and not result.get('content_url') and not result.get('pending_upload') and active.get_by_text('Continue without saving?', exact=True).is_visible():
+            if active and not result.get('content_url') and not result.get('pending_upload'):
                 active = None
             page = active or browser.contexts[0].new_page()
             try:
@@ -504,12 +505,13 @@ def prepare_google_draft(task, result, path, approval, lease_dir):
                     expected_genre = primary_genre(metadata)
                     if genre.input_value() != expected_genre:
                         genre.click()
-                        genre.fill('Security / General' if expected_genre == 'Computers / Security / General'
-                                   else expected_genre.rsplit(' / ', 1)[-1])
+                        search = expected_genre.split(' / ', 1)[-1] if expected_genre.endswith(' / General') else expected_genre.rsplit(' / ', 1)[-1]
+                        genre.fill('')
+                        genre.press_sequentially(search, delay=45)
                         # Playwright delimits role-name regexes with '/', also used in BISAC paths.
                         genre_pattern = re.escape(expected_genre).replace('/', r'\/')
                         option = page.get_by_role('option', name=re.compile(r'^\([A-Z0-9]+\) ' + genre_pattern + r'$'))
-                        option.wait_for(timeout=10000)
+                        option.wait_for(timeout=25000)
                         option.click()
                         page.get_by_role('button', name='Save', exact=True).click()
                         expect(page.get_by_role('button', name='Save', exact=True)).to_be_disabled(timeout=15000)

@@ -416,7 +416,11 @@ def run_api_tier(tier: str, prompt: str, batch: list[dict], run_dir: Path, root:
             calls = message.get('tool_calls') or []
             if not calls:
                 parsed = _parse_json(content)
-                if parsed is None:
+                if not parsed or not isinstance(parsed.get('obligations'), list) or not any(
+                    isinstance(row, dict) and row.get('key') in {item['key'] for item in batch}
+                    and row.get('state') in ('waiting', 'blocked', 'verified', 'superseded')
+                    for row in parsed['obligations']
+                ):
                     lines.append('no structured JSON in final answer')
                     return None, False
                 return _cap(parsed, batch, tier), False

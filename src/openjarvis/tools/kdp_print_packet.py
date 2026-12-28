@@ -103,17 +103,22 @@ def render_docx_to_pdf(source: str | Path, target: str | Path,
     # document, and asking a read-only document to do it is a contradiction
     # Word is entitled to refuse. Nothing is saved back over the .docx:
     # SaveAs writes the PDF and Close is told not to save.
-    quoted_source = str(src).replace("'", "''")
+    import shutil
     script = f"""
 $ErrorActionPreference = 'Stop'
-$source = '{quoted_source}'
 $word = $null
 $doc = $null
 try {{
     $word = New-Object -ComObject Word.Application
     $word.Visible = $false
     $word.DisplayAlerts = 0
-    $doc = $word.Documents.Open($source, $false, $false, $false)
+    $word.AutomationSecurity = 3
+    if ($repair) {{
+        $m = [Type]::Missing
+        $doc = $word.Documents.Open($source,$false,$false,$false,$m,$m,$m,$m,$m,$m,$m,$false,$true)
+    }} else {{
+        $doc = $word.Documents.Open($source, $false, $false, $false)
+    }}
     # Open can hand back nothing at all without raising - a busy or
     # dialog-blocked Word does exactly that. Said plainly here, because the
     # alternative is a null dereference one line down whose message names
@@ -141,16 +146,23 @@ try {{
 """
     failures: list[str] = []
     for attempt in range(1, max(1, attempts) + 1):
-        with TemporaryDirectory(prefix="word-render-", dir=dst.parent) as work:
+        with TemporaryDirectory(prefix="word-render-") as work:
+            local = Path(work) / "input.docx"
+            shutil.copyfile(src, local)
+            quoted_source = str(local).replace("'", "''")
             fresh = Path(work) / dst.name
             quoted_output = str(fresh).replace("'", "''")
-            command = f"$outputPath = '{quoted_output}'\n{script}"
+            command = (f"$outputPath = '{quoted_output}'\n$source = '{quoted_source}'\n"
+                       f"$repair = ${'true' if attempt > 1 else 'false'}\n{script}")
             result = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
                 capture_output=True, text=True, timeout=timeout,
             )
             if result.returncode == 0 and fresh.is_file() and fresh.stat().st_size:
-                fresh.replace(dst)
+                with TemporaryDirectory(dir=dst.parent) as staging:
+                    ready = Path(staging) / dst.name
+                    shutil.copyfile(fresh, ready)
+                    ready.replace(dst)
                 return dst
         detail = (result.stderr or result.stdout or "").strip().replace("\n", " ")
         failures.append(f"attempt {attempt} (exit {result.returncode}): {detail[:220]}")
