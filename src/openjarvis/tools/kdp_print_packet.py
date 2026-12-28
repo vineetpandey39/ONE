@@ -208,7 +208,13 @@ def build_wrap_cover(front_image: str | Path, target_pdf: str | Path, *,
     backdrop = edge.resize((1, 1), Image.LANCZOS).getpixel((0, 0))
 
     wrap = Image.new("RGB", (width_px, height_px), backdrop)
-    wrap.paste(front, (width_px - panel_w, 0))
+    # Keep even edge-to-edge lettering inside the trimmed front, away from spine and bleed.
+    safe = round(0.40 * DPI)
+    art_w = round(trim_w * DPI) - 2 * safe
+    art_h = round(trim_h * DPI) - 2 * safe
+    front.thumbnail((art_w, art_h), Image.LANCZOS)
+    wrap.paste(front, (width_px - panel_w + (round(trim_w * DPI) - front.width) // 2,
+                       (height_px - front.height) // 2))
 
     target = Path(target_pdf)
     target.parent.mkdir(parents=True, exist_ok=True)

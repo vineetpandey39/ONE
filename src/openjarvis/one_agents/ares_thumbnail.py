@@ -680,44 +680,55 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
             visual = next((str(row["left_usp"]) for row in variants
                            if sonia_thumbnail_bible.usable_story_visual(str(row.get("left_usp") or ""))),
                           f"One recognisable, large-scale view of {destination} grounded in the title")
-        prompt = sonia_thumbnail_bible.image_prompt(
-            title=pkg['recommended_title'], destination=destination, visual=visual,
-            expression=variant['sonia_expression'], hook=variant['text'], layout=layout,
-            text_zone=float(variant.get('text_zone', 0.38)))
         from openjarvis.one_agents import sonia_thumbnail_variety
         variety = sonia_thumbnail_variety.saved_plan(
             out_dir / f"variant-{variant_index + 1}-variety.json",
             title=pkg['recommended_title'], visual=visual, history=history,
             variant_index=variant_index, content_format="long_form")
-        prompt += sonia_thumbnail_variety.prompt(variety)
-        if variant.get("art_reference"):
-            from . import yatra_art_plan
-            prompt += yatra_art_plan.direction(variant)
-        prompt += sonia_thumbnail_bible.IMAGE_DIRECTION
-        if variant.get('format_key') != 'structured_glow' or style == BLACK_DUAL_COLOUR_STYLE:
-            prompt += style_prompt(style, history, variant_index)
-        if style != BLACK_DUAL_COLOUR_STYLE:
-            prompt += structured_glow_prompt(variant)
-        # Identity is not a creative variable. ChatGPT receives both the
-        # selected pose/outfit and the clearest approved face anchor, and must
-        # preserve Sonia naturally in the destination scene. Never turn the
-        # approved photo into a card or framed portrait.
-        prompt += ("\n\nVARIANT DIRECTION (mandatory): Composition: "
-                   + str(variety["direction"])
-                   + ". Sonia posture: " + str(variant.get("posture") or "close-up")
-                   + ". Gesture: " + str(variant.get("gesture") or "only the approved story gesture, with natural anatomically correct hands")
-                   + ". Creative variation belongs in the story object, depth, lighting, layout and typography."
-                   + "\n\nCHATGPT IDENTITY CONTRACT (mandatory): Show Sonia naturally integrated into the destination "
-                     "scene with no portrait card, frame, border, arch or split-screen container. Copy her facial "
-                     "identity from the attached approved reference sheet: exact head shape, forehead, eyebrow "
-                     "shape, eye spacing, nose, cheeks, lips, jawline, skin tone, age and natural skin texture. "
-                     "Do not beautify, de-age, reshape or substitute another woman. Preserve anatomically correct "
-                     "hands and the requested gesture. Keep all thumbnail typography out of the generated image; "
-                     "the deterministic compositor adds the exact text afterward.")
         sheet = reference_sheet(portrait, Path(thumb["portrait_library"]),
                                 out_dir / "reference-sheet.jpg", always_anchor=True)
-        if sheet["panels"] == 2:
-            prompt += REFERENCE_SHEET_NOTE
+        from . import yatra_full_art
+        full_art = yatra_full_art.enabled(pkg, root)
+        if full_art:
+            from . import yatra_art_plan
+            try:
+                script = yatra_art_plan.scenes(root)
+            except (ValueError, OSError, KeyError, TypeError, IndexError):
+                script = []
+            prompt, lettering = yatra_full_art.brief(
+                pkg, variant, visual, variety, layout, variant_index, script, style == BLACK_DUAL_COLOUR_STYLE)
+        else:
+            prompt = sonia_thumbnail_bible.image_prompt(
+                title=pkg['recommended_title'], destination=destination, visual=visual,
+                expression=variant['sonia_expression'], hook=variant['text'], layout=layout,
+                text_zone=float(variant.get('text_zone', 0.38)))
+            prompt += sonia_thumbnail_variety.prompt(variety)
+            if variant.get("art_reference"):
+                from . import yatra_art_plan
+                prompt += yatra_art_plan.direction(variant)
+            prompt += sonia_thumbnail_bible.IMAGE_DIRECTION
+            if variant.get('format_key') != 'structured_glow' or style == BLACK_DUAL_COLOUR_STYLE:
+                prompt += style_prompt(style, history, variant_index)
+            if style != BLACK_DUAL_COLOUR_STYLE:
+                prompt += structured_glow_prompt(variant)
+            # Identity is not a creative variable. ChatGPT receives both the
+            # selected pose/outfit and the clearest approved face anchor, and must
+            # preserve Sonia naturally in the destination scene. Never turn the
+            # approved photo into a card or framed portrait.
+            prompt += ("\n\nVARIANT DIRECTION (mandatory): Composition: "
+                       + str(variety["direction"])
+                       + ". Sonia posture: " + str(variant.get("posture") or "close-up")
+                       + ". Gesture: " + str(variant.get("gesture") or "only the approved story gesture, with natural anatomically correct hands")
+                       + ". Creative variation belongs in the story object, depth, lighting, layout and typography."
+                       + "\n\nCHATGPT IDENTITY CONTRACT (mandatory): Show Sonia naturally integrated into the destination "
+                         "scene with no portrait card, frame, border, arch or split-screen container. Copy her facial "
+                         "identity from the attached approved reference sheet: exact head shape, forehead, eyebrow "
+                         "shape, eye spacing, nose, cheeks, lips, jawline, skin tone, age and natural skin texture. "
+                         "Do not beautify, de-age, reshape or substitute another woman. Preserve anatomically correct "
+                         "hands and the requested gesture. Keep all thumbnail typography out of the generated image; "
+                         "the deterministic compositor adds the exact text afterward.")
+            if sheet["panels"] == 2:
+                prompt += REFERENCE_SHEET_NOTE
     except (RuntimeError, KeyError, IndexError) as exc:
         return {"ok": False, "stage": "plan", "error": f"{type(exc).__name__}: {exc}"}
 
@@ -728,6 +739,9 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
             # another candidate.  The late failure must not replace that bound
             # winner with a continuity fallback.
             return approved
+        if full_art:
+            return {"ok": False, "stage": "generation", "error": reason,
+                    "repair_scope": "thumbnail_only", "topic_rejection": False}
         try:
             base = _local_fallback_base(portrait, str(pkg.get("destination") or "Travel"),
                                         out_dir / f"variant-{variant_index + 1}-local-base.png")
@@ -800,18 +814,22 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     try:
         # Each variant writes its own file; only the experiment promotes a QC-passed winner to final.png. A failed
         # variant used to overwrite final.png, and the upload gate shipped it (Air France, 2026-10-09).
-        hook_min_font = variant.get('min_font') or (84 if len(str(variant["text"]).split()) == 1
-                         and len(str(variant["text"])) > 8 else thumbnail_compose.MIN_FONT)
-        composed = thumbnail_compose.compose(Path(finish["path"]), variant["text"],
-                                              out_dir / f"variant-{variant_index + 1}-final.png",
-                                              primary=tuple(variant.get("primary_colour", [255, 255, 255])),
-                                              accent=tuple(variant.get("accent_colour", [255, 214, 0])),
-                                              side=text_side, min_font=hook_min_font,
-                                              vertical_anchor=str(variant.get("vertical_anchor") or "adaptive"),
-                                              typography=str(variant.get("typography") or "outline"),
-                                              text_zone=float(variant.get('text_zone', 0.38)),
-                                              max_words=int(variant.get('max_words', 3)))
-    except (ValueError, OSError) as exc:
+        if full_art:
+            composed = yatra_full_art.finish(finish["path"], out_dir / f"variant-{variant_index + 1}-final.png",
+                                             lettering, text_side)
+        else:
+            hook_min_font = variant.get('min_font') or (84 if len(str(variant["text"]).split()) == 1
+                             and len(str(variant["text"])) > 8 else thumbnail_compose.MIN_FONT)
+            composed = thumbnail_compose.compose(Path(finish["path"]), variant["text"],
+                                                  out_dir / f"variant-{variant_index + 1}-final.png",
+                                                  primary=tuple(variant.get("primary_colour", [255, 255, 255])),
+                                                  accent=tuple(variant.get("accent_colour", [255, 214, 0])),
+                                                  side=text_side, min_font=hook_min_font,
+                                                  vertical_anchor=str(variant.get("vertical_anchor") or "adaptive"),
+                                                  typography=str(variant.get("typography") or "outline"),
+                                                  text_zone=float(variant.get('text_zone', 0.38)),
+                                                  max_words=int(variant.get('max_words', 3)))
+    except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
         return {"ok": False, "stage": "compose", "lao_job": lao_job, "base": str(base), "error": str(exc)}
     receipt = {"ok": composed["qc"]["ok"], "path": composed["path"], "qc": composed["qc"], "base": str(base),
                "lao_job": lao_job, "portrait": str(portrait), "variant": variant["name"], "text": variant["text"],
@@ -826,6 +844,8 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     approved = valid_editorial_approval(root)
     if approved:
         return approved
+    if full_art:
+        receipt.update(prompt_source="yatra_full_art", rendered_text=lettering)
     # A per-variant receipt must not overwrite the experiment decision.  The
     # old shared receipt always described variant 3, even when variant 1/2 won.
     (out_dir / f"variant-{variant_index + 1}-receipt.json").write_text(

@@ -644,6 +644,9 @@ def run(job, task, data_dir, *, browser_authorized):
     try:
         result["artifacts"] = preflight_files(task)
         if browser_authorized:
+            hold = Path(data_dir) / 'google-play-books' / ('hold-' + task['account'] + '.json')
+            if hold.exists() and not result.get('submission_intent'):
+                raise PermissionError('Publisher account deactivated; verify reinstatement before releasing account hold')
             result.update(probe(task, Path(data_dir) / "resource-leases"))
         with closing(ApprovalStore()) as approvals:
             release_approval = None
