@@ -75,7 +75,7 @@ def hand_check(answer, require_grip=False, *, detail_only=False):
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
-def _image(path, crop=None):
+def _image(path, crop=None, *, vertical=False):
     with Image.open(path) as source:
         image=ImageOps.exif_transpose(source).convert('RGB')
         if crop is not None:
@@ -83,7 +83,7 @@ def _image(path, crop=None):
             if not (0<=x<x2<=image.width and 0<=y<y2<=image.height):
                 raise ValueError("Invalid grip detail")
             image=image.crop(crop)
-        image.thumbnail((768,512))
+        image.thumbnail((512,896) if vertical else (768,512))
         output=io.BytesIO();image.save(output,'JPEG',quality=86)
     return base64.b64encode(output.getvalue()).decode('ascii')
 
@@ -114,7 +114,7 @@ def grip_detail(path, box, terms, request, dorsal=False):
 
 def ask(payload,images,*,detail_only=False):
     names=local_llm.installed()
-    priority=('qwen3.5:9b','ministral-3:3b') if detail_only or payload.get('grip_region') else ('ministral-3:3b','qwen3.5:9b')
+    priority=('qwen3.5:9b','ministral-3:3b') if detail_only or payload.get('grip_region') or payload.get('vertical_review') else ('ministral-3:3b','qwen3.5:9b')
     model=next((name for name in priority if name in names),None)
     if not model:raise RuntimeError('No installed Sonia vision-review model')
     body={'model':model,'stream':False,'think':False,'format':'json','keep_alive':0,
@@ -173,7 +173,7 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
                     width,height=original.size
                 payload["grip_region"]=[round(v*100/d,1) for v,d in zip(row["grip_box"],[width,height,width,height])]
                 payload["instruction"]+=" Inspect the possible hand in grip_region (left,top,right,bottom percentages from top left) at the edge. Identify the surface visually. Do not assume contact."
-            response,model=(request or ask)(payload,[_image(reference),_image(row['path'])])
+            response,model=(request or ask)(payload,[_image(reference),_image(row['path'],vertical=True) if row.get('vertical') else _image(row['path'])])
             answers=response.get('candidates',[])
             if len(answers)!=1:continue
             answer=answers[0];score=answer.get('story_score')

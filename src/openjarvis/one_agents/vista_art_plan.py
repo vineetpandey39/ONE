@@ -16,7 +16,7 @@ def save(path, data):
 def prepare(spec, folder):
     script=[str(s).strip() for s in spec["lines"] if str(s).strip()]
     brief=spec["thumbnail_brief"]
-    key=hashlib.sha256(json.dumps([spec["title"],script,brief],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    key=hashlib.sha256(json.dumps([spec["title"],script,brief,spec.get("design"),spec.get("destination")],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     work=folder/"short-research"/key
     work.mkdir(parents=True,exist_ok=True)
     receipt=work/"plan.json"
@@ -29,7 +29,10 @@ def prepare(spec, folder):
     import os
     dataset=Path(os.environ.get("VISTA_RUNNER",r"C:\Users\pc\Documents\LAO\vista\production.py")).parents[1]/"yatra-map"/"ne_10m_populated_places.geojson"
     if dataset.is_file():
-        names={str(f["properties"].get("NAMEASCII","")).lower() for f in json.loads(dataset.read_text(encoding="utf8"))["features"]}
+        try:
+            names={str(f["properties"].get("NAMEASCII","")).lower() for f in json.loads(dataset.read_text(encoding="utf8"))["features"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            names=set()
         pkg["short_places"]=list(dict.fromkeys(w for w in re.findall("[a-z]{4,}",title.lower())
                                   if w in names and w not in {"nice","tour","city","visa","pass","stay","trip","travel","from","best","deal","more"}))
     if not pkg.get("short_places"):
@@ -74,7 +77,7 @@ def prepare(spec, folder):
                 hook=" ".join(str(raw).replace("|"," ").upper().strip(" ?!.").split())+"?"
                 if not re.fullmatch(r"[A-Z0-9 '-]+[?]",hook) or not 2<=len(hook.split())<=4:
                     continue
-                if not plan.bible.usable_hook(hook) or any(r["text"]==hook for r in choices):
+                if not plan.bible.hook_matches_story(hook,brief["background"]) or any(r["text"]==hook for r in choices):
                     continue
                 if any(x not in script[i] for x in re.findall(r"[0-9]+",hook)):
                     continue
@@ -108,7 +111,7 @@ def check(attempt):
     contact=bool(re.search(r"\b(?:grip|hold|grasp)(?:s|ing|ping)?\b",gesture,re.I)
                  and not re.search(r"\b(?:no|without|not|never)\b.{0,12}\b(?:grip|hold|grasp)",gesture,re.I))
     row=dict(ok=True,path=attempt["path"],text=b["headline"],story_visual=b["background"],
-             require_grip=contact,source="chatgpt")
+             require_grip=contact,vertical=True,source="chatgpt")
     def inspect(payload, images, **kwargs):
         payload={**payload,"vertical_review":(
             "This is a vertical 9:16 Short. Count the visible foreground hands separately. "
@@ -118,12 +121,18 @@ def check(attempt):
             "the visible face and shoulder. Mark uncertain when the evidence is missing.")}
         return vision.ask(payload, images, **kwargs)
     evidence=vision.review_candidates([row],reference=Path(attempt["portrait"]),
-                                       title=attempt["story_title"],visual=b["background"],request=inspect)
+                                       title=attempt["story_title"],visual=b["background"]+" (vertical hand check v2)",request=inspect)
     report=evidence.get(str(row["path"]),{})
     hand=report.get("observations",{}).get("hand_review") or {}
+    # A 2-D composited label cannot prove physical contact. Preserve the raw
+    # model answer for audit. Never relax digits, identity or proportion checks.
     imaginary_contact=hand.get("state")=="contact" and re.search(
-        r"(?:edge of (?:the )?(?:image|frame)|decision.making action|image border)",str(hand.get("evidence")),re.I)
-    if imaginary_contact or not report.get("eligible") or report.get("hand_contract_passed") is not True:
+        r"(?:edge of (?:the )?(?:image|frame|background image)|decision.making action|image border|image panel|text overlay|graphic panel)",str(hand.get("evidence")),re.I)
+    if imaginary_contact:
+        report["physical_contact_verified"]=False
+    requires_visible=contact or bool(re.search(r"\b(?:wave|waving|palms?|fist|thumbs|presenting)\b",gesture,re.I))
+    if ((contact and imaginary_contact) or (requires_visible and hand.get("state") not in ("free","contact"))
+            or not report.get("eligible") or report.get("hand_contract_passed") is not True):
         raise ValueError("VISTA thumbnail needs visual review. Preserve the finished art and retry only QC: "
                          +str(report.get("status","missing")))
     return report
