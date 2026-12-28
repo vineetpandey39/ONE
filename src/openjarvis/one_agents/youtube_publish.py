@@ -562,6 +562,12 @@ def approve_and_upload(gate_path: Path, *, synthetic: str, thumbnail: str | None
         gate.update(status="upload_failed", last_error=f"{type(exc).__name__}: {str(exc)[:300]}")
         gate_path.write_text(json.dumps(gate, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
+    # Translated captions are a separate durable job. A queue error must never replay an upload.
+    try:
+        from openjarvis.one_agents import sonia_captions
+        gate["translated_captions"] = sonia_captions.register(gate["package"], report, language, subtitle)
+    except Exception as exc:
+        gate["translated_captions"] = {"status": "registration_failed", "error": type(exc).__name__}
     gate.update(status="uploaded_private", video_id=report.get("video_id"), studio_url=report.get("studio_url"),
                 delivery_verification=report.get("delivery_verification"),
                 approved_by=approver.strip(), approval_rationale=rationale.strip(), synthetic_disclosure=synthetic,

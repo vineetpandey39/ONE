@@ -7860,8 +7860,10 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                         video_ids=planexium_targets if isinstance(planexium_targets, list) else None)
                 except Exception as exc:  # noqa: BLE001
                     planexium_posted = [{"channel": "planexium", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}]
+            from openjarvis.one_agents import sonia_captions
+            caption_reports = sonia_captions.sweep(uploader, payload.get("caption_targets") or []) if not localization_only else []
             everything = posted + planexium_posted
-            return {"agent": "ECHO", "stage": "pending_comments", "results": posted, "languages": languages,
+            return {"agent": "ECHO", "stage": "pending_comments", "results": posted, "languages": languages, "translated_captions": caption_reports,
                     "planexium": planexium_posted,
                     "content": f"{sum(1 for r in everything if r.get('posted'))} comment(s) posted; "
                                f"{sum(1 for r in everything if r.get('existing'))} existing comment(s) adopted; "
@@ -7982,6 +7984,9 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
         result = youtube_distribution.complete(
             package, localization_budget=ECHO_LANGUAGE_BUDGET_SECONDS
         )
+        if gate.get("translated_captions"):
+            from openjarvis.one_agents import sonia_captions
+            result["translated_captions"] = sonia_captions.sweep(uploader, [gate.get("video_id")])
         # The last step of Sonia's video, so the residue goes here: whether this pass uploaded the cut or found it
         # already on YouTube. Until 2026-10-08 cleanup ran only inside a fresh upload, so a re-checked video
         # (status already_uploaded) kept its ~2 GB of intermediates forever.
@@ -8540,7 +8545,9 @@ def _iris_comment_sweep(job: dict[str, Any], *, head_id: str = "ia",
         planexium_owed = planexium.pending_comment_videos()
     except Exception:  # noqa: BLE001
         planexium_owed = []
-    if not owed and not languages and not planexium_owed:
+    from openjarvis.one_agents import sonia_captions
+    caption_targets = sonia_captions.due()
+    if not owed and not languages and not planexium_owed and not caption_targets:
         return {"agent": head_name, "mode": "comment_sweep",
                 "content": "No Sonia or Planexium video owes a channel comment or a metadata language."}
     follow = stages.head_briefs_worker(
@@ -8549,10 +8556,10 @@ def _iris_comment_sweep(job: dict[str, Any], *, head_id: str = "ia",
                          f"Planexium video(s) now public, and add the missing languages on {len(languages)} upload(s)."),
         awaiting_detail="Waiting on ECHO for channel comments and languages",
         enqueue=lambda: enqueue_job("echo", json.dumps({"brand": "sonia_travel_vlogs", "stage": "pending_comments",
-                                                         "videos": owed, "languages": languages,
+                                                         "videos": owed, "languages": languages, "caption_targets": caption_targets,
                                                          "planexium": planexium_owed}),
                                     mode="execute", tier="fast", dedupe_key=f"sonia:comments:{job['id']}"))
-    return {"agent": head_name, "mode": "comment_sweep", "owed": owed, "languages": languages,
+    return {"agent": head_name, "mode": "comment_sweep", "owed": owed, "languages": languages, "caption_targets": caption_targets,
             "planexium_owed": planexium_owed,
             "handed_to": {"agent": "ECHO", "job_id": follow["id"]},
             "content": (f"{len(owed)} Sonia and {len(planexium_owed)} Planexium video(s) owe a channel comment; "
