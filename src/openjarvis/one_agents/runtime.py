@@ -7838,21 +7838,33 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             stages.set_stage("echo", stages.EXECUTING, detail)
             uploader = youtube_publish._load("youtube_api_upload")
             comment_targets = [] if localization_only else payload.get("videos", True)
-            if isinstance(comment_targets, list):
-                posted = [
-                    row
-                    for video_id in dict.fromkeys(comment_targets)
-                    if video_id
-                    for row in uploader.post_pending_comments(only_video=video_id)
-                ]
-            else:
-                posted = uploader.post_pending_comments() if comment_targets else []
-            language_targets = payload.get("languages")
-            languages = (
-                _echo_missing_languages(uploader, language_targets if isinstance(language_targets, list) else None,
-                                        checkpoint_revision=checkpoint_revision)
-                if language_targets else []
-            )
+            from openjarvis.one_agents import youtube_quota, sonia_captions
+            from urllib.error import HTTPError
+            posted, languages = [], []
+            resume = youtube_quota.paused(sonia_captions.CHANNEL)
+            try:
+                if not resume:
+                    if isinstance(comment_targets, list):
+                        posted = [
+                            row
+                            for video_id in dict.fromkeys(comment_targets)
+                            if video_id
+                            for row in uploader.post_pending_comments(only_video=video_id)
+                        ]
+                    else:
+                        posted = uploader.post_pending_comments() if comment_targets else []
+                    language_targets = payload.get("languages")
+                    languages = (
+                        _echo_missing_languages(uploader, language_targets if isinstance(language_targets, list) else None,
+                                                checkpoint_revision=checkpoint_revision)
+                        if language_targets else []
+                    )
+            except HTTPError as exc:
+                if youtube_quota.reason(exc) not in youtube_quota.DAILY:
+                    raise
+                resume = youtube_quota.reset_at()
+            if resume:
+                posted.append({"waiting": "YouTube daily quota", "retry_after": resume})
             planexium_posted: list[dict[str, Any]] = []
             planexium_targets = None if localization_only else payload.get("planexium")
             if planexium_targets:
@@ -7863,8 +7875,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                         video_ids=planexium_targets if isinstance(planexium_targets, list) else None)
                 except Exception as exc:  # noqa: BLE001
                     planexium_posted = [{"channel": "planexium", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}]
-            from openjarvis.one_agents import sonia_captions
-            caption_reports = sonia_captions.sweep(uploader, payload.get("caption_targets") or []) if not localization_only else []
+            caption_reports = sonia_captions.sweep(uploader, payload.get("caption_targets") or []) if not (localization_only or resume) else []
             everything = posted + planexium_posted
             return {"agent": "ECHO", "stage": "pending_comments", "results": posted, "languages": languages, "translated_captions": caption_reports,
                     "planexium": planexium_posted,
@@ -8549,7 +8560,14 @@ def _iris_comment_sweep(job: dict[str, Any], *, head_id: str = "ia",
     except Exception:  # noqa: BLE001
         planexium_owed = []
     from openjarvis.one_agents import sonia_captions
+    from openjarvis.one_agents import youtube_quota
     caption_targets = sonia_captions.due()
+    resume = youtube_quota.paused(sonia_captions.CHANNEL)
+    if resume:
+        if not planexium_owed:
+            return {"agent": head_name, "mode": "comment_sweep", "retry_after": resume,
+                    "content": "Sonia YouTube quota exhausted. Pending work retained for the next Pacific day."}
+        owed, languages, caption_targets = [], [], []
     if not owed and not languages and not planexium_owed and not caption_targets:
         return {"agent": head_name, "mode": "comment_sweep",
                 "content": "No Sonia or Planexium video owes a channel comment or a metadata language."}

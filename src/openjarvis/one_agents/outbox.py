@@ -44,6 +44,10 @@ UPLOADER = Path("C:/Users/pc/Documents/LAO/yatra-upload/youtube_api_upload.py")
 NAME = {"instagram": "Instagram", "facebook": "Facebook", "youtube": "YouTube"}
 
 
+class DailyQuota(RuntimeError):
+    """Retry this delivery after the Pacific reset, retaining the existing video ID."""
+
+
 class NotYet(RuntimeError):
     """Not finished and not failed for good: go on later from the saved step."""
 
@@ -360,9 +364,13 @@ def carried(entry: dict, leg: dict, trip, keep) -> dict:
         got = mod.run(Path(how["package"]), video=Path(how["video"]), thumbnail=opt("thumbnail"), synthetic=how["synthetic"], execute=True, finish=bool(prior.get("video_id")),
                       post_comment=how["post_comment"], caption=opt("caption"), caption_language=how["caption_language"])
     except urllib.error.HTTPError as exc:
+        from . import youtube_quota
+        reason = youtube_quota.reason(exc)
+        if reason in youtube_quota.DAILY:
+            raise DailyQuota(reason) from None
         if exc.code == 400 and "oauth2" not in str(exc.url or "") and "/token" not in str(exc.url or ""):
             raise GiveBack("YouTube refused this video's details (400). The agent has to correct them") from None
-        raise NotYet("Google no longer accepts this sign-in. Sign in again" if exc.code in (400, 401) else f"YouTube answered {exc.code}" + (". The daily limit may be used up" if exc.code == 403 else "")) from None
+        raise NotYet("Google no longer accepts this sign-in. Sign in again" if exc.code in (400, 401) else f"YouTube answered {exc.code}" + (f" ({reason})" if reason else "")) from None
     except (ValueError, KeyError, FileNotFoundError, PermissionError) as exc:
         raise GiveBack(f"{type(exc).__name__}: {exc}") from exc
     except Exception as exc:
@@ -428,6 +436,11 @@ def run(key: str, wait: float = 0) -> dict:
                 trip.landed(f"{NAME[platform]} shows it.", got.get("permalink"), got.get("visibility", "public"), got["id"] if platform == "youtube" else None, already=bool(got.get("already")))
             except universe.SwitchedOff as exc:
                 keep(state="off", why=str(exc)); trip.skipped(str(exc))
+            except DailyQuota as exc:
+                from . import youtube_quota
+                until = youtube_quota.reset_at()
+                keep(state="waiting", next=until, quota_until=until, why=str(exc))
+                trip.failed(str(exc), fix="Automatic retry after Pacific quota reset", needs_you=False)
             except GiveBack as exc:
                 keep(state="stuck", why=universe.clean(exc)); trip.failed(leg["why"], fix="The agent has to correct the content", needs_you=True)
             except Exception as exc:  # noqa: BLE001 - every other stop is saved and tried again from here
@@ -505,9 +518,11 @@ def carry(profile: str, title: str, how: dict) -> dict:
         leg = entry["legs"]["youtube"]
         if leg["state"] != "posted":  # the agent may bring corrected details for the same video
             entry.update(title=" ".join(title.split())[:120], youtube=how, job=JOB.get(), created=time.time(), claimed=False)
-            leg.update(state="waiting", next=0, tries=0 if leg["state"] == "stuck" else leg["tries"]); save(entry)
+            leg.update(state="waiting", next=leg.get("quota_until", 0), tries=0 if leg["state"] == "stuck" else leg["tries"]); save(entry)
     for _ in range(3):
         entry = load(key); leg = entry["legs"]["youtube"]
+        if leg.get("quota_until", 0) > time.time() and leg["state"] == "waiting":
+            break
         if leg["state"] not in FINAL:
             time.sleep(max(0, min(330, leg["next"] - time.time()))); entry = _send(key); leg = entry["legs"]["youtube"]
         if leg["state"] in FINAL or leg["next"] - time.time() > 330:

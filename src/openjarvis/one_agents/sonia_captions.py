@@ -13,10 +13,11 @@ from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 
 from .youtube_channels import SONIA
+from . import youtube_quota
 
 CHANNEL = "UCyqSprXlCEpBXMQRdkstLqA"
 DEFAULT = ("en", "bn", "ta", "te", "mr", "gu", "pa", "ur", "es", "pt-BR", "id", "th", "vi", "ar")
-COST_LIMIT = 7800  # project-shared quota, reserve room for other ONE operations
+COST_LIMIT = 3600  # project-shared quota, reserve room for other ONE operations
 CLOCK = re.compile(r"^(\d{2,}):([0-5]\d):([0-5]\d),(\d{3})$")
 
 
@@ -167,7 +168,8 @@ def validate(original, translated):
 def download(access, track, lang):
     url = "https://www.googleapis.com/youtube/v3/captions/" + quote(track, safe="")
     url += "?" + urlencode({"tfmt":"srt","tlang":lang})
-    with urlopen(Request(url,headers={"Authorization":"Bearer "+access}),timeout=40) as r:
+    request = Request(url,headers={"Authorization":"Bearer "+access})
+    with youtube_quota.observe(urlopen,request,"",CHANNEL,timeout=40) as r:
         return r.read().decode("utf-8-sig")
 
 
@@ -195,6 +197,9 @@ def process(u, vid, limit=4):
             body = (path.parent/"source.srt").read_bytes()
             if hashlib.sha256(body).hexdigest()!=s["source_hash"]:
                 raise ValueError("source changed")
+            if youtube_quota.paused(CHANNEL):
+                raise OverflowError("project daily quota")
+            charge(2)
             access,_ = u.refresh_access(u.load_credentials())
             if u.verify_channel(access)["id"]!=CHANNEL or u._own_video(access,vid)["snippet"]["channelId"]!=CHANNEL:
                 raise ValueError("wrong channel")
@@ -254,7 +259,7 @@ def process(u, vid, limit=4):
                 s["next"]=time.time()+6*3600
         except Exception as exc:
             s["error"]=type(exc).__name__
-            if isinstance(exc, OverflowError) or getattr(exc,"code",None)==403:
+            if isinstance(exc, OverflowError) or youtube_quota.reason(exc) in youtube_quota.DAILY:
                 now=datetime.now(ZoneInfo("America/Los_Angeles"))
                 s["next"]=(now+timedelta(days=1)).replace(hour=0,minute=10,second=0).timestamp()
         checkpoint()
