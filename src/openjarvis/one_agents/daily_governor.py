@@ -337,6 +337,11 @@ def choose_batch(now=None):
                 continue
             payload=json.loads(item['payload'])
             job=payload.get('job') or payload
+            if str(job.get('error') or '').startswith('Cancelled by user'):
+                reason='Stopped by the owner from the dashboard; no AI repair'
+                db.execute("UPDATE obligations SET state='blocked',reason=? WHERE key=?",(reason,item['key']))
+                db.execute('INSERT OR REPLACE INTO repair_gates VALUES(?,?,?,?,?,?,?)',(item['key'],item['fingerprint'],'hold','light',0,'{}',reason))
+                continue
             if job.get('status') in {'queued','running','accepted'}:
                 db.execute("UPDATE obligations SET state='waiting',reason='Local monitor: production active; waiting for job transition' WHERE key=?",(item['key'],))
                 continue
@@ -429,6 +434,12 @@ def finish_batch(rid, batch, response, cli):
             if state=='blocked' and difficult and tier=='light' and rounds<3:
                 mode,tier='ready','astra'
             elif state in {'waiting','blocked'} and result.get('blocker_kind')=='transient' and rounds<3:
+                mode='ready'
+            # A repair whose answer or receipt was unusable is not finished: look again, up to three rounds in all.
+            # A timeout may still be running, and a folder outside the work roots fails the same way every time.
+            elif (state=='blocked' and rounds<3 and needs_repair(item) and item['day']==day_bounds()[0]
+                  and (not result or reason.startswith('Verification rejected:'))
+                  and 'timed out' not in reason and 'outside work roots' not in reason):
                 mode='ready'
             retry_at=response.get('retry_at')
             if retry_at:
