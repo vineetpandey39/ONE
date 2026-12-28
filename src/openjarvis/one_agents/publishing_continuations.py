@@ -141,6 +141,9 @@ def _reserve_failed_kdp(job_id: str, *, business_date: str, phase: str):
 
 
 def tick(connect, enqueue, *, now=None):
+    from . import kdp_bold_recovery, runtime
+    if connect is runtime._connect:
+        kdp_bold_recovery.sweep(connect)
     now = now or datetime.now(timezone.utc).timestamp()
     with connect() as db:
         rows = [dict(row) for row in db.execute(

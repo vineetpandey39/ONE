@@ -684,6 +684,10 @@ def serve():
         while True:
             error=''
             try:
+                # Resolve known pre-upload failures before assigning AI investigations.
+                from . import kdp_bold_recovery, runtime
+                if runtime._db_path().resolve() == (DATA / 'agent_queue.db').resolve():
+                    kdp_bold_recovery.sweep(runtime._connect)
                 discover()
                 from . import governor_routing
                 governor_routing.local_pass(sys.modules[__name__])
