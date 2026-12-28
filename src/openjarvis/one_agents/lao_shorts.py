@@ -66,6 +66,9 @@ def deliver(line, key, video, entry, trip, keep):
                 return dict(video_id=vid, state=prior.get("privacy","private"),
                             permalink=f"https://youtube.com/shorts/{vid}")
         if not mark:
+            for other in base.glob("*.mp4"):
+                if other != master and mod._session_file(other).exists() and mod.file_sha256(other) == digest:
+                    raise NotYet("Matching file already has an API upload session")
             row = line.after_reel(key, {**entry["youtube"], "final_video_with_audio": {"path": str(video)}}, entry["title"])
             if not row.get("quota_exceeded") or row.get("video_id"):
                 return row
@@ -132,15 +135,27 @@ def channel(page):
 
 def check_matches(page, mark):
     title = mark["package"]["recommended_title"]
-    search = page.locator('input#query, input[placeholder*="Search across your channel"]').first
-    search.fill(title)
-    page.wait_for_timeout(1300)
-    area = page.locator("ytcp-search-dialog:visible,ytcp-search-results:visible,ytcp-search-content:visible").first
-    area.wait_for()
-    text = area.inner_text()
-    if not re.search(r"No results|No videos found|No matching", text, re.I):
-        raise RuntimeError("Studio search has a possible existing Short; no new upload")
-    page.keyboard.press("Escape")
+    rows = page.locator('ytcp-video-row')
+    page.locator("ytcp-video-section-content").first.wait_for()
+    page.get_by_text(re.compile(r"\d+\s*[–-]\s*\d+\s+of\s+\d+|No content available|No Shorts", re.I)).first.wait_for()
+    for _ in range(500):
+        content = page.locator("body").inner_text()
+        counter = re.search(r"(\d+)\s*[–-]\s*(\d+)\s+of\s+([\d,]+)", content)
+        if not counter:
+            if re.search(r"No content available|No Shorts", content, re.I) and not rows.count():
+                return
+            raise RuntimeError("Cannot verify Studio Shorts list")
+        first, last, total = (int(n.replace(",","")) for n in counter.groups())
+        if rows.count() != last - first + 1:
+            raise RuntimeError("Incomplete Studio list; retry later")
+        for row in rows.all_inner_texts():
+            if title.casefold() in row.casefold() or Path(mark["package"]["master"]).stem.replace("-"," ") in row:
+                raise RuntimeError("Possible existing Short in Studio; review before sending")
+        if last == total:
+            return
+        page.get_by_role("button",name=re.compile("Next page", re.I)).first.click()
+        page.get_by_text(counter[0],exact=True).first.wait_for(state="hidden")
+    raise RuntimeError("Could not check all Shorts")
 
 
 def verify(page, mark, save):
@@ -164,38 +179,47 @@ def submit(page, mark, save, trip):
     if mark.get("id"):
         return verify(page, mark, save)
     if mark.get("started"):
+        check_matches(page, mark)
         raise RuntimeError("Uncertain Studio submission; existing draft must be reconciled, never re-upload")
     pkg = mark["package"]
     check_matches(page, mark)
-    page.locator("#create-icon").first.click()
-    page.locator("#text-item-0").first.click()
-    file = page.locator('input[type=file]').first
-    file.wait_for(state="attached")
+    page.get_by_role("button", name="Create", exact=True).click()
+    page.get_by_role("menuitem", name="Upload videos", exact=True).click()
+    with page.expect_file_chooser() as uploading:
+        page.get_by_role("button", name="Select files", exact=True).click()
     universe.require("aibyvineet","youtube")
+    if not page.locator(f'a[href="/channel/{CHANNEL}"]').count():
+        raise RuntimeError("Channel changed during upload preparation")
     trip.step("uploading")
     save(started=time.time())
-    file.set_input_files(pkg["master"])
-    dialog = page.locator("ytcp-uploads-dialog")
-    title = dialog.locator("#title-textarea #textbox")
+    uploading.value.set_files(pkg["master"])
+    title = page.get_by_role("textbox",name=re.compile("Add a title"))
     title.wait_for(timeout=60000)
-    url = dialog.locator("a[href*='youtu.be/'],a[href*='/shorts/']").first
-    url.wait_for(state="attached",timeout=60000)
+    url = page.locator("a[href*='youtu.be/']:visible,a[href*='/shorts/']:visible").filter(
+        has_text=re.compile(r"^https://(youtu\.be/|youtube\.com/shorts/)"))
+    url.wait_for(timeout=60000)
     vid = re.search(r"(?:youtu.be/|/shorts/)([\w-]{11})", url.get_attribute("href"))[1]
     save(id=vid)
     title.fill(pkg["recommended_title"]+" #Shorts")
-    dialog.locator("#description-textarea #textbox").fill(pkg["description"])
-    dialog.locator('[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]').first.click()
-    dialog.locator('#toggle-button').first.click()
-    dialog.locator('[name="VIDEO_CONTAINS_SYNTHETIC_MEDIA_YES"], [name="VIDEO_ALTERED_CONTENT_YES"]').first.click()
-    for _ in range(3):
-        dialog.locator("#next-button").click()
-        page.wait_for_timeout(700)
-    dialog.locator('[name="PRIVATE"]').first.click()
-    dialog.get_by_text(re.compile("Upload complete|Checks complete|Processing complete", re.I)).first.wait_for(timeout=240000)
-    if mark["public"]:
-        dialog.locator('[name="PUBLIC"]').first.click()
+    page.get_by_role("textbox",name=re.compile("Tell viewers")).fill(pkg["description"])
+    page.get_by_role("radio",name=re.compile("not made for kids")).click()
+    more = page.get_by_text("Show more",exact=True)
+    if more.is_visible():
+        more.click()
+    page.get_by_role("radio",name="Yes, AI was used",exact=True).click()
+    page.get_by_role("textbox", name="Tags",exact=True).fill(",".join(pkg["tags"])+",")
+    language = page.get_by_role("button",name=re.compile("^Video language ")).last
+    if language.is_visible() and "Hindi" not in language.inner_text():
+        language.click()
+        page.get_by_role("option",name="Hindi",exact=True).click()
+    page.get_by_text(re.compile(r"Checks complete.*No issues found",re.I)).first.wait_for(timeout=240000)
+    for step in ["Video elements","Checks","Visibility"]:
+        page.get_by_role("button",name="Next",exact=True).click()
+        page.get_by_role("tab",name=step,selected=True,exact=True).wait_for()
+    public = mark["public"]
+    page.get_by_role("radio",name="Public" if public else "Private",exact=True).click()
     universe.require("aibyvineet","youtube")
-    dialog.locator("#done-button").click()
-    dialog.wait_for(state="hidden",timeout=90000)
+    page.get_by_role("button",name="Publish" if public else "Save",exact=True).click()
+    page.get_by_role("button",name="Publish" if public else "Save",exact=True).wait_for(state="hidden",timeout=90000)
     trip.step("publishing")
     verify(page, mark, save)
