@@ -98,6 +98,10 @@ def _path() -> Path:
     return path
 
 
+def _lock_path() -> Path:
+    return _path().with_suffix(".lock")
+
+
 def get_stages() -> dict[str, dict[str, Any]]:
     """Every agent's current stage. Never raises — a missing or corrupt file
     just means 'nobody is mid-flow', which is the correct default.
@@ -162,7 +166,26 @@ def get_stages() -> dict[str, dict[str, Any]]:
 
 def set_stage(agent_id: str, stage: str, detail: str = "", **extra: Any) -> None:
     """Record an agent's stage. Best-effort: a failure here must never take
-    down the job that is actually doing the work."""
+    down the job that is actually doing the work.
+
+    Locked around the read-modify-write: multiple heads' watch jobs call this
+    at the same moment (one sweep tick fires `watch` for several agents at
+    once), and without a lock two concurrent read-then-write-whole-file calls
+    can lose each other's updates -- confirmed live 2026-12-28, where IRIS's
+    own ``clear_stage`` in a `finally` block was clobbered by a concurrent
+    writer that had already read the file before the clear landed, leaving
+    IRIS stuck "busy" for ~2.5h and wrongly declining a real scheduled job.
+    """
+    try:
+        from filelock import FileLock
+
+        with FileLock(str(_lock_path()), timeout=5):
+            _set_stage_locked(agent_id, stage, detail, **extra)
+    except Exception:  # noqa: BLE001 - telemetry must not break execution
+        pass
+
+
+def _set_stage_locked(agent_id: str, stage: str, detail: str = "", **extra: Any) -> None:
     try:
         stages = get_stages()
         if agent_id == 'yatra' and stage not in _TERMINAL:
