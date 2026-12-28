@@ -66,81 +66,102 @@ def _feature_mask(size: tuple[int, int], face: tuple[int, int, int, int]) -> Ima
     return mask.filter(ImageFilter.GaussianBlur(max(2, w // 80)))
 
 
-def clear_skin(image: Image.Image, strength: float = 0.82) -> tuple[Image.Image, int]:
-    """Remove compact temporary spots without smoothing intact facial texture."""
-    try:
-        import cv2
-        import numpy as np
-    except ImportError:
-        return image, 0
+def _skin_region(rgb, box, protect=True):
+    """Restrict edits to facial skin inside the contour, away from hair and landmarks."""
+    import cv2
+    import numpy as np
+
+    x, y, w, h = box
+    yy, xx = np.ogrid[:rgb.shape[0], :rgb.shape[1]]
+    u, v = (xx - x) / w, (yy - y) / h
+    interior = ((u - .5) / .385) ** 2 + ((v - .48) / .49) ** 2 < 1
+    lum, cr, cb = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb))
+    skin = interior & (lum > 65) & (cr >= 132) & (cr <= 192) & (cb >= 72) & (cb <= 135)
+    # Avoid loose strands and shadow boundaries. The forehead and cheeks are separate
+    # islands so no correction can cross the eyes, nose, smile lines or lips.
+    forehead = (v < .21) & (u > .30) & (u < .70)
+    cheeks = (v > .49) & (v < .77) & ((u < .305) | (u > .695))
+    protected = np.asarray(_feature_mask((rgb.shape[1], rgb.shape[0]), box)) > 32
+    return skin & ~protected & (forehead | cheeks), skin & ~(protected & protect)
+
+
+def _correct_spots(image, box, strength):
+    import cv2
+    import numpy as np
+
+    rgb = np.asarray(image.convert("RGB"))
+    skin, _ = _skin_region(rgb, box)
+    w = box[2]
+    radius = max(4, round(w * .045))
+    x, y, w, h = box
+    local = rgb.copy()
+    roi = np.s_[max(0, y-radius):y+h+radius, max(0, x-radius):x+w+radius]
+    local[roi] = cv2.medianBlur(rgb[roi], radius * 2 + 1)
+    diff = local.astype(np.float32) - rgb
+    darkness = diff.mean(axis=2)
+    redness = (diff[..., 1] + diff[..., 2]) * .5 - diff[..., 0]
+    candidates = skin & ((darkness > 13) | ((darkness > 5) & (redness > 2)) | (redness > 10))
+    opened = cv2.morphologyEx(candidates.astype("uint8"), cv2.MORPH_OPEN,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
+    keep = np.zeros(len(stats), dtype=bool)
+    for i, (_, _, dx, dy, area) in enumerate(stats[1:], 1):
+        keep[i] = (area >= 5 and max(dx, dy) <= max(8, .076*w)
+                   and max(dx, dy) <= 3 * min(dx, dy) and area >= .24*dx*dy)
+    # A small dark centre may touch a broader shadow. Isolate compact cores
+    # at a second threshold instead of painting over the entire shadow.
+    fine = cv2.medianBlur(rgb, 9)
+    fine_delta = (fine.astype(np.float32) - rgb).mean(axis=2)
+    cores = (skin & (darkness > 23) & (fine_delta > 12)).astype("uint8")
+    _, core_labels, core_stats, _ = cv2.connectedComponentsWithStats(cores)
+    compact = np.zeros(len(core_stats), dtype=bool)
+    for i, (_, _, dx, dy, area) in enumerate(core_stats[1:], 1):
+        compact[i] = (area >= 4 and max(dx, dy) <= max(6, .045*w)
+                      and max(dx, dy) <= 2.3 * min(dx, dy) and area >= .32*dx*dy)
+    spots = keep[labels] | compact[core_labels]
+    pad = max(1, round(w / 160))
+    expanded = cv2.dilate(spots.astype("uint8"), np.ones((2*pad+1, 2*pad+1), np.uint8))
+    mask = (expanded.astype(bool) & skin).astype("uint8") * 255
+    corrected = cv2.inpaint(rgb, mask, max(2, pad*2), cv2.INPAINT_TELEA)
+    alpha = cv2.GaussianBlur(mask, (0, 0), max(.7, pad/2)) * strength
+    alpha[~skin] = 0
+    cleared = Image.composite(Image.fromarray(corrected), image.convert("RGB"),
+                              Image.fromarray(alpha.clip(0, 255).astype("uint8")))
+    return cleared, spots
+
+
+def clear_skin(image: Image.Image, strength: float = 0.92) -> tuple[Image.Image, int]:
     boxes = faces(image)
     if not boxes:
         return image, 0
+    return _correct_spots(image, boxes[0], strength)[0], 1
+
+
+def _light(image, face, allowed, lift):
+    import cv2
+    import numpy as np
+
     rgb = np.asarray(image.convert("RGB"))
-    feature_pil = _feature_mask(image.size, boxes[0])
-    feature_arr = np.asarray(feature_pil)
-    # Remove compact dark/red blemishes against the local skin tone before
-    # smoothing.  Feature zones are excluded, so eyes, brows, nostrils and
-    # lips cannot be mistaken for acne.
-    skin = np.zeros(rgb.shape[:2], dtype=np.uint8)
-    for x, y, w, h in boxes:
-        cv2.ellipse(skin, (x + w // 2, y + int(h * .56)),
-                    (int(w * .47), int(h * .55)), 0, 0, 360, 255, -1)
-        skin[y + int(h * .76):, :] = 0  # a hand may overlap the lower face
-    ycrcb = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
-    skin_colour = (
-        (ycrcb[..., 0] > 55) & (ycrcb[..., 1] >= 128) & (ycrcb[..., 1] <= 190)
-        & (ycrcb[..., 2] >= 72) & (ycrcb[..., 2] <= 138)
-    )
-    skin[~skin_colour] = 0
-    skin[feature_arr > 48] = 0
-    local = cv2.medianBlur(rgb, 21)
-    dark_delta = local.mean(axis=2) - rgb.mean(axis=2)
-    red_delta = rgb[..., 0].astype(np.float32) - (
-        rgb[..., 1].astype(np.float32) + rgb[..., 2].astype(np.float32)
-    ) / 2.0
-    local_red_delta = local[..., 0].astype(np.float32) - (
-        local[..., 1].astype(np.float32) + local[..., 2].astype(np.float32)
-    ) / 2.0
-    red_anomaly = red_delta - local_red_delta
-    blemish = np.where(
-        (skin > 0) & (dark_delta > 4.0) & ((red_anomaly > 1.5) | (dark_delta > 12.0)), 255, 0
-    ).astype(np.uint8)
-    blemish = cv2.morphologyEx(blemish, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    blemish = cv2.dilate(blemish, np.ones((5, 5), np.uint8), iterations=1)
-    corrected = cv2.inpaint(rgb, blemish, 4, cv2.INPAINT_TELEA)
-    # Never blur the whole face.  The previous median+bilateral+Gaussian stack
-    # turned natural skin into the white beauty-filter patch visible on mobile.
-    # Feather only the compact pixels classified as blemishes; every other skin
-    # pixel, including pores and natural tonal variation, remains byte-for-byte
-    # from the generated base image.
-    area = Image.fromarray(blemish, mode="L").filter(
-        ImageFilter.GaussianBlur(max(1, boxes[0][2] // 180))
-    ).point(lambda v: int(v * strength))
-    cleared = Image.composite(Image.fromarray(corrected), image.convert("RGB"), area)
-    return Image.composite(cleared, image.convert("RGB"), feature_pil), len(boxes)
+    y = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    if not allowed.any():
+        return image
+    # Lift midtones in dim portraits, taper smoothly to zero on bright highlights.
+    gain = np.clip((205 - np.median(y[allowed])) * .39, 0, 22) * lift
+    weight = cv2.GaussianBlur(allowed.astype(np.float32), (0, 0), max(2, face[2]/40))
+    weight *= np.clip(cv2.distanceTransform(allowed.astype("uint8"), cv2.DIST_L2, 3) / max(3, face[2]/45), 0, 1)
+    delta = gain * weight * allowed * np.clip((245 - y) / 60, 0, 1)
+    # Preserve hue and leave saturated channels alone.
+    delta = np.minimum(delta, 255 - rgb.max(axis=2))
+    return Image.fromarray(rgb + np.rint(delta).astype("uint8")[..., None])
 
 
 def natural_face_finish(image: Image.Image, face: tuple[int, int, int, int] | None,
                         lift: float = 1.025, warmth: float = 1.008) -> Image.Image:
-    """Apply identity-safe face lighting and subtle natural makeup toning."""
     if not face:
         return image
-    x, y, w, h = face
-    lifted = ImageEnhance.Brightness(image).enhance(lift)
-    lifted = ImageEnhance.Contrast(lifted).enhance(1.025)
-    r, g, b = lifted.split()
-    lifted = Image.merge("RGB", (
-        r.point(lambda v: min(255, int(v * warmth))),
-        g,
-        b.point(lambda v: max(0, int(v * 0.985))),
-    ))
-    area = Image.new("L", image.size, 0)
-    ImageDraw.Draw(area).ellipse(
-        (x - .06*w, y - .04*h, x + 1.06*w, y + 1.12*h), fill=92
-    )
-    area = area.filter(ImageFilter.GaussianBlur(max(8, w // 10)))
-    return Image.composite(lifted, image, area)
+    import numpy as np
+    skin = _skin_region(np.asarray(image.convert("RGB")), face, protect=False)[1]
+    return _light(image, face, skin, max(0, (lift - 1) / .025))
 
 
 def under_eye_boxes(image: Image.Image, face: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
@@ -247,18 +268,55 @@ def outline_glow(image: Image.Image, mask: Image.Image, *, spread: int = 34, str
 
 
 def retouch(base: Path, out: Path) -> dict[str, Any]:
-    """Clear compact blemishes and lightly balance the face; never add a white glow or face-wide blur."""
-    image = Image.open(base).convert("RGB")
-    found = faces(image)
-    image, face_count = clear_skin(image)
-    image = brighten_under_eyes(image, found[0] if found else None)
-    image = natural_face_finish(image, found[0] if found else None)
+    """Inspect actual saved pixels. An unsafe edit is discarded before export."""
+    original = Image.open(base).convert("RGB")
+    found = faces(original)
     out.parent.mkdir(parents=True, exist_ok=True)
-    image.save(out, "PNG", optimize=True)
-    return {
-        "path": str(out),
-        "skin_cleared_faces": face_count,
-        "face_lighting": bool(found),
-        "natural_makeup": bool(found),
-        "glow": False,
-    }
+    receipt = dict(path=str(out), skin_cleared_faces=0, face_lighting=False,
+                   natural_makeup=False, glow=False)
+    if not found:
+        original.save(out, "PNG", optimize=True)
+        return dict(receipt, pixel_qc={"status": "no_face", "verified": False})
+    import cv2
+    import numpy as np
+
+    face = found[0]
+    raw = np.asarray(original)
+    _, allowed = _skin_region(raw, face)
+    cleared, spots = _correct_spots(original, face, .92)
+    eyes = brighten_under_eyes(cleared, face)
+    feather = cv2.distanceTransform(allowed.astype("uint8"), cv2.DIST_L2, 3)
+    alpha = np.clip(feather / max(4, face[2]/35), 0, 1)
+    safe = Image.composite(eyes, cleared, Image.fromarray((alpha*255).astype("uint8")))
+    finished = _light(safe, face, allowed, 1.)
+    finished.save(out, "PNG", optimize=True)
+    with Image.open(out) as saved:
+        after = np.asarray(saved.convert("RGB"))
+    outside = int(np.count_nonzero(np.any(raw != after, axis=2) & ~allowed))
+    def contrast(arr):
+        if not spots.any():
+            return 0.
+        x, y, w, h = face
+        roi = np.s_[y:y+h, x:x+w]
+        reference = cv2.medianBlur(arr[roi], max(4, round(w * .045))*2+1)
+        return float(np.abs(arr[roi][spots[roi]].astype(float) - reference[spots[roi]]).mean())
+    before_error, after_error = contrast(raw), contrast(after)
+    def luma(arr):
+        if not allowed.any():
+            return 0.
+        return float(np.asarray(Image.fromarray(arr).convert("L"))[allowed].mean())
+    before, end = luma(raw), luma(after)
+    improved = bool(spots.any() and after_error < before_error)
+    unsafe = outside > 0 or end - before > 26 or end < before - 2
+    if unsafe:
+        original.save(out, "PNG", optimize=True)
+    passed = bool(not unsafe and allowed.any() and (improved or not spots.any())
+                  and (end > before or before >= 195))
+    receipt["pixel_qc"] = dict(status="reverted" if unsafe else "verified" if passed else "review",
+        verified=passed, protected_pixels_changed=outside, spot_pixels=int(spots.sum()),
+        spot_contrast_before=round(before_error, 2), spot_contrast_after=round(after_error, 2),
+        skin_luma_before=round(before, 2), skin_luma_after=round(end, 2))
+    if not unsafe:
+        receipt.update(skin_cleared_faces=int(improved), face_lighting=end > before,
+                       natural_makeup=end > before)
+    return receipt

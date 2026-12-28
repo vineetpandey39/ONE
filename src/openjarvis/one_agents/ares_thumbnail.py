@@ -846,6 +846,9 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
         return approved
     if full_art:
         receipt.update(prompt_source="yatra_full_art", rendered_text=lettering)
+        if not finish.get("pixel_qc", {}).get("verified"):
+            receipt.update(ok=False, stage="retouch_review", repair_scope="thumbnail_only",
+                           error="Face retouch needs review. Preserve the generated artwork.")
     # A per-variant receipt must not overwrite the experiment decision.  The
     # old shared receipt always described variant 3, even when variant 1/2 won.
     (out_dir / f"variant-{variant_index + 1}-receipt.json").write_text(
