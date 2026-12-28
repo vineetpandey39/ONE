@@ -507,6 +507,10 @@ def experiment_variants(thumb: dict[str, Any]) -> list[dict[str, Any]]:
         # Reserve the measured lane before generation. Keep the full approved
         # meaning; calendar words must never win merely because they fit.
         candidates = [text] + [str(v.get('text') or '').strip() for v in supplied]
+        # Only reuse hooks supplied for this episode. A precise approved
+        # concept still wins, including a sentence ending in a full stop.
+        candidates.extend(sonia_thumbnail_bible.explicit_hook(str(v.get('left_usp') or '')) for v in supplied)
+        candidates.append(str(thumb.get('text') or '').strip())
         fit = next(((candidate, zone, minimum)
                     for candidate in candidates if sonia_thumbnail_bible.hook_matches_story(candidate, concept)
                     for zone, minimum in ((0.38, 96), (0.38, 84), (0.44, 96), (0.44, 84), (0.48, 84))

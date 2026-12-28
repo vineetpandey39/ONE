@@ -400,11 +400,15 @@ def prepare_gate(package_path: Path, *, localization_budget_seconds: float | Non
                             f"({'; '.join(sorted({str(v.get('fallback_reason') or '') for v in receipt.get('variants') or []}))[:160]}); "
                             "ARES must regenerate it")
             thumbnails = []
-    if not thumbnails and not any(b.startswith("thumbnail is a local fallback") for b in blockers):
-        if load_policy().get("allow_without_thumbnail"):
-            warnings.append("no final thumbnail: YouTube will pick a frame until one is set in Studio")
-        else:
-            blockers.append("no final thumbnail in thumbnail/ (ARES must produce one)")
+    if not thumbnails and not any("thumbnail" in msg for msg in blockers):
+        blockers.append("no final thumbnail in thumbnail/ (ARES must produce one)")
+    if thumbnails and pkg.get("content_format") != "youtube_short":
+        from openjarvis.one_agents import sonia_art_gate
+        try:
+            sonia_art_gate.require(package_path, canonical)
+        except (OSError,ValueError) as exc:
+            blockers.append(f"thumbnail: {exc}")
+            thumbnails = []
 
     # Preserve all three QC-passed candidates for YouTube Studio's native
     # concurrent test. The private Data API upload can set only the editorial
@@ -533,8 +537,11 @@ def approve_and_upload(gate_path: Path, *, synthetic: str, thumbnail: str | None
             raise ValueError("rechecked_on must be today's date: volatile travel facts must be re-verified the day of upload")
         if not thumbnail or thumbnail not in gate.get("thumbnails", []) or not Path(thumbnail).is_file():
             raise ValueError("thumbnail must be one of the gate's thumbnails")
-    elif thumbnail and (thumbnail not in gate.get("thumbnails", []) or not Path(thumbnail).is_file()):
+    elif not thumbnail or thumbnail not in gate.get("thumbnails", []) or not Path(thumbnail).is_file():
         raise ValueError("thumbnail must be one of the gate's thumbnails")
+    if json.loads(Path(gate["package"]).read_text(encoding="utf-8")).get("content_format") != "youtube_short":
+        from openjarvis.one_agents import sonia_art_gate
+        sonia_art_gate.require(gate["package"], thumbnail)
     token = token_status()
     if not token["ok"]:
         raise ValueError("YouTube credential is not healthy: " + token["reason"])

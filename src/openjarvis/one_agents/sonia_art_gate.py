@@ -1,0 +1,119 @@
+"""Sonia long-form artwork contract, shared by packaging, ONE and release."""
+import hashlib
+import io
+import json
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+from PIL import Image, ImageChops, ImageStat, ImageOps
+
+CHANNEL = 'UCyqSprXlCEpBXMQRdkstLqA'
+
+
+def read(path):
+    return Path(path).read_text(encoding='utf8')
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def require(package, selected=None):
+    package = Path(package)
+    root = package.resolve().parent.parent
+    folder = root / 'thumbnail'
+    final = folder / 'final.png'
+    if not final.is_file() or final.resolve().parent != root / 'thumbnail':
+        raise ValueError('no final thumbnail in thumbnail/ (ARES must produce one)')
+    if selected is not None and Path(selected).resolve() != final.resolve():
+        raise ValueError('thumbnail must be the approved final.png')
+    try:
+        receipt = json.loads(read(folder / 'thumbnail-receipt.json'))
+    except (OSError, ValueError) as exc:
+        raise ValueError('thumbnail approval receipt unavailable') from exc
+    if not isinstance(receipt, dict) or receipt.get('ok') is not True:
+        raise ValueError('thumbnail approval failed')
+    if Path(receipt.get('path') or '').resolve() != final.resolve():
+        raise ValueError('thumbnail approval path mismatch')
+    actual = digest(final)
+    expected = receipt.get('sha256')
+    if receipt.get('source') != 'editorial_approval':
+        review = receipt.get('visual_review') or {}
+        winner = next((v for v in receipt.get('variants',[]) if v.get('variant') == receipt.get('winner')
+                       and v.get('ok') is True and v.get('source') != 'local_fallback'), None)
+        if not winner or not receipt.get('winner') or review.get('eligible') is not True:
+            raise ValueError('thumbnail has no eligible reviewed winner')
+        expected = review.get('image_sha256')
+    if not expected or actual != expected:
+        raise ValueError('thumbnail changed after approval')
+    with Image.open(final) as image:
+        if image.width < 640 or abs(image.width / image.height - 16/9) > .02:
+            raise ValueError('invalid long-form thumbnail dimensions')
+        image.verify()
+    return final
+
+
+def fetch(url):
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or not (parsed.hostname or '').endswith('.ytimg.com') or parsed.username:
+        raise ValueError('unexpected YouTube thumbnail origin')
+    with urlopen(url, timeout=12) as response:
+        return response.read(5_000_000)
+
+
+def compare(final, body):
+    with Image.open(io.BytesIO(body)) as remote, Image.open(final) as target:
+        if remote.width < 320:
+            raise ValueError('thumbnail readback too small')
+        def sample(image):
+            return ImageOps.fit(image.convert('RGB'), (160,90), method=Image.Resampling.LANCZOS)
+        delta = ImageChops.difference(sample(remote), sample(target))
+        return sum(ImageStat.Stat(delta).mean)/3
+
+
+def verify(package, video_id, lookup, *, attempts=5):
+    package = Path(package)
+    final = require(package)
+    expected = digest(final)
+    reason = 'no image'
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(min(2**attempt, 12))
+        row = lookup(video_id)
+        snippet = row.get('snippet', {})
+        if row.get('id') != video_id or snippet.get('channelId') != CHANNEL:
+            raise ValueError('thumbnail readback video/channel mismatch')
+        thumbs = snippet.get('thumbnails', {})
+        key = next((k for k in ('maxres','standard','high','medium') if thumbs.get(k,{}).get('url')), None)
+        if not key:
+            continue
+        try:
+            body = fetch(thumbs[key]['url'])
+            error = compare(final, body)
+        except (OSError, ValueError) as exc:
+            reason = type(exc).__name__
+            continue
+        if error > 14:
+            reason = 'different image'
+            continue
+        if digest(require(package)) != expected:
+            raise ValueError('thumbnail changed during readback')
+        proof = dict(video_id=video_id, channel_id=CHANNEL, thumbnail_sha256=expected,
+                     remote_sha256=hashlib.sha256(body).hexdigest(), size=key,
+                     mae=round(error,3), verified=True, checked_at=time.time())
+        path = package.parent / 'thumbnail-readback.json'
+        path.write_text(json.dumps(proof,indent=2),encoding='utf8')
+        return proof
+    raise RuntimeError('thumbnail verification pending on existing video: '+reason)
+
+
+def release_check(video_id, ledger, lookup):
+    rows = [r for r in ledger.values() if r.get('video_id') == video_id]
+    if len(rows) != 1 or not rows[0].get('package'):
+        raise ValueError('public release needs a unique ledger package')
+    package = Path(rows[0]['package'])
+    if json.loads(read(package)).get('content_format') == 'youtube_short':
+        return
+    return verify(package, video_id, lookup, attempts=1)

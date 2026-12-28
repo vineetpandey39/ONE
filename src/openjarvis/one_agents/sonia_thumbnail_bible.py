@@ -20,6 +20,8 @@ def explicit_hook(concept: str) -> str:
     match = re.search(r'\b(?:bold\s+)?(?:text|hook):\s*["“]([^"”]{2,60})["”]', concept, re.I)
     if not match:
         match = re.search(r'\b(?:bold\s+)?(?:text|hook):\s*([^\n.!?]{2,55}[!?])', concept, re.I)
+    if not match:
+        match = re.search(r'\b(?:bold\s+)?(?:text|hook):\s*([^\n.!?]{2,55})(?:\.|$)', concept, re.I)
     return match.group(1).strip().upper() if match else ''
 
 

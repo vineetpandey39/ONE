@@ -7211,12 +7211,15 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
     try:
         stages.set_stage("lyra", stages.EXECUTING,
                          "Building search, chapters, packaging and private-upload manifest")
-        package = _sonia_seo_package(payload)
+        repair = payload.get("thumbnail_repair_package")
+        package = {"path": repair} if repair else _sonia_seo_package(payload)
         stages.set_stage("lyra", stages.EXECUTING,
                          "Generating and scoring three thumbnail variants in ChatGPT")
         try:
             from openjarvis.one_agents import ares_thumbnail
             from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
+            if repair and (Path(repair).parent.parent / "thumbnail" / "thumbnail-experiment.json").exists():
+                raise ValueError("Preserve existing candidates for scoped review")
             if payload.get("resume_packaging_only"):
                 package["thumbnail_receipt"] = {
                     "ok": False, "stage": "preserved_editorial_hold",
@@ -7233,6 +7236,13 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
             }
         try:
             from openjarvis.one_agents import youtube_publish
+            from openjarvis.one_agents import sonia_art_gate
+            try:
+                sonia_art_gate.require(package["path"])
+                if not payload.get("resume_packaging_only") and not package["thumbnail_receipt"].get("ok"):
+                    raise ValueError("LYRA did not approve this thumbnail")
+            except (OSError, ValueError) as exc:
+                package["thumbnail_blocker"] = str(exc)
             # A packaging-only resume exists to reuse the already-written SEO
             # and localization work after a downstream repair (most commonly
             # a user-approved thumbnail). Missing locales are warnings, not
@@ -7240,7 +7250,7 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
             # providers here can hold a repaired private upload for 12 more
             # minutes. A zero budget preserves every completed locale while
             # letting ECHO's governed localization pass fill gaps later.
-            localization_budget = 0 if payload.get("resume_packaging_only") else None
+            localization_budget = 0 if payload.get("resume_packaging_only") or package.get("thumbnail_blocker") else None
             package["upload_gate"] = youtube_publish.prepare_gate(
                 Path(package["path"]),
                 localization_budget_seconds=localization_budget,
@@ -7250,8 +7260,10 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
                 "status": "unavailable",
                 "error": f"{type(exc).__name__}: {str(exc)[:200]}",
             }
-        stages.set_stage("lyra", stages.CARRYING_TO_HEAD,
-                         "Taking the SEO and private-upload package back to HELIOS")
+        if package.get("thumbnail_blocker"):
+            stages.set_stage("lyra", stages.CARRYING_TO_HEAD, "Reporting incomplete thumbnail to HELIOS")
+        else:
+            stages.set_stage("lyra", stages.CARRYING_TO_HEAD, "Returning approved packaging to HELIOS")
         _require_active_job(job, "hand the SEO package to HELIOS")
         report = enqueue_job(
             "helios",
@@ -7260,9 +7272,9 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
                         "seo": package, "published": False,
                         "output": package["path"]}),
             mode="report", tier="fast",
-            dedupe_key=_travel_handoff_key(payload, "seo-report"),
+            dedupe_key=_travel_handoff_key(payload, "art-repair-report" if repair else "seo-report"),
         )
-        return {"agent": "LYRA", "stage": "seo", "seo": package,
+        return {"agent": "LYRA", "stage": "thumbnail_repair_required" if package.get("thumbnail_blocker") else "seo", "seo": package,
                 "published": False,
                 "handed_to": {"agent": "HELIOS", "job_id": report["id"]}}
     finally:
@@ -7626,8 +7638,13 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     or delivery.get("channel_id") != uploader.EXPECTED_CHANNEL_ID):
                 raise RuntimeError("thumbnail refresh refused: remote Sonia private-delivery gate failed")
             access, _scopes = uploader.refresh_access(uploader.load_credentials())
+            from openjarvis.one_agents import sonia_art_gate
+            sonia_art_gate.require(package, thumbnail)
             uploader.set_thumbnail(access, video_id, thumbnail)
+            proof = sonia_art_gate.verify(package, video_id, lambda vid: uploader._own_video(access, vid))
+            uploader.ledger_record_video(video_id, thumbnail_set=True, thumbnail_readback=proof)
             receipt = {
+                "thumbnail_readback":proof,
                 "schema": "sonia-private-thumbnail-refresh/1", "video_id": video_id,
                 "thumbnail": str(thumbnail), "thumbnail_sha256": actual,
                 "channel_id": delivery.get("channel_id"), "privacy_status": delivery.get("privacy_status"),
@@ -7636,7 +7653,9 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             }
             receipt_path = package.parent / "private-thumbnail-refresh-receipt.json"
             receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
-            gate.update(thumbnail_used=str(thumbnail), thumbnail_sha256=actual,
+            gate["warnings"] = [w for w in gate.get("warnings", []) if not w.startswith("no final thumbnail:")]
+            gate.update(thumbnails=[str(thumbnail)], thumbnail_readback=proof,
+                        thumbnail_used=str(thumbnail), thumbnail_sha256=actual,
                         thumbnail_refreshed_at=receipt["refreshed_at"])
             gate_path.write_text(json.dumps(gate, ensure_ascii=False, indent=2), encoding="utf-8")
             stages.set_stage("echo", stages.CARRYING_TO_HEAD,
@@ -7934,6 +7953,13 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                 receipt_path = package.parent / "private-thumbnail-refresh-receipt.json"
                 receipt_path.write_text(json.dumps(thumbnail_refresh, ensure_ascii=False, indent=2), encoding="utf-8")
                 thumbnail_refresh["receipt"] = str(receipt_path)
+        if upstream == "LYRA":
+            from openjarvis.one_agents import sonia_art_gate
+            vid = str(gate.get("video_id") or gate.get("already_uploaded_as") or "")
+            access, _ = uploader.refresh_access(uploader.load_credentials())
+            proof = sonia_art_gate.verify(package,vid,lambda v:uploader._own_video(access,v))
+            uploader.ledger_record_video(vid,thumbnail_set=True,thumbnail_readback=proof)
+            gate["thumbnail_readback"] = proof
         from openjarvis.one_agents import youtube_studio_shopping
         shopping_report = youtube_studio_shopping.apply_package(
             str(gate.get("video_id") or gate.get("already_uploaded_as") or ""), package
@@ -9353,6 +9379,27 @@ def _iris_report_brand(job: dict[str, Any], brand: dict[str, Any], *,
             and not payload.get("distribution_complete")):
         seo_payload = payload.get("seo") if isinstance(payload.get("seo"), dict) else {}
         package = str(seo_payload.get("path") or payload.get("output") or "")
+        from openjarvis.one_agents import sonia_art_gate
+        try:
+            sonia_art_gate.require(package)
+            if seo_payload.get("thumbnail_blocker"):
+                raise ValueError(seo_payload["thumbnail_blocker"])
+        except (OSError, ValueError) as exc:
+            # Retry only a pre-generation planning failure, once. Never replay
+            # a provider request or re-upload an existing draft.
+            folder = Path(package).parent.parent / "thumbnail"
+            gate = seo_payload.get("upload_gate") or {}
+            error = str((seo_payload.get("thumbnail_receipt") or {}).get("error", ""))
+            if (not payload.get("thumbnail_repair_package") and Path(package).is_file()
+                    and not gate.get("already_uploaded_as") and not gate.get("video_id")
+                    and "No readable story hook" in error and not folder.exists()):
+                retry = enqueue_job("lyra", json.dumps({**payload, "stage":"seo",
+                    "thumbnail_repair_package":package, "resume_packaging_only":False}),
+                    mode="execute", tier="fast", dedupe_key=_travel_handoff_key(payload,"art-repair"))
+                return {"agent":head_name, "mode":"handoff", "published":False,
+                        "handed_to":{"agent":"LYRA","job_id":retry["id"]}}
+            return {"agent":head_name,"mode":"blocked","_blocked":True,"published":False,
+                    "blocked_reason":str(exc),"repair_scope":"thumbnail_only","handed_to":None}
         stages.set_stage(head_id, stages.CARRYING_TO_WORKER,
                          "Taking LYRA package to ECHO for subtitles, languages and comment", worker="echo")
         follow = enqueue_job("echo", json.dumps({**payload, "package": package}),
