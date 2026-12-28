@@ -762,53 +762,83 @@ def _choose_categories(page: Any, packet: "SubmissionPacket") -> list[str]:
         page.wait_for_timeout(4000)
         return ["Windows Server"]
 
-    for label in _kdp_category_path(packet.categories):
-        handle = page.evaluate(
-            "() => { const s = Array.from(document.querySelectorAll('select'))"
-            " .find(x => Array.from(x.options).some(o => o.text.trim() === 'Select one')"
-            r"            && /\{\"level\":\d+\}/.test(x.value));"
-            " return s ? s.name : ''; }")
-        if not handle:
-            break
-        # The print tree is not the eBook tree, and in places it is shallower.
-        # On paperback, Business & Money > Management & Leadership offers only
-        # "Project Management" and "Quality Control & Management" below it,
-        # where the eBook has a plain "Management". Walking the eBook's third
-        # label blindly timed out on a dropdown that could never satisfy it,
-        # and the paperback of a live book failed at its last step.
-        #
-        # Stopping here is not giving up. Two levels in, the modal has already
-        # replaced the dropdowns with this branch's real leaf checkboxes, and
-        # those are what KDP stores. The path is a route to the right branch,
-        # not a value in itself.
-        options = page.evaluate(
-            "name => Array.from(document.querySelector(`select[name='${name}']`)"
-            ".options).map(o => o.text.trim())", handle)
-        if label not in options:
-            break
-        page.locator(f"select[name='{handle}']").select_option(label=label)
-        page.wait_for_timeout(2500)
+    def _walk_to_leaves() -> list[tuple[int, str]]:
+        for label in _kdp_category_path(packet.categories):
+            handle = page.evaluate(
+                "() => { const s = Array.from(document.querySelectorAll('select'))"
+                " .find(x => Array.from(x.options).some(o => o.text.trim() === 'Select one')"
+                r"            && /\{\"level\":\d+\}/.test(x.value));"
+                " return s ? s.name : ''; }")
+            if not handle:
+                break
+            # The print tree is not the eBook tree, and in places it is
+            # shallower. On paperback, Business & Money > Management &
+            # Leadership offers only "Project Management" and "Quality
+            # Control & Management" below it, where the eBook has a plain
+            # "Management". Walking the eBook's third label blindly timed out
+            # on a dropdown that could never satisfy it, and the paperback of
+            # a live book failed at its last step.
+            #
+            # Stopping here is not giving up. Two levels in, the modal has
+            # already replaced the dropdowns with this branch's real leaf
+            # checkboxes, and those are what KDP stores. The path is a route
+            # to the right branch, not a value in itself.
+            options = page.evaluate(
+                "name => Array.from(document.querySelector(`select[name='${name}']`)"
+                ".options).map(o => o.text.trim())", handle)
+            if label not in options:
+                break
+            page.locator(f"select[name='{handle}']").select_option(label=label)
+            page.wait_for_timeout(2500)
 
-    # Collect the leaves first, then choose. Ticking the first three in
-    # document order was wrong twice over on the print form: the first two
-    # checkboxes there are not categories at all but the low-content and
-    # large-print attributes, so a 90-page leadership book was about to be
-    # filed as a notebook; and the three that followed were whatever came
-    # first alphabetically, which for this book was Business Ethics and
-    # Consolidation & Merger. Categories are half of how a book is found, so
-    # they are matched to what the book is about.
-    leaves: list[tuple[int, str]] = []
+        # Collect the leaves first, then choose. Ticking the first three in
+        # document order was wrong twice over on the print form: the first two
+        # checkboxes there are not categories at all but the low-content and
+        # large-print attributes, so a 90-page leadership book was about to be
+        # filed as a notebook; and the three that followed were whatever came
+        # first alphabetically, which for this book was Business Ethics and
+        # Consolidation & Merger. Categories are half of how a book is found, so
+        # they are matched to what the book is about.
+        found: list[tuple[int, str]] = []
+        boxes = page.locator("input[type=checkbox]")
+        for index in range(boxes.count()):
+            box = boxes.nth(index)
+            if not box.is_visible() or box.is_checked() or not box.is_enabled():
+                continue
+            name = " ".join((box.evaluate(
+                "e => (e.closest('label')||{}).innerText || ''") or "").split())
+            if not name or _is_book_attribute(name):
+                continue
+            found.append((index, name))
+        return found
+
+    leaves = _walk_to_leaves()
+    if not leaves:
+        # The same inheritance the Windows Server branch above clears by
+        # title can hit any book: a linked print edition inherits the
+        # eBook's own categories, which pre-checks every leaf on the branch
+        # and leaves nothing free to tick. An AI-governance title whose own
+        # three categories are themselves the inherited ones hits this
+        # exact shape without ever matching "Windows Server", so this clears
+        # whatever non-attribute boxes came in checked and walks the branch
+        # again rather than failing a book that has done nothing wrong.
+        boxes = page.locator("input[type=checkbox]")
+        cleared = False
+        for index in range(boxes.count()):
+            box = boxes.nth(index)
+            if not box.is_visible() or not box.is_checked() or not box.is_enabled():
+                continue
+            name = " ".join((box.evaluate(
+                "e => (e.closest('label')||{}).innerText || ''") or "").split())
+            if not name or _is_book_attribute(name):
+                continue
+            box.uncheck(force=True, timeout=5000)
+            cleared = True
+        if cleared:
+            page.wait_for_timeout(1500)
+            leaves = _walk_to_leaves()
+
     boxes = page.locator("input[type=checkbox]")
-    for index in range(boxes.count()):
-        box = boxes.nth(index)
-        if not box.is_visible() or box.is_checked() or not box.is_enabled():
-            continue
-        name = " ".join((box.evaluate(
-            "e => (e.closest('label')||{}).innerText || ''") or "").split())
-        if not name or _is_book_attribute(name):
-            continue
-        leaves.append((index, name))
-
     picked: list[str] = []
     for index, name in _rank_leaves(leaves, packet):
         if len(picked) >= 3:

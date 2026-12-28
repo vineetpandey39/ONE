@@ -7845,12 +7845,9 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             try:
                 if not resume:
                     if isinstance(comment_targets, list):
-                        posted = [
-                            row
-                            for video_id in dict.fromkeys(comment_targets)
-                            if video_id
-                            for row in uploader.post_pending_comments(only_video=video_id)
-                        ]
+                        for video_id in dict.fromkeys(comment_targets):
+                            if video_id:
+                                posted.extend(uploader.post_pending_comments(only_video=video_id))
                     else:
                         posted = uploader.post_pending_comments() if comment_targets else []
                     language_targets = payload.get("languages")
@@ -7864,7 +7861,7 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
                     raise
                 resume = youtube_quota.reset_at()
             if resume:
-                posted.append({"waiting": "YouTube daily quota", "retry_after": resume})
+                posted.append({"deferred": "YouTube daily quota", "retry_after": resume})
             planexium_posted: list[dict[str, Any]] = []
             planexium_targets = None if localization_only else payload.get("planexium")
             if planexium_targets:
@@ -7878,13 +7875,13 @@ def _run_echo(job: dict[str, Any]) -> dict[str, Any]:
             caption_reports = sonia_captions.sweep(uploader, payload.get("caption_targets") or []) if not (localization_only or resume) else []
             everything = posted + planexium_posted
             return {"agent": "ECHO", "stage": "pending_comments", "results": posted, "languages": languages, "translated_captions": caption_reports,
-                    "planexium": planexium_posted,
+                    "planexium": planexium_posted, "quota_retry_after": resume,
                     "content": f"{sum(1 for r in everything if r.get('posted'))} comment(s) posted; "
                                f"{sum(1 for r in everything if r.get('existing'))} existing comment(s) adopted; "
                                f"{sum(int(r.get('duplicates_removed') or 0) for r in everything)} duplicate(s) removed; "
                                f"{sum(1 for r in everything if r.get('waiting'))} video(s) still private. "
                                f"Languages added on {sum(1 for r in languages if r.get('localized'))} upload(s). "
-                               "Pin each posted comment in Studio."}
+                               + ("Sonia quota exhausted. Pending work retained until reset." if resume else "Pin each posted comment in Studio.")}
         finally:
             stages.clear_stage("echo")
             stages.worker_finished("helios", str(job.get("id") or ""))

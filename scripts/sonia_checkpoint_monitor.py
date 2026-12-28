@@ -159,6 +159,10 @@ def start_monitor(directory):
     def loop():
         while True:
             try:
+                from openjarvis.one_agents import youtube_quota, sonia_captions
+                if youtube_quota.paused(sonia_captions.CHANNEL):
+                    threading.Event().wait(300)
+                    continue
                 state = tick(directory)
                 print("[sonia-checkpoints] " + json.dumps({"checked_at": state.get("checked_at"),
                       "analytics_access": state.get("analytics_access")}), flush=True)

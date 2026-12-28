@@ -38,6 +38,8 @@ def reason(exc):
 
 def _db():
     folder = Path(os.environ.get("OPENJARVIS_HOME", "E:/ONE-Suite/data")) / "youtube"
+    if os.environ.get("PYTEST_CURRENT_TEST") and folder.resolve() == Path("E:/ONE-Suite/data/youtube").resolve():
+        raise OSError("tests require an isolated usage ledger")
     folder.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(folder / "api-usage.sqlite", timeout=3)
     db.execute("""CREATE TABLE IF NOT EXISTS calls (
@@ -51,6 +53,9 @@ def record(project, channel, method, units, result):
     day = datetime.now(PACIFIC).date().isoformat()
     resume = reset_at() if result in DAILY and method not in ("videos.insert", "search.list") else 0
     with closing(_db()) as db, db:
+        if not project:
+            row = db.execute("SELECT project FROM calls WHERE channel=? AND project!='' ORDER BY day DESC,rowid DESC LIMIT 1", (channel,)).fetchone()
+            project = row[0] if row else ""
         db.execute("""INSERT INTO calls VALUES (?,?,?,?,?,1,?,?)
             ON CONFLICT DO UPDATE SET requests=requests+1, units=units+excluded.units,
             resume=max(resume,excluded.resume)""",
@@ -92,3 +97,16 @@ def observe(opener, req, project, channel, **kwargs):
             record(project, channel, method, units if result=="accepted" else 0, result)
         except (OSError,sqlite3.Error):
             pass  # Accounting must never turn a successful remote write into a retry.
+
+def report(day=None):
+    """Per-channel estimates for metered endpoints only, by Pacific quota day."""
+    day = day or datetime.now(PACIFIC).date().isoformat()
+    with closing(_db()) as db:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute("""
+            SELECT day,project,channel,method,result,requests,units AS estimated_units
+            FROM calls WHERE day=? ORDER BY project,channel,units DESC""", (day,))]
+
+
+if __name__ == "__main__":
+    print(json.dumps(report(), indent=2))
