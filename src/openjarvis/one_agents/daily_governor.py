@@ -292,6 +292,23 @@ def obligation_agent(item):
     return job.get('agent_id') or payload.get('assigned_to') or item['head']
 
 
+def needs_repair(item):
+    """Failed or blocked work, or a slot that never got a job; everything else is a check of finished work."""
+    payload=json.loads(item.get('payload') or '{}')
+    if item['kind']=='manual':
+        return True
+    if item['kind']=='slot' and not payload.get('job'):
+        return True
+    return (payload.get('job') or payload).get('status') in {'failed','blocked'}
+
+
+def work_rank(item, day):
+    """Today's failures first, then today's checks, then yesterday's; 2026-12-28: checks ate the cap, failures waited 16 h."""
+    if item['kind']=='manual' and not item['attempts']:
+        return 0
+    return (1 if needs_repair(item) else 2)+(0 if item['day']==day else 2)
+
+
 def choose_batch(now=None):
     now = now or time.time()
     day, _, _ = day_bounds(now)
@@ -328,8 +345,9 @@ def choose_batch(now=None):
         candidates=actionable
         if not candidates:
             return None
+        candidates.sort(key=lambda r: work_rank(r,day))  # stable: floor fairness holds inside each rank
         candidate = candidates[0]
-        batch = [r for r in candidates if r['head']==candidate['head']]
+        batch = [r for r in candidates if r['head']==candidate['head'] and work_rank(r,day)==work_rank(candidate,day)]
         # One agent per batch; historical siblings stay expandable, not unrelated repair targets.
         target=obligation_agent(batch[0])
         batch=([batch[0]] if batch[0]['kind']=='manual' else
@@ -520,7 +538,7 @@ def run_batch(rid, head, batch):
                            "DO UPDATE SET windows=excluded.windows",(json.dumps(windows),time.time()))
         info=routing.snapshot(sys.modules[__name__])
         full=[t[0] for t in tiers if t[0] in routing.FULL]
-        ready,skipped=routing.pick(info,full,cfg,manual=batch[0]['kind']=='manual')
+        ready,skipped=routing.pick(info,full,cfg,manual=any(needs_repair(i) and i['day']==day_bounds()[0] for i in batch))  # the daily cap limits checks, never today's repairs
         with store() as db:
             db.execute('INSERT OR REPLACE INTO routing_picks VALUES(?,?,?,?,NULL)',
                        (rid,time.time(),cfg['mode'],json.dumps({'order':ready,'skipped':skipped})))
@@ -549,8 +567,12 @@ def run_batch(rid, head, batch):
         if command is None:
             # NVIDIA -> Qwen: read-only triage tiers, only after both CLIs were unavailable.
             with store() as db: db.execute('UPDATE runs SET cli=? WHERE id=?',(name,rid))
-            api_response,unavailable=governor_fallback.run_api_tier(
-                name,prompt,batch,run_dir,ROOT,(ROOT,Path('C:/Users/pc/Documents/LAO')),rows)
+            try:
+                api_response,unavailable=governor_fallback.run_api_tier(
+                    name,prompt,batch,run_dir,ROOT,(ROOT,Path('C:/Users/pc/Documents/LAO')),rows)
+            except render_priority.LocalDeferred:  # a render started while the local model was reading
+                render_deferred = True
+                continue
             if info: routing.record(sys.modules[__name__],rid,'local' if name=='qwen' else name,0)
             if api_response is not None:
                 response,exhausted=api_response,False
