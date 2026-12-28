@@ -22,7 +22,16 @@ def terms(s):
         'trip tour guide travel itinerary days day india from hindi in the to and for budget places best how a plan'.split())
 
 
+def is_short(row):
+    return 0 < (row.get('duration') or 0) <= 180 and bool(
+        re.search(r'#shorts?\b', row.get('title') or '', re.I))
+
+
 def queries(pkg):
+    if pkg.get("content_format")=="youtube_short":
+        title=pkg["primary_query"][:90]
+        dest=str(pkg.get("destination") or title)[:60]
+        return [title, title+" #shorts",dest+" travel #shorts",dest+" India travel tips #shorts"]
     key = str(pkg.get('destination') or pkg['primary_query']).strip()[:90]
     if not terms(key):
         key = pkg['primary_query'][:90]
@@ -38,24 +47,29 @@ def flat(binary, url, count):
 
 
 def candidates(pkg, batches):
-    anchors = terms(queries(pkg)[0])
+    vertical=pkg.get("content_format")=="youtube_short"
+    anchors = terms(queries(pkg)[0]) | (terms(pkg.get("destination","")) if vertical else set())
     unique = {}
     for rows in batches:
         for r in rows:
             title = r.get('title') or ''
             if (not re.fullmatch(r'[a-zA-Z0-9_-]{11}', r.get('id') or '')
                     or not re.fullmatch(r'UC[a-zA-Z0-9_-]{22}', r.get('channel_id') or '')
-                    or r['channel_id'] == yt.SONIA_CHANNEL_ID or (r.get('duration') or 0)<240
-                    or not r.get('timestamp') or not r.get('view_count') or '#shorts' in title.lower()):
+                    or r['channel_id'] == yt.SONIA_CHANNEL_ID or (not is_short(r) if vertical else (r.get('duration') or 0)<240)
+                    or not r.get('timestamp') or not r.get('view_count') or (not vertical and '#shorts' in title.lower())):
                 continue
             overlap = anchors & terms(title)
             if not overlap:
                 continue
+            if vertical:
+                places=terms(pkg.get("destination",""))
+                if places and not places & overlap:
+                    continue
             unique[r['id']] = dict(r, relevance=len(overlap)/len(anchors))
     return sorted(unique.values(),key=lambda r:(r['relevance'],r['view_count']),reverse=True)
 
 
-def rank(rows, peers, now, previous=None):
+def rank(rows, peers, now, previous=None, *, vertical=False):
     previous = previous or {}
     elapsed = (now-previous.get('time',now))/86400
     def age(r):
@@ -67,7 +81,7 @@ def rank(rows, peers, now, previous=None):
         if r['timestamp']>now:
             continue
         prior = [x for x in peers.get(r['channel_id'],[]) if x.get('id')!=r['id']
-                 and (x.get('duration') or 0)>=240 and x.get('view_count') is not None
+                 and (is_short(x) if vertical else (x.get('duration') or 0)>=240) and x.get('view_count') is not None
                  and 0<(x.get('timestamp') or 0)<r['timestamp'] and age(x)<=age(r)*3]
         baseline = statistics.median(map(rate,prior)) if len(prior)>=3 else None
         mult = rate(r)/baseline if baseline else None
@@ -91,12 +105,20 @@ def rank(rows, peers, now, previous=None):
 def collect(pkg, folder, *, batches=None, peers=None):
     binary = Path(os.environ.get('SANJEEVANI_RESEARCH_LIBRARY',r'E:\ONE-Suite\sanjeevani\research_library.py')).with_name('bin')/'yt-dlp.exe'
     qs = queries(pkg)
+    vertical = pkg.get("content_format")=="youtube_short"
     now = time.time()
     with ThreadPoolExecutor(5) as pool:
         if batches is None:
-            batches=list(pool.map(lambda q: flat(binary,'ytsearch12:'+q,12),qs))
+            batches=list(pool.map(lambda q: flat(binary,'ytsearch25:'+q,25) if vertical else flat(binary,'ytsearch12:'+q,12),qs))
         rows=candidates(pkg,batches)
         channels=list(dict.fromkeys(r['channel_id'] for r in rows))[:15]
+        if peers is None and vertical:
+            # Shorts-tab flat rows often lack dates and views. Retain only same-channel search results.
+            def short_history(channel):
+                owner=next(r.get("channel") for r in rows if r["channel_id"]==channel)
+                batch=flat(binary,"ytsearch30:"+str(owner)[:65]+" #shorts",30)
+                return list({r["id"]:r for r in batch+rows if r.get("channel_id")==channel and r.get("id") and is_short(r)}.values())
+            peers=dict(zip(channels[:5],pool.map(short_history,channels[:5])))
         if peers is None:
             peers=dict(zip(channels,pool.map(lambda c:flat(binary,'https://www.youtube.com/channel/'+c+'/videos',60),channels)))
     snapshot=folder/'snapshot.json'
@@ -117,7 +139,7 @@ def collect(pkg, folder, *, batches=None, peers=None):
                 continue
     if rows:
         snapshot.write_text(json.dumps(dict(time=now,views={r['id']:r['view_count'] for r in rows})),encoding='utf8')
-    top=rank(rows,peers,now,previous)
+    top=rank(rows,peers,now,previous,vertical=vertical)
     refs=[]
     for row in top:
         if time.time()-now>155:

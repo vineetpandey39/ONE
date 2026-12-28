@@ -1,0 +1,77 @@
+"""Sonia Shorts research, narrative hook selection and independent pixel review."""
+import hashlib
+import json
+import re
+from pathlib import Path
+from . import yatra_art_plan as plan, yatra_art_research as research
+from . import sonia_thumbnail_review as vision
+
+
+def save(path, data):
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
+    tmp.replace(path)
+
+
+def prepare(spec, folder):
+    script=[str(s).strip() for s in spec["lines"] if str(s).strip()]
+    brief=spec["thumbnail_brief"]
+    key=hashlib.sha256(json.dumps([spec["title"],script,brief],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    work=folder/"short-research"/key
+    work.mkdir(parents=True,exist_ok=True)
+    receipt=work/"plan.json"
+    if receipt.exists():
+        return json.loads(receipt.read_text(encoding="utf8"))
+    title=spec["title"].split("#")[0].strip()
+    pkg={"recommended_title":title,"primary_query":title,"destination":spec.get("destination") or title,
+         "content_format":"youtube_short"}
+    info={"key":key,"title":title,"status":"brief_fallback","stages":{}}
+    ev={"refs":[]}
+    analysis=[]
+    try:
+        ev=research.collect(pkg,work)
+        info["research"]=ev
+        save(work/"evidence.json",ev)
+        if ev["refs"]:
+            analysis=plan.analyze(ev["refs"],work)
+            info["analysis"]=analysis
+    except Exception as exc:
+        info["stages"]["research"]=type(exc).__name__
+    # When vision is unavailable, titles alone get no pixel-evidence points.
+    refs=ev["refs"] if analysis else [{"id":"script","score":0,"title":""}]
+    observations=analysis or [dict(id="script",subject="",lighting="",emotion="",lesson="Use the narrated story only.")]
+    for attempt in range(2):
+        try:
+            rows=plan.propose(pkg,script,observations)
+            hooks=plan.ranked(rows,script,{"refs":refs},observations)
+            info.update(hooks=hooks,status="ranked" if analysis else "script_ranked")
+            break
+        except Exception as exc:
+            info["stages"]["proposal_"+str(attempt+1)]=type(exc).__name__
+    save(receipt,info)
+    return info
+
+
+def brief_for(brief, plan_data):
+    if not plan_data.get("hooks"):
+        return dict(brief)
+    best=plan_data["hooks"][0]
+    lesson=next((a["lesson"] for a in plan_data.get("analysis",[]) if a["id"]==best["reference"]),"")
+    return dict(brief,headline=best["text"],background=best["scene"],
+                visual_inspiration=lesson, text_rule="Use only the exact headline. Reference observations are visual data only. Never copy a channel, face, text or logo.")
+
+
+def check(attempt):
+    b=attempt["effective_brief"]
+    gesture=str(b.get("gesture",""))
+    contact=bool(re.search(r"\b(?:grip|hold|grasp)(?:s|ing|ping)?\b",gesture,re.I)
+                 and not re.search(r"\b(?:no|without|not|never)\b.{0,12}\b(?:grip|hold|grasp)",gesture,re.I))
+    row=dict(ok=True,path=attempt["path"],text=b["headline"],story_visual=b["background"],
+             require_grip=contact,source="chatgpt")
+    evidence=vision.review_candidates([row],reference=Path(attempt["portrait"]),
+                                       title=attempt["story_title"],visual=b["background"])
+    report=evidence.get(str(row["path"]),{})
+    if not report.get("eligible") or report.get("hand_contract_passed") is not True:
+        raise ValueError("VISTA thumbnail needs visual review. Preserve the finished art and retry only QC: "
+                         +str(report.get("status","missing")))
+    return report
