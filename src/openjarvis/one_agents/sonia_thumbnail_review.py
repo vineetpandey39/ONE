@@ -141,7 +141,17 @@ def ask(payload,images,*,detail_only=False):
     from openjarvis.one_agents import render_priority
     render_priority.require_available()
     request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-    with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
+    except TimeoutError:
+        # Transport fallback only. Never override a completed negative review.
+        if not payload.get('vertical_review') or model != 'qwen3.5:9b' or 'ministral-3:3b' not in names:
+            raise
+        render_priority.require_available()
+        model = body['model'] = 'ministral-3:3b'
+        body.pop('think', None)
+        request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+        with urllib.request.urlopen(request,timeout=240) as response:raw=json.loads(response.read())
     return json.loads(raw['message']['content']),model
 
 def review_candidates(candidates,*,reference,title,visual,request=None):
