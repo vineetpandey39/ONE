@@ -73,11 +73,33 @@ def update_video(store, video, now, analytics):
         settled = now >= due + timedelta(days=3)
         if previous.get("status") == "available" and sample.get("analytics_settled"):
             continue
+        if previous.get("reach", {}).get("status") == "data_pending" and not sample.get("reach_date_v2"):
+            last = None
         if last and now - datetime.fromisoformat(last) < timedelta(hours=6):
             continue
         sample["analytics"] = analytics(video["id"], published, due)
+        sample["reach_date_v2"] = True
         sample["analytics_checked_at"] = now.isoformat()
         sample["analytics_settled"] = settled and sample["analytics"].get("status") == "available"
+
+
+def delivery_ids(report, state, ledger, now):
+    # A gate delivery can be public days after upload. Keep tracking open
+    # checkpoints even when the research pilot has stopped selecting topics.
+    ids = {vid for run in (report or {}).get("runs", []) for vid in run["deliveries"]}
+    for item in ledger.values():
+        if not isinstance(item, dict) or not item.get("video_id"):
+            continue
+        try:
+            uploaded = datetime.fromisoformat(item.get("uploaded_at", ""))
+            if timedelta(0) <= now - uploaded <= timedelta(days=30):
+                ids.add(item["video_id"])
+        except (ValueError, TypeError):
+            continue
+    for vid, windows in state.get("videos", {}).items():
+        if any(not windows.get(key, {}).get("analytics_settled") for key in CHECKPOINTS):
+            ids.add(vid)
+    return sorted(ids)
 
 
 def tick(directory, now=None):
@@ -95,9 +117,9 @@ def tick(directory, now=None):
         if state.get("checked_at") and now-datetime.fromisoformat(state["checked_at"]) < timedelta(minutes=5):
             return state
         report = monitor(directory)
-        ids = sorted({v for run in report.get("runs", []) for v in run["deliveries"]})
+        youtube = _load("youtube_api_upload")
+        ids = delivery_ids(report, state, youtube.ledger_load(), now)
         if ids:
-            youtube = _load("youtube_api_upload")
             access, scopes = youtube.refresh_access(youtube.load_credentials())
             youtube.verify_channel(access)
             state["analytics_access"] = "available" if ANALYTICS_SCOPE in scopes else "authorization_required"
@@ -115,14 +137,15 @@ def tick(directory, now=None):
                 if setup.get('status') != 'configured':
                     return {k:v for k,v in setup.items() if k != 'job'} or {'status':'reporting_setup_pending'}
                 return collect_reach(youtube, access, directory, setup['job'], vid, start, end)
-            query = urlencode({"id": ",".join(ids), "part": "snippet,status,statistics"})
-            videos = youtube._json("https://www.googleapis.com/youtube/v3/videos?"+query,
-                                   headers={"Authorization": "Bearer " + access}, timeout=25)
-            for video in videos.get("items", []):
-                if video["snippet"]["channelId"] != youtube.EXPECTED_CHANNEL_ID:
-                    continue
-                update_video(state["videos"], video, now, lambda vid, start, end:
-                             collect_analytics(youtube, access, scopes, vid, start, end, reach))
+            for offset in range(0, len(ids), 50):
+                query = urlencode({"id": ",".join(ids[offset:offset+50]), "part": "snippet,status,statistics"})
+                videos = youtube._json("https://www.googleapis.com/youtube/v3/videos?"+query,
+                                       headers={"Authorization": "Bearer " + access}, timeout=25)
+                for video in videos.get("items", []):
+                    if video["snippet"]["channelId"] != youtube.EXPECTED_CHANNEL_ID:
+                        continue
+                    update_video(state["videos"], video, now, lambda vid, start, end:
+                                 collect_analytics(youtube, access, scopes, vid, start, end, reach))
         state["checked_at"] = now.isoformat()
         db.execute("INSERT OR REPLACE INTO state VALUES (1, ?)", (json.dumps(state),))
         target = directory / "sonia-checkpoint-status.json"

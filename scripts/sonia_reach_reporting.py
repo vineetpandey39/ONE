@@ -53,7 +53,7 @@ def aggregate(rows, channel, video, start, end, covered_dates):
         expected.add(day.isoformat()); day += timedelta(days=1)
     impressions, weighted = 0, 0.0
     for row in rows:
-        if row['channel_id'] != channel or row['video_id'] != video or row['date'] not in expected:
+        if row['channel_id'] != channel or row['video_id'] != video or date.fromisoformat(row['date']).isoformat() not in expected:
             continue
         count = int(row['video_thumbnail_impressions'])
         rate = float(row['video_thumbnail_impressions_ctr'])
