@@ -326,6 +326,8 @@ def _qwen_call() -> Callable[[list, list], dict]:
     def call(messages: list, tools: list) -> dict:
         body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'stream': False,
                            'options': local_llm.options(0.1, 32768)}).encode()
+        from openjarvis.one_agents import render_priority
+        render_priority.require_available()
         req = urllib.request.Request(base + '/api/chat', data=body, headers={'Content-Type': 'application/json'})
         with urllib.request.urlopen(req, timeout=600) as resp:
             return (json.loads(resp.read().decode('utf-8')).get('message') or {})
@@ -466,4 +468,6 @@ def nvidia_json(system: str, payload: dict) -> dict:
 def local_json(system: str, payload: dict) -> dict:
     """One JSON answer from the small local models, CPU only."""
     from openjarvis.one_agents import local_llm
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     return local_llm.run('short', system, payload, temperature=0.1, num_ctx=8192)

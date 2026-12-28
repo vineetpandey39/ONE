@@ -308,6 +308,8 @@ async def stream_local(
     }
     host = _ollama_host()
     async with httpx.AsyncClient(timeout=300) as client:
+        from openjarvis.one_agents import render_priority
+        render_priority.require_available()
         async with client.stream("POST", f"{host}/api/chat", json=payload) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():

@@ -111,10 +111,13 @@ class OllamaEngine(InferenceEngine):
             elif isinstance(response_format, dict):
                 payload["format"] = "json"
         try:
+            from openjarvis.one_agents import render_priority
+            render_priority.require_available()
             resp = self._client.post("/api/chat", json=payload)
             if resp.status_code == 400 and tools:
                 # Model may not support function calling -- retry without tools
                 payload.pop("tools", None)
+                render_priority.require_available()
                 resp = self._client.post("/api/chat", json=payload)
             resp.raise_for_status()
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
@@ -214,6 +217,8 @@ class OllamaEngine(InferenceEngine):
         elif kwargs["think"] is not None:
             payload["think"] = kwargs["think"]
         try:
+            from openjarvis.one_agents import render_priority
+            render_priority.require_available()
             with self._client.stream("POST", "/api/chat", json=payload) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
@@ -307,6 +312,8 @@ class OllamaEngine(InferenceEngine):
     ) -> AsyncIterator[StreamChunk]:
         """Execute the streaming request and yield parsed StreamChunks."""
         try:
+            from openjarvis.one_agents import render_priority
+            render_priority.require_available()
             with self._client.stream("POST", "/api/chat", json=payload) as resp:
                 if resp.status_code == 400 and retry_without_tools:
                     # Model doesn't support tools — retry without them.

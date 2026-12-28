@@ -109,6 +109,8 @@ def classify(message: str, agents: dict[str, dict[str, str]]) -> dict[str, Any] 
     )
 
     try:
+        from openjarvis.one_agents import render_priority
+        render_priority.require_available()
         result = sanjeevani.local_route(
             prompt,
             base_url=os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"),

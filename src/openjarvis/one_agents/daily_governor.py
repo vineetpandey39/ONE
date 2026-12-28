@@ -309,6 +309,9 @@ def choose_batch(now=None):
             "AND o.state IN ('pending','blocked','waiting') AND (o.next_at<=? OR EXISTS (SELECT 1 FROM repair_gates g WHERE g.key=o.key AND g.mode='hold')) "
             "ORDER BY CASE WHEN o.kind='manual' AND o.attempts=0 THEN 0 ELSE 1 END,last_run,o.attempts,o.updated",(day,previous_day,now))]
         actionable=[]
+        from openjarvis.one_agents import render_priority
+        if any(i.get('reason') == render_priority.REASON for i in candidates) and render_priority.paused():
+            candidates = [i for i in candidates if i.get('reason') != render_priority.REASON]
         for item in candidates:
             # Known external prerequisites and routine native-Meta handoffs
             # are local state checks, not a fresh model repair per queue ID.
@@ -534,8 +537,13 @@ def run_batch(rid, head, batch):
                 return
             if hints:
                 prompt+='\nHints from a small model that only read the error text (unverified, may be wrong):\n'+json.dumps(hints)
+    from openjarvis.one_agents import render_priority
+    render_deferred = False
     malformed = []
     for name,command in tiers:
+        if name=='qwen' and render_priority.paused():
+            render_deferred = True
+            continue
         used=name
         tried.append(name)
         if command is None:
@@ -618,6 +626,12 @@ def run_batch(rid, head, batch):
             break
         except OSError as exc:
             response={'error':str(exc)}
+    if exhausted and render_deferred:
+        with store() as db:
+            render_priority.defer_batch(db,rid,batch,time.time())
+            if info:
+                db.execute('UPDATE routing_picks SET actual=? WHERE run_id=?',(json.dumps(tried),rid))
+        return
     if exhausted:
         # Every tier was unavailable: a capacity outage, not a failed fix. Keep the work
         # retryable (bounded transient rounds) instead of parking it on a permanent hold.
@@ -686,6 +700,8 @@ def serve():
         with store() as db:
             db.execute("UPDATE obligations SET state='blocked',reason='Governor restarted; reconcile prior CLI processes before further mutation',next_at=? WHERE state='working'",(time.time()+300,))
             db.execute("UPDATE runs SET status='interrupted',finished=? WHERE status='running'",(time.time(),))
+        from openjarvis.one_agents import render_priority
+        threading.Thread(target=render_priority.monitor, args=(STATE,), daemon=True).start()
         worker=None
         while True:
             error=''

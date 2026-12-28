@@ -786,6 +786,9 @@ def _run_qwen_native_tools(command: list[str], *, repo: Path, timeout: int) -> s
         remaining = max(1, int(deadline - time.monotonic()))
         body = json.dumps({"model": model, "messages": messages, "tools": tools,
                            "stream": False, "options": {"temperature": 0.1, "num_ctx": 32768}}).encode()
+        from openjarvis.one_agents import render_priority
+        if render_priority.paused():
+            return subprocess.CompletedProcess(command, 1, "", render_priority.REASON)
         request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=remaining) as response:

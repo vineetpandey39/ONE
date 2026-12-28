@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image,ImageOps
 from openjarvis.one_agents import local_llm
 
-VERSION='sonia-pixel-story-review-v3-hand-contact'
+VERSION='sonia-pixel-story-review-v5-grip-region'
 SYSTEM='''Review actual YouTube thumbnail pixels, not the intention of the brief.
 Image 1 is Sonia's approved identity reference. ONLY the LAST image is the ONE candidate.
 Require a large visible story action, choice or consequence grounded in the brief.
@@ -22,7 +22,9 @@ absent (no hand visible), free (no object contact), contact (touching, grasping,
 or uncertain. Describe the visible digits, thumb direction, wrist to sleeve connection and
 contact surface in evidence. Natural occlusion can hide fingers. Reject duplicated, fused,
 missing or twisted digits, a disconnected wrist, an impossible thumb, floating or penetrating
-contact, or a grip that fails to wrap around the object's edge. Assess the weakest hand.
+contact, or a grip that fails to wrap around the object's edge. Trace the arm from shoulder through cuff to determine left versus right.
+Reject a mirrored hand or thumb orientation incompatible with palm and forearm. On a rail
+check the closed fist and continuity above and below the grasp. Assess the weakest hand.
 Mark uncertain checks false. Do not infer validity from a story score.
 Do not invent facts or rate predicted CTR. Return JSON only: {"candidates":[{"id":1,
 "clear_story":true,"generic_postcard":false,"identity_issue":false,"boxed_panel":false,
@@ -80,7 +82,14 @@ def grip_detail(path, box, terms, request):
     detail=_image(path,box)
     response,model=request(payload,[detail],detail_only=True)
     report=response.get("hand_review") or {}
-    evidence=str(report.get("evidence",""))
+    if not isinstance(report,dict):
+        return {"passed":False,"review":report,"model":model,"box":box}
+    evidence=report.get("evidence","")
+    if isinstance(evidence,dict):
+        evidence=" ".join(v for v in evidence.values() if isinstance(v,str))
+        report["evidence"]=evidence
+    if not isinstance(evidence,str):
+        evidence=""
     ok=hand_check(response,True) and bool(terms) and any(
         re.search(r"\b"+re.escape(term.strip())+r"\b",evidence,re.I)
         for term in terms if term.strip())
@@ -88,11 +97,12 @@ def grip_detail(path, box, terms, request):
 
 def ask(payload,images,*,detail_only=False):
     names=local_llm.installed()
-    model=next((name for name in ('ministral-3:3b','qwen3.5:9b') if name in names),None)
+    priority=('qwen3.5:9b','ministral-3:3b') if detail_only or payload.get('grip_region') else ('ministral-3:3b','qwen3.5:9b')
+    model=next((name for name in priority if name in names),None)
     if not model:raise RuntimeError('No installed Sonia vision-review model')
     body={'model':model,'stream':False,'think':False,'format':'json','keep_alive':0,
           'options':local_llm.options(0,4096,num_predict=900),
-          'messages':[{'role':'system','content':('Inspect the single hand closeup. Output JSON {"hand_review":{"state":"contact/free/uncertain","digits_ok":false,"thumb_ok":false,"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"evidence":"describe surface color and object, fingers and wrist"}}. Set each to true only if visually correct. Natural hidden fingers are allowed.' if detail_only else SYSTEM)},{'role':'user','content':json.dumps(payload),'images':images}]}
+          'messages':[{'role':'system','content':('Inspect the single hand closeup. Check anatomical handedness against wrist rotation and thumb opposition. occlusion_ok means the object and fingers overlap in a physically plausible way, including when some fingers are hidden. Output JSON {"hand_review":{"state":"contact/free/uncertain","digits_ok":false,"thumb_ok":false,"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"evidence":"describe surface color and object, fingers and wrist"}}. Set each to true only if visually correct. Natural hidden fingers are allowed.' if detail_only else SYSTEM)},{'role':'user','content':json.dumps(payload),'images':images}]}
     request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
     return json.loads(raw['message']['content']),model
@@ -121,6 +131,11 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
         payload={'title':title,'candidate_id':1,'requires_visible_choice':bool(re.search(r'choose|choice|versus|\bvs\b|two .*options|stay here',visual+' '+str(row.get('text') or ''),re.I)),
                  'instruction':'Describe only the last image. Transcribe its actual text and objects before judging; do not infer objects from the topic.'}
         try:
+            if row.get("grip_box"):
+                with Image.open(row["path"]) as original:
+                    width,height=original.size
+                payload["grip_region"]=[round(v*100/d,1) for v,d in zip(row["grip_box"],[width,height,width,height])]
+                payload["instruction"]+=" Inspect the possible hand in grip_region (left,top,right,bottom percentages from top left) at the edge. Identify the surface visually. Do not assume contact."
             response,model=(request or ask)(payload,[_image(reference),_image(row['path'])])
             answers=response.get('candidates',[])
             if len(answers)!=1:continue

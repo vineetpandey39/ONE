@@ -652,6 +652,8 @@ def voice_qwen(prompt: str) -> str:
     model = os.environ.get("ONE_ENGAGE_LOCAL_MODEL", "qwen3.5:9b")
     options = {"temperature": 0.4, "num_ctx": 8192, "num_predict": 900, "num_gpu": 0,
                "num_thread": int(os.environ.get("ONE_LLM_THREADS", "8"))}
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     data = _http_json(base + "/api/chat", {"model": model, "stream": False, "think": False, "options": options,
                                            "messages": [{"role": "user", "content": prompt}]}, timeout=900)
     return str((data.get("message") or {}).get("content") or "")

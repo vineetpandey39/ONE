@@ -267,6 +267,8 @@ def review_manifest(spec, root, manifest):
                   "Do not invent visible landmarks. General airport views can be visually consistent without "
                   "proving location by pixels alone; provider metadata supplies location. Return only JSON: "
                   '{"verdict":"approved|rejected|uncertain","observations":"specific visible facts"}.')
+        from openjarvis.one_agents import render_priority
+        render_priority.require_available()
         response = httpx.post("http://127.0.0.1:11434/api/chat", json={"model": "qwen3.5:9b",
             "stream": False, "think": False, "format": "json", "messages": [{"role": "user", "content": prompt,
             "images": [base64.b64encode(Path(s["path"]).read_bytes()).decode() for s in samples]}],

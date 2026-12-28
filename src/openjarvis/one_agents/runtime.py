@@ -1274,6 +1274,8 @@ def _local_plan(job: dict[str, Any]) -> dict[str, Any]:
                 content = ""
     else:
         try:
+            from openjarvis.one_agents import render_priority
+            render_priority.require_available()
             response = httpx.post(
                 os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434") + "/api/chat",
                 json={
@@ -1695,6 +1697,8 @@ def _local_research(prompt: str, max_tokens: int = 2200,
     base = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
     preferred = os.environ.get("ONE_LOCAL_RESEARCH_MODEL", "qwen3.5:9b").strip()
     try:
+        from openjarvis.one_agents import render_priority
+        render_priority.require_available()
         reusable = _sanjeevani_research()
         if reusable is not None:
             result = reusable.ollama_synthesize(

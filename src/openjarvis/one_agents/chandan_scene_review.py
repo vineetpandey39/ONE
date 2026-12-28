@@ -122,6 +122,8 @@ def _review_batch(reference, shots):
         "options": {"temperature": 0, "num_predict": 2400, "num_ctx": 16384}}
     # This fixed loopback endpoint is plain HTTP. Avoid initializing an unused
     # TLS context, which can fail when the launcher inherits SSLKEYLOGFILE.
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     connection = HTTPConnection("127.0.0.1", 11434, timeout=600)
     try:
         connection.request("POST", "/api/chat", body=json.dumps(payload).encode("utf-8"),

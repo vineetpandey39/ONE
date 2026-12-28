@@ -58,6 +58,8 @@ def chat_json(model: str, system: str, payload: dict, *, temperature: float, num
             "options": options(temperature, num_ctx, num_predict=num_predict),
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -67,6 +69,8 @@ def chat_json(model: str, system: str, payload: dict, *, temperature: float, num
 def run(kind: str, system: str, payload: dict, *, temperature: float = 0.2, num_ctx: int = 8192,
         chat: Callable[..., dict] = chat_json, names: list[str] | None = None) -> dict:
     """Try each installed model for this kind of job until one returns parseable JSON."""
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     models = ladder(kind, names)
     if not models:
         raise RuntimeError(f"no installed local model for {kind} work")

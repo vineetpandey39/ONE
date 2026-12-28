@@ -70,6 +70,9 @@ When a clear daytime sky is part of the scene, use a rich cobalt-blue gradient w
 Keep sunsets, night scenes and indoor settings true to the story. No static railing pose,
 no portrait card, frame, border, arch or split panels. For visible hands show a continuous forearm, wrist and palm with natural joints,
 one opposing thumb and four correctly spaced fingers per hand. Respect natural occlusion.
+Trace the arm from her shoulder to establish anatomical left or right before posing a hand.
+Never mirror a hand independently. For a rail grip show a closed fist, staggered knuckles
+and a thumb opposing the curled digits, with the rail aligned above and below.
 For grips, fingers curl around the actual edge with contact shadows, thumb on the opposing
 surface, wrist aligned with the sleeve. No fused, duplicated, floating or intersecting digits.
 Leave room for the entire interaction inside the frame or keep unnecessary hands out of view.

@@ -323,6 +323,8 @@ def _fallback_package(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ollama_chat(prompt: str, *, num_predict: int = 500, timeout: float = 60) -> str:
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     response = httpx.post(
         os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434") + "/api/chat",
         json={
