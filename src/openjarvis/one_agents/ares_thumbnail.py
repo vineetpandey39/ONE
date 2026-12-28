@@ -690,6 +690,9 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
             title=pkg['recommended_title'], visual=visual, history=history,
             variant_index=variant_index, content_format="long_form")
         prompt += sonia_thumbnail_variety.prompt(variety)
+        if variant.get("art_reference"):
+            from . import yatra_art_plan
+            prompt += yatra_art_plan.direction(variant)
         prompt += sonia_thumbnail_bible.IMAGE_DIRECTION
         if variant.get('format_key') != 'structured_glow' or style == BLACK_DUAL_COLOUR_STYLE:
             prompt += style_prompt(style, history, variant_index)
@@ -845,7 +848,10 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
         # must reuse it, not spend another image generation or overwrite it
         # with an automatic score winner.
         return approved
-    variants = experiment_variants(pkg["thumbnail"])
+    from . import yatra_art_plan
+    variants = yatra_art_plan.prepare(pkg, package_path.parent.parent, experiment_variants)
+    if variants is None:
+        variants = experiment_variants(pkg["thumbnail"])
     pkg["thumbnail"]["variants"] = variants
     package_path.write_text(json.dumps(pkg, ensure_ascii=False, indent=2), encoding="utf-8")
     root = package_path.parent.parent

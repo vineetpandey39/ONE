@@ -224,7 +224,7 @@ def probe(task, lease_dir):
                 raise PermissionError("The dedicated CDP session does not have exactly one context")
             page = browser.contexts[0].new_page()
             try:
-                page.goto(home + "#list", wait_until="domcontentloaded", timeout=12000)
+                page.goto(home + "#list", wait_until="domcontentloaded", timeout=45000)
                 require_account(page.url, account)
                 page.get_by_text("Add book", exact=True).wait_for(timeout=10000)
                 page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
@@ -234,7 +234,7 @@ def probe(task, lease_dir):
                 catalog = catalogue_check(page, task["title"])
                 review_pending = "account goes through a preliminary policy review" in catalogue_text
                 page.get_by_text("Payment center", exact=True).click(timeout=8000)
-                page.get_by_role("heading", name=re.compile(r"^Payment Profiles$", re.IGNORECASE)).wait_for(timeout=10000)
+                page.get_by_role("heading", name=re.compile(r"^Payment Profiles$", re.IGNORECASE)).wait_for(timeout=30000)
                 require_account(page.url, account)
                 page.get_by_role("progressbar").wait_for(state="hidden", timeout=15000)
                 payment_rows = [row.get_by_role("cell").all_text_contents()

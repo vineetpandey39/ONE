@@ -1,0 +1,144 @@
+"""Read-only, episode-specific YouTube evidence for YATRA artwork."""
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import statistics
+import time
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image
+from . import sonia_outliers as yt, sonia_art_gate as art
+
+VERSION = 'yatra-art-research-1'
+
+
+def terms(s):
+    return set(re.findall(r"[^\W_]+", str(s).casefold())) - set(
+        'trip tour guide travel itinerary days day india from hindi in the to and for budget places best how a plan'.split())
+
+
+def queries(pkg):
+    key = str(pkg.get('destination') or pkg['primary_query']).strip()[:90]
+    if not terms(key):
+        key = pkg['primary_query'][:90]
+    return [key + suffix for suffix in ('',' from India Hindi',' itinerary',' budget trip',' travel mistakes')]
+
+
+def flat(binary, url, count):
+    try:
+        return yt._yt(binary, ['--flat-playlist','--extractor-args','youtubetab:approximate_date',
+            '--playlist-end',str(count),'--print','%(.{id,title,channel,channel_id,duration,view_count,timestamp})j',url],timeout=28)
+    except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+        return []
+
+
+def candidates(pkg, batches):
+    anchors = terms(queries(pkg)[0])
+    unique = {}
+    for rows in batches:
+        for r in rows:
+            title = r.get('title') or ''
+            if (not re.fullmatch(r'[a-zA-Z0-9_-]{11}', r.get('id') or '')
+                    or not re.fullmatch(r'UC[a-zA-Z0-9_-]{22}', r.get('channel_id') or '')
+                    or r['channel_id'] == yt.SONIA_CHANNEL_ID or (r.get('duration') or 0)<240
+                    or not r.get('timestamp') or not r.get('view_count') or '#shorts' in title.lower()):
+                continue
+            overlap = anchors & terms(title)
+            if not overlap:
+                continue
+            unique[r['id']] = dict(r, relevance=len(overlap)/len(anchors))
+    return sorted(unique.values(),key=lambda r:(r['relevance'],r['view_count']),reverse=True)
+
+
+def rank(rows, peers, now, previous=None):
+    previous = previous or {}
+    elapsed = (now-previous.get('time',now))/86400
+    def age(r):
+        return max(1.,(now-r['timestamp'])/86400)
+    def rate(r):
+        return r['view_count']/age(r)
+    results = []
+    for r in rows:
+        if r['timestamp']>now:
+            continue
+        prior = [x for x in peers.get(r['channel_id'],[]) if x.get('id')!=r['id']
+                 and (x.get('duration') or 0)>=240 and x.get('view_count') is not None
+                 and 0<(x.get('timestamp') or 0)<r['timestamp'] and age(x)<=age(r)*3]
+        baseline = statistics.median(map(rate,prior)) if len(prior)>=3 else None
+        mult = rate(r)/baseline if baseline else None
+        old = previous.get('views',{}).get(r['id'])
+        delta = (r['view_count']-old)/elapsed if .25<=elapsed<=14 and old is not None and r['view_count']>=old else None
+        results.append(dict(r,views_day=round(rate(r),2),prior_count=len(prior),prior_ids=[x['id'] for x in prior],
+            baseline=baseline,outlier=round(mult,2) if mult is not None else None,recent_day=delta))
+    for r in results:
+        def relative(k):
+            return math.log1p(r[k])/max(.01,math.log1p(max(x[k] for x in results)))
+        india = bool(re.search(r'\b(india|indian|hindi|delhi|mumbai|inr)\b|[ऀ-ॿ₹]',r['title'],re.I))
+        parts = dict(outlier=30*min(1,math.log1p(r['outlier'] or 0)/math.log(11)),
+                     velocity=25*relative('views_day'), relevance=20*r['relevance'],
+                     views=10*relative('view_count'), india=10*india, momentum=0.)
+        if r['recent_day'] is not None:
+            parts['momentum']=5*min(1,r['recent_day']/max(1,2*r['views_day']))
+        r.update(score=round(sum(parts.values()),2),points={k:round(v,2) for k,v in parts.items()})
+    return sorted(results,key=lambda r:r['score'],reverse=True)[:10]
+
+
+def collect(pkg, folder, *, batches=None, peers=None):
+    binary = Path(os.environ.get('SANJEEVANI_RESEARCH_LIBRARY',r'E:\ONE-Suite\sanjeevani\research_library.py')).with_name('bin')/'yt-dlp.exe'
+    qs = queries(pkg)
+    now = time.time()
+    with ThreadPoolExecutor(5) as pool:
+        if batches is None:
+            batches=list(pool.map(lambda q: flat(binary,'ytsearch12:'+q,12),qs))
+        rows=candidates(pkg,batches)
+        channels=list(dict.fromkeys(r['channel_id'] for r in rows))[:15]
+        if peers is None:
+            peers=dict(zip(channels,pool.map(lambda c:flat(binary,'https://www.youtube.com/channel/'+c+'/videos',60),channels)))
+    snapshot=folder/'snapshot.json'
+    previous=json.loads(snapshot.read_text(encoding='utf8')) if snapshot.is_file() else {}
+    if not previous:
+        history=Path(os.environ.get('OPENJARVIS_HOME',r'E:\ONE-Suite\data'))/'agent_outputs'/'sonia-outlier-snapshots'
+        for path in sorted(history.glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:10]:
+            try:
+                pack=json.loads(path.read_text(encoding='utf8'))
+                if not 6*3600 <= now-pack['captured'] <= 14*86400:
+                    continue
+                views={v['id']:v['view_count'] for p in pack['peers'] for v in p['rows']
+                       if isinstance(v.get('view_count'),int)}
+                if any(r['id'] in views for r in rows):
+                    previous=dict(time=pack['captured'],views=views)
+                    break
+            except (KeyError,ValueError,TypeError,OSError):
+                continue
+    if rows:
+        snapshot.write_text(json.dumps(dict(time=now,views={r['id']:r['view_count'] for r in rows})),encoding='utf8')
+    top=rank(rows,peers,now,previous)
+    refs=[]
+    for row in top:
+        if time.time()-now>155:
+            break
+        if row['channel_id'] in [x['channel_id'] for x in refs]:
+            continue
+        vid=row['id']
+        path=folder/(vid+'.jpg')
+        try:
+            body=path.read_bytes() if path.exists() else art.fetch('https://i.ytimg.com/vi/'+vid+'/hqdefault.jpg')
+            with Image.open(io.BytesIO(body)) as image:
+                if image.width<320:
+                    continue
+                image.verify()
+            if not path.exists():
+                path.write_bytes(body)
+        except (OSError,ValueError):
+            continue
+        refs.append(dict(row,sha256=hashlib.sha256(body).hexdigest(),file=path.name,
+                         url='https://www.youtube.com/watch?v='+vid))
+        if len(refs)==3:
+            break
+    return dict(version=VERSION,time=now,queries=qs,matched=len(rows),top=top,refs=refs,
+                method='Approximate upload dates, lifetime views/day. Unknown baseline or repeat snapshot earns zero for that term.')
