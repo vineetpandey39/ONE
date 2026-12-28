@@ -14,9 +14,9 @@ def scheduled_origin(runtime, job_id: str, require_today: bool = True):
     """Fresh research is day-bound; sealed paid delivery may finish overnight."""
     previous = runtime.get_job(job_id)
     if (not previous or previous["agent_id"] != "helios" or previous["mode"] != "execute"
-            or (require_today and (previous["status"] != "blocked"
-                or not previous["error"].startswith("RuntimeError: No corroborated Sanjeevani yt-dlp outlier;")))
-            or (not require_today and previous["status"] not in {"blocked", "completed"})
+            or not ((previous["status"] == "blocked" and (previous.get("error") or "").startswith(
+                "RuntimeError: No corroborated Sanjeevani yt-dlp outlier;"))
+                or (not require_today and previous["status"] == "completed" and not previous.get("error")))
             or (require_today and datetime.fromisoformat(previous["created_at"]).astimezone(IST).date() != datetime.now(IST).date())
             or not runtime._job_fired_by_trigger(TRIGGER, job_id)):
         raise ValueError("Expected today's scheduled Sonia research block")
@@ -99,6 +99,37 @@ def resume_research(job_id: str, receipt_path: Path, receipt_sha256: str, *, rep
             )
 
 
+
+def _delivery_origin(runtime, job_id: str):
+    """Keep the sealed fallback origin while verifying its scheduled parent."""
+    try:
+        return scheduled_origin(runtime, job_id, False)
+    except ValueError:
+        job = runtime.get_job(job_id)
+        if not job or (job["agent_id"], job["mode"], job["status"]) != ("helios", "execute", "completed"):
+            raise
+        brief = json.loads(job.get("task") or "{}")
+        brand = "sonia_travel_vlogs"
+        if brief.get("brand") != brand or brief.get("stage") != "topic_fallback":
+            raise
+        parent_id = brief.get("fallback_of")
+        hold_id = brief.get("editorial_hold_job")
+        child_id = (json.loads(job["result"]).get("handed_to") or {}).get("job_id")
+        if not all((parent_id, hold_id, child_id)) or parent_id == job_id:
+            raise
+        parent = scheduled_origin(runtime, parent_id, False)
+        if parent["status"] != "completed":
+            raise
+        for key, origin, status in ((hold_id, parent_id, "failed"), (child_id, job_id, "completed")):
+            row = runtime.get_job(key)
+            if not row or (row["agent_id"], row["mode"], row["status"]) != ("fabula", "execute", status):
+                raise
+            task = json.loads(row["task"])
+            if task.get("brand") != brand or task.get("origin_job") != origin:
+                raise
+        return job
+
+
 def release_reviewed_render(job_id: str, review_path: Path, review_sha256: str):
     """Continue a held scheduled master through the normal HELIOS report."""
     from . import runtime, travel_editorial, yatra_obs
@@ -113,7 +144,7 @@ def release_reviewed_render(job_id: str, review_path: Path, review_sha256: str):
         raise ValueError("Expected a technically verified master on editorial hold")
     # The master and paid/source receipts below bind the existing commission.
     # Completing it after midnight must not require a new research run.
-    origin = scheduled_origin(runtime, task["origin_job"], False)
+    origin = _delivery_origin(runtime, task["origin_job"])
     checkpoint = task["checkpoint"]
     root = (runtime._YATRA_ASSET_ROOT / result["asset_folder"]).resolve()
     root.relative_to(runtime._YATRA_ASSET_ROOT.resolve())
