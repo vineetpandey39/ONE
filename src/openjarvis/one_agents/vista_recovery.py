@@ -166,6 +166,9 @@ def resume_footage_job(job_id: str, run_dir: Path, manifest_sha256: str):
             or previous["status"] != "failed" or previous["external_job"] != f"vista:{job_id}"
             or previous["external_kind"] != "vista_checkpoint"
             or not (reason.startswith("Contextual footage needs same-topic recovery")
+                    or (reason == "timed out" and "httpx.ReadTimeout" in traceback
+                        and (run_dir / "geography-review").is_dir()
+                        and not any((run_dir / "narration").glob("segment-*.mp3")))
                     or ("ContextualFootageUnavailable" in traceback
                         and "_acquire_envato_vertical_assets" in traceback))):
         raise ValueError("Expected a failed VISTA contextual footage checkpoint")
