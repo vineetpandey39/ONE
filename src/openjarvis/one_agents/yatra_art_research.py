@@ -22,8 +22,38 @@ def terms(s):
         'trip tour guide travel itinerary days day india from hindi in the to and for budget places best how a plan'.split())
 
 
+def short_peers(binary, channels, pool):
+    """Confirm peers on each creator's Shorts tab. Hydrate flat rows in batches."""
+    from datetime import datetime
+    from urllib.parse import urlencode
+    from .youtube_publish import _load
+    channels=channels[:8]
+    tabs=pool.map(lambda c:flat(binary,'https://www.youtube.com/channel/'+c+'/shorts',40),channels)
+    owner={r['id']:ch for ch,tab in zip(channels,tabs) for r in tab
+           if re.fullmatch(r'[\w-]{11}',r.get('id',''),re.ASCII)}
+    peers={ch:[] for ch in channels}
+    if not owner:
+        return peers
+    api=_load("youtube_api_upload")
+    access,_=api.refresh_access(api.load_credentials())
+    for i in range(0,len(owner),50):
+        query=urlencode(dict(part="snippet,statistics",id=",".join(list(owner)[i:i+50]),
+                             fields="items(id,snippet(channelId,publishedAt),statistics(viewCount))"))
+        payload=api._json("https://www.googleapis.com/youtube/v3/videos?"+query,
+                          headers={"Authorization":"Bearer "+access}, timeout=12)
+        for item in payload.get("items",[]):
+            vid=item["id"]
+            channel=item["snippet"]["channelId"]
+            if channel!=owner.get(vid) or "viewCount" not in item.get("statistics",{}):
+                continue
+            peers[channel].append(dict(id=vid,channel_id=channel,shorts_tab=True,
+                timestamp=datetime.fromisoformat(item['snippet']['publishedAt'].replace('Z','+00:00')).timestamp(),
+                view_count=int(item["statistics"]["viewCount"])))
+    return peers
+
+
 def is_short(row):
-    return 0 < (row.get('duration') or 0) <= 180 and bool(
+    return row.get('shorts_tab') is True or 0 < (row.get('duration') or 0) <= 180 and bool(
         re.search(r'#shorts?\b', row.get('title') or '', re.I))
 
 
@@ -31,7 +61,10 @@ def queries(pkg):
     if pkg.get("content_format")=="youtube_short":
         title=pkg["primary_query"][:90]
         dest=str(pkg.get("destination") or title)[:60]
-        return [title, title+" #shorts",dest+" travel #shorts",dest+" India travel tips #shorts"]
+        keys=[w for w in re.findall(r"[A-Z][A-Za-z]{2,}",title) if terms(w)
+              and w.lower() not in {"views","why","indian","what","when","where","update","new","tips","idea","before","your","this","that","visa","flight","ticket","check","news"}]
+        return list(dict.fromkeys([title+" #shorts", dest+" "+' '.join(keys[:2])+" #shorts"]+
+            [w+" travel #shorts" for w in keys[:3]]+[dest+" #shorts"]))[:5]
     key = str(pkg.get('destination') or pkg['primary_query']).strip()[:90]
     if not terms(key):
         key = pkg['primary_query'][:90]
@@ -63,7 +96,8 @@ def candidates(pkg, batches):
                 continue
             if vertical:
                 places=terms(pkg.get("destination",""))
-                if places and not places & overlap:
+                significant=terms(pkg["primary_query"])-set("or vs views idea tips what before news why this update check your visa new".split())
+                if not ((places | significant) & overlap):
                     continue
             unique[r['id']] = dict(r, relevance=len(overlap)/len(anchors))
     return sorted(unique.values(),key=lambda r:(r['relevance'],r['view_count']),reverse=True)
@@ -118,7 +152,12 @@ def collect(pkg, folder, *, batches=None, peers=None):
                 owner=next(r.get("channel") for r in rows if r["channel_id"]==channel)
                 batch=flat(binary,"ytsearch30:"+str(owner)[:65]+" #shorts",30)
                 return list({r["id"]:r for r in batch+rows if r.get("channel_id")==channel and r.get("id") and is_short(r)}.values())
-            peers=dict(zip(channels[:5],pool.map(short_history,channels[:5])))
+            try:
+                peers=short_peers(binary,channels,pool)
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                peers={}
+            if not any(peers.values()):
+                peers=dict(zip(channels[:5],pool.map(short_history,channels[:5])))
         if peers is None:
             peers=dict(zip(channels,pool.map(lambda c:flat(binary,'https://www.youtube.com/channel/'+c+'/videos',60),channels)))
     snapshot=folder/'snapshot.json'

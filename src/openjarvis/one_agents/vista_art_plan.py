@@ -48,6 +48,32 @@ def prepare(spec, folder):
             break
         except Exception as exc:
             info["stages"]["proposal_"+str(attempt+1)]=type(exc).__name__
+    if not info.get("hooks"):
+        # A model timeout must not disqualify the story. Rank only supplied
+        # short phrases from the writer's storyboard, bound to their own cue.
+        choices=[]
+        for i,design in enumerate(spec.get("design",[])[:len(script)]):
+            if not isinstance(design,(list,tuple)) or len(design)<3:
+                continue
+            for raw in ([brief["headline"]] if i==0 else [])+[design[1],design[0]]:
+                hook=" ".join(str(raw).replace("|"," ").upper().strip(" ?!.").split())+"?"
+                if not re.fullmatch(r"[A-Z0-9 '-]+[?]",hook) or not 2<=len(hook.split())<=4:
+                    continue
+                if not plan.bible.usable_hook(hook) or any(r["text"]==hook for r in choices):
+                    continue
+                if any(x not in script[i] for x in re.findall(r"[0-9]+",hook)):
+                    continue
+                if any(hook[:-1] in r["title"].upper() for r in ev["refs"]):
+                    continue
+                ref=refs[len(choices)%len(refs)]
+                points=dict(curiosity=23 if " OR " in hook else 15,alignment=25 if i==0 else 19,
+                    evidence=round(.15*ref["score"],2),mobile=10 if len(hook)<=16 else 6,
+                    complement=9 if hook[:-1] not in title.upper() else 4,emotion=7,originality=3)
+                choices.append(dict(text=hook,cue=i+1,source=script[i],scene=brief["background"],
+                        score=round(sum(points.values()),2),reference=ref["id"],points=points))
+                break
+        if len(choices)>=3:
+            info.update(status="storyboard_ranked",hooks=sorted(choices,key=lambda h:-h["score"])[:3])
     save(receipt,info)
     return info
 
