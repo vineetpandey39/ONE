@@ -314,7 +314,11 @@ def youtube(entry: dict, leg: dict, trip, keep) -> dict:
     video = _path(entry["key"]).parent / "files" / entry["files"][0]
     os.environ["ONE_UNIVERSE_JOIN"] = f"{trip.id}:{trip.stop['i']}" if trip.id else ""  # the uploader records on this same ship
     try:
-        row = line.after_reel(entry["key"], {**entry["youtube"], "final_video_with_audio": {**(entry["youtube"].get("final_video_with_audio") or {}), "path": str(video)}}, entry["title"])
+        if entry["profile"] == "aibyvineet" and entry["form"] == "reel":
+            from . import lao_shorts
+            row = lao_shorts.deliver(line, entry["key"], video, entry, trip, keep)
+        else:
+            row = line.after_reel(entry["key"], {**entry["youtube"], "final_video_with_audio": {**(entry["youtube"].get("final_video_with_audio") or {}), "path": str(video)}}, entry["title"])
     finally:
         os.environ.pop("ONE_UNIVERSE_JOIN", None)
     if row["state"] == "switched_off":

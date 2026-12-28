@@ -147,6 +147,10 @@ def after_reel(job_id: str, out: dict, title: str = "", *, execute: bool = True)
     except universe.SwitchedOff as exc:
         row.update(state="switched_off", why=str(exc))
     except Exception as exc:  # noqa: BLE001 - the reel itself is already finished
+        if BRAND == "aibyvineet":
+            from .lao_shorts import quota_error
+            if quota_error(exc):
+                row.update(quota_exceeded=True)
         row.update(state=row.get("state") or "failed", **({"unverified": True} if row.get("opens") else {}), why=f"{type(exc).__name__}: {str(exc)[:300]}")
     if execute:
         _write("sent.json", {**_read("sent.json"), job_id: row})
