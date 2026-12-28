@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image,ImageOps
 from openjarvis.one_agents import local_llm
 
-VERSION='sonia-pixel-story-review-v2-single-candidate'
+VERSION='sonia-pixel-story-review-v3-hand-contact'
 SYSTEM='''Review actual YouTube thumbnail pixels, not the intention of the brief.
 Image 1 is Sonia's approved identity reference. ONLY the LAST image is the ONE candidate.
 Require a large visible story action, choice or consequence grounded in the brief.
@@ -17,14 +17,47 @@ A neutral host holding a generic map against a tourism postcard is NOT a depicte
 Do not mistake readable text, saturated colours or a declared gesture for executed storytelling.
 Reject dominant boxed text panels, obviously distorted facial/head-neck-body anatomy, or a substituted face.
 Natural reference facial anatomy and full hair must survive; do not demand exaggerated facial distortion.
+Inspect every visible foreground hand, especially at image edges. Report hand_review.state as
+absent (no hand visible), free (no object contact), contact (touching, grasping, resting)
+or uncertain. Describe the visible digits, thumb direction, wrist to sleeve connection and
+contact surface in evidence. Natural occlusion can hide fingers. Reject duplicated, fused,
+missing or twisted digits, a disconnected wrist, an impossible thumb, floating or penetrating
+contact, or a grip that fails to wrap around the object's edge. Assess the weakest hand.
+Mark uncertain checks false. Do not infer validity from a story score.
 Do not invent facts or rate predicted CTR. Return JSON only: {"candidates":[{"id":1,
 "clear_story":true,"generic_postcard":false,"identity_issue":false,"boxed_panel":false,
 "story_score":4,"observed_story":"concrete objects/action actually visible",
 "visible_text":"transcribe the prominent hook exactly","choice_options":["actual visible option one","actual visible option two"],
-"generic_map_prop":false,"reason":"short evidence"}]}.
+"generic_map_prop":false,"reason":"short evidence",
+"hand_review":{"state":"absent/free/contact/uncertain","digits_ok":false,"thumb_ok":false,
+"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"evidence":"specific observation"}}]}.
 Use choice_options=[] when there are not two distinct visibly depicted alternatives. Holding a single folded
 map is NOT two hotel choices. A generic map prop is true for an unfolded map without depicted alternative options.
 story_score is 0-5. Missing or uncertain observations must not be marked true as a default.'''
+
+def hand_check(answer, require_grip=False):
+    """Require explicit evidence even when the thumbnail has no visible hand."""
+    report = answer.get("hand_review")
+    if not isinstance(report, dict):
+        return False
+    evidence = report.get("evidence")
+    if not isinstance(evidence, str) or len(evidence.strip()) < 8:
+        return False
+    state = report.get("state")
+    if require_grip and state != "contact":
+        return False
+    if state == "absent":
+        return not re.search(r"\b(holding|holds|gripping|grips|waving|pointing|fingers|hands?)\b",
+                             str(answer.get("observed_story", "")), re.I)
+    if state not in ("free", "contact"):
+        return False
+    if not all(report.get(k) is True for k in ("digits_ok", "thumb_ok", "wrist_ok")):
+        return False
+    if state == "free":
+        return not re.search(r"\b(gripping|grips|holding|holds|grasping)\b",
+                             str(answer.get("observed_story", "")), re.I)
+    return all(report.get(k) is True for k in ("contact_ok", "occlusion_ok"))
+
 
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -52,7 +85,7 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
     if not rows:return {}
     evidence={str(r['path']):{'policy':VERSION,'image_sha256':digest(r['path']),
               'reference_sha256':digest(reference),
-              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual')],ensure_ascii=False).encode()).hexdigest(),
+              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual'),r.get('require_grip')],ensure_ascii=False).encode()).hexdigest(),
               'status':'unavailable','eligible':False} for r in rows}
     pending=[]
     for row in rows:
@@ -90,10 +123,11 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
             words=lambda value:set(re.findall(r'[^\W_]+',str(value).casefold()))
             hook_ok=(hook_matches_story(str(row.get('text') or ''),str(row.get('story_visual') or ''))
                      and bool(words(row.get('text'))) and words(row.get('text'))<=words(answer.get('visible_text') or ''))
-            eligible=(valid and choice_ok and hook_ok and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)
+            hand_ok=hand_check(answer, require_grip=bool(row.get('require_grip')))
+            eligible=(valid and hand_ok and choice_ok and hook_ok and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)
             evidence[str(row['path'])].update(status='reviewed' if valid else 'incomplete',model=model,
                 eligible=bool(eligible),story_score=score if valid else 0,observations=answer,
-                choice_contract_passed=bool(choice_ok),hook_contract_passed=bool(hook_ok))
+                hand_contract_passed=hand_ok,choice_contract_passed=bool(choice_ok),hook_contract_passed=bool(hook_ok))
         except Exception as exc:
             evidence[str(row['path'])]['error']=f'{type(exc).__name__}: {str(exc)[:240]}'
     # Cached evidence is reusable only for these exact candidate/reference bytes.

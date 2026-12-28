@@ -68,7 +68,11 @@ Soft bright facial midtones, catchlights, natural skin texture. Clean temporary 
 both cheeks including her right cheek. Preserve facial geometry, hair volume and individual strands.
 When a clear daytime sky is part of the scene, use a rich cobalt-blue gradient with bright horizon.
 Keep sunsets, night scenes and indoor settings true to the story. No static railing pose,
-no portrait card, frame, border, arch or split panels. Keep hands natural.
+no portrait card, frame, border, arch or split panels. For visible hands show a continuous forearm, wrist and palm with natural joints,
+one opposing thumb and four correctly spaced fingers per hand. Respect natural occlusion.
+For grips, fingers curl around the actual edge with contact shadows, thumb on the opposing
+surface, wrist aligned with the sleeve. No fused, duplicated, floating or intersecting digits.
+Leave room for the entire interaction inside the frame or keep unnecessary hands out of view.
 Render ONLY this exact lettering in this order: {json.dumps(words, ensure_ascii=False)}
 {f'First line {label} is the huge bold destination headline.' if label else ''}
 Hook: {hook} Use 1–2 lines, oversized punchy condensed lettering with depth and strong dark shadows.
