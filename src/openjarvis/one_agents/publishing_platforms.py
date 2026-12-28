@@ -69,7 +69,7 @@ def run(job, payload, data_dir, get_job, authorized):
     from openjarvis.tools import google_play_books as google
     if payload.get("phase") != "observe_submission":
         result = google.run(job, payload, data_dir, browser_authorized=authorized)
-        if result.get('submission_intent') and result.get('exact_title_verified') and result['status'] != 'live':
+        if result.get('submission_intent') and (result.get('exact_title_verified') or result.get('draft_url')) and result['status'] != 'live':
             result.pop('_blocked', None)
             result.pop('_await_login', None)
             result['_await_provider'] = True

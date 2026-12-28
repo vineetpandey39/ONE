@@ -41,6 +41,28 @@ def require_account(url, account):
         raise PermissionError("Expected the exact Google Partner Center account")
 
 
+def ensure_session(owner_lookup):
+    import socket
+    import subprocess
+    import time
+
+    owner = owner_lookup(CDP)
+    if owner:
+        return require_profile(owner)
+    chrome = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
+    with socket.socket() as sock:
+        if not sock.connect_ex(("127.0.0.1", 9332)) or not chrome.is_file() or not (PROFILE / "Local State").is_file():
+            raise PermissionError("Google Books session not safe to reopen")
+    subprocess.Popen([str(chrome), "--remote-debugging-port=9332", f"--user-data-dir={PROFILE}",
+                      "--no-first-run", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(10):
+        time.sleep(1)
+        owner = owner_lookup(CDP)
+        if owner:
+            break
+    require_profile(owner)
+
+
 def require_profile(owner):
     if not owner or Path(owner).resolve() != PROFILE.resolve():
         raise PermissionError("Port 9332 Chrome ownership could not be bound to the Google Play Books profile")
@@ -195,7 +217,7 @@ def probe(task, lease_dir):
     account = task["account"]
     home = f"https://play.google.com/books/publish/a/{account}"
     with resource_lease(lease_dir, f"google-play-books-{account}"):
-        require_profile(_cdp_profile_owner(CDP))
+        ensure_session(_cdp_profile_owner)
         with sync_playwright() as playwright:
             browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
             if len(browser.contexts) != 1:
@@ -335,7 +357,7 @@ def observe_submission(receipt, data_dir, *, authorized):
     draft_url(result['draft_url'], account)
     identifier = urlsplit(result['draft_url']).fragment.split('/', 2)[1].split(';', 1)[0]
     with resource_lease(Path(data_dir) / 'resource-leases', f'google-play-books-{account}'):
-        require_profile(_cdp_profile_owner(CDP))
+        ensure_session(_cdp_profile_owner)
         with sync_playwright() as playwright:
             browser = playwright.chromium.connect_over_cdp(CDP, timeout=5000)
             if len(browser.contexts) != 1:
