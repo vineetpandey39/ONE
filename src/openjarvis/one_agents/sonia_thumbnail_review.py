@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image,ImageOps
 from openjarvis.one_agents import local_llm
 
-VERSION='sonia-pixel-story-review-v6-arm-reach'
+VERSION='sonia-pixel-story-review-v7-arm-scale'
 SYSTEM='''Review actual YouTube thumbnail pixels, not the intention of the brief.
 Image 1 is Sonia's approved identity reference. ONLY the LAST image is the ONE candidate.
 Require a large visible story action, choice or consequence grounded in the brief.
@@ -23,6 +23,10 @@ or uncertain. Describe the visible digits, thumb direction, wrist to sleeve conn
 contact surface in evidence. Natural occlusion can hide fingers. Reject duplicated, fused,
 missing or twisted digits, a disconnected wrist, an impossible thumb, floating or penetrating
 contact, or a grip that fails to wrap around the object's edge. Trace the arm from shoulder through cuff to determine left versus right.
+Check each visible hand against the same subject's face and shoulder width in perspective.
+Judge palm breadth, curled versus open fingers, depth and foreshortening. No fixed face ratio.
+Reject miniaturized or oversized hands, pinched or swollen wrists, or implausible forearm
+taper into the cuff. Record each scale check separately and explain relative size in evidence.
 Inspect the whole arm in the full image before the hand. Follow shoulder, elbow, forearm,
 wrist and contact point in depth. Set wrist_ok false for a forced reversal, disconnected
 arm or reach through a barrier even if the fingers look correct. Describe the chain in evidence.
@@ -35,12 +39,12 @@ Do not invent facts or rate predicted CTR. Return JSON only: {"candidates":[{"id
 "visible_text":"transcribe the prominent hook exactly","choice_options":["actual visible option one","actual visible option two"],
 "generic_map_prop":false,"reason":"short evidence",
 "hand_review":{"state":"absent/free/contact/uncertain","digits_ok":false,"thumb_ok":false,
-"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"evidence":"specific observation"}}]}.
+"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"hand_face_scale_ok":false,"wrist_scale_ok":false,"forearm_scale_ok":false,"evidence":"specific observation"}}]}.
 Use choice_options=[] when there are not two distinct visibly depicted alternatives. Holding a single folded
 map is NOT two hotel choices. A generic map prop is true for an unfolded map without depicted alternative options.
 story_score is 0-5. Missing or uncertain observations must not be marked true as a default.'''
 
-def hand_check(answer, require_grip=False):
+def hand_check(answer, require_grip=False, *, detail_only=False):
     """Require explicit evidence even when the thumbnail has no visible hand."""
     report = answer.get("hand_review")
     if not isinstance(report, dict):
@@ -57,6 +61,10 @@ def hand_check(answer, require_grip=False):
     if state not in ("free", "contact"):
         return False
     if not all(report.get(k) is True for k in ("digits_ok", "thumb_ok", "wrist_ok")):
+        return False
+    # Only the full frame supplies the face and shoulder reference.
+    if not detail_only and not all(report.get(k) is True for k in
+            ("hand_face_scale_ok", "wrist_scale_ok", "forearm_scale_ok")):
         return False
     if state == "free":
         return not re.search(r"\b(gripping|grips|holding|holds|grasping)\b",
@@ -99,7 +107,7 @@ def grip_detail(path, box, terms, request, dorsal=False):
         report["evidence"]=evidence
     if not isinstance(evidence,str):
         evidence=""
-    ok=(not dorsal or pose_matches(report)) and hand_check(response,True) and bool(terms) and any(
+    ok=(not dorsal or pose_matches(report)) and hand_check(response,True,detail_only=True) and bool(terms) and any(
         re.search(r"\b"+re.escape(term.strip())+r"\b",evidence,re.I)
         for term in terms if term.strip())
     return {"passed":bool(ok),"review":report,"model":model,"box":box}
@@ -117,13 +125,14 @@ def ask(payload,images,*,detail_only=False):
         fields={key:{"type":"boolean"} for key in ("digits_ok","thumb_ok","wrist_ok","contact_ok","occlusion_ok","thumb_visible","back_of_hand_visible")}
         fields.update(state={"type":"string"},visible_fingers={"type":"integer"},evidence={"type":"string"})
         body["format"]={"type":"object","required":["hand_review"],"properties":{"hand_review":{"type":"object","required":list(fields),"properties":fields}}}
-    if payload.get("grip_region") and not detail_only:
+    if not detail_only:
         def schema(fields):
             return {"type":"object","required":list(fields),"properties":fields}
         flag={"type":"boolean"}
         string={"type":"string"}
         hands=schema(dict(state=string,evidence=string,digits_ok=flag,thumb_ok=flag,
-                          wrist_ok=flag,contact_ok=flag,occlusion_ok=flag))
+                          wrist_ok=flag,contact_ok=flag,occlusion_ok=flag,
+                          hand_face_scale_ok=flag,wrist_scale_ok=flag,forearm_scale_ok=flag))
         item=schema(dict(id={"type":"integer"},clear_story=flag,generic_postcard=flag,
                          identity_issue=flag,boxed_panel=flag,story_score={"type":"integer"},
                          observed_story=string,visible_text=string,choice_options={"type":"array","items":string},

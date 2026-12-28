@@ -71,6 +71,9 @@ Keep sunsets, night scenes and indoor settings true to the story. No static rail
 no portrait card, frame, border, arch or split panels. For visible hands show a continuous forearm, wrist and palm with natural joints,
 one opposing thumb and four correctly spaced fingers per hand. Respect natural occlusion.
 Trace the arm from her shoulder to establish anatomical left or right before posing a hand.
+Size visible hands relative to the same adult face, shoulder width and camera depth.
+Allow natural foreshortening of curled fingers. Keep wrist width and forearm taper continuous
+through the cuff. No child-sized hands, balloon hands or pinched wrists. Preserve head size.
 Plan the reach from shoulder to elbow to wrist before placing fingers. If the shoulder
 is behind a door jamb, keep that arm inside, naturally lowered or holding a backpack
 strap near the chest. Never force a grip across a barrier. Use a rail only when easily

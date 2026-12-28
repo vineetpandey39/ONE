@@ -27,7 +27,8 @@ def request(source, folder, crop, instruction, *, tool, artifact_roots, timeout=
         prompt = ("Edit the attached photograph in place. Return one photorealistic image with "
                   "identical boundaries, framing and aspect ratio. Correct the entire arm pose "
                   "from shoulder through upper arm, elbow, forearm and wrist as one connected "
-                  "gesture. Never rotate just the hand. " + instruction +
+                  "gesture. Preserve realistic hand-to-face scale for the camera depth and adjust "
+                  "wrist width, cuff and forearm together. Never rotate just the hand. " + instruction +
                   " Preserve face, hair, expression, lighting, background and existing text exactly.")
     filename = "hand-detail.png"
     record = folder / "job.json"
@@ -68,7 +69,7 @@ def request(source, folder, crop, instruction, *, tool, artifact_roots, timeout=
     raise TimeoutError(job)
 
 
-def apply_detail(source, folder, polygon, *, offset=(0, 0)):
+def apply_detail(source, folder, polygon, *, offset=(0, 0), scale=1.0):
     """Keep original pixels everywhere outside a reviewed hand contour."""
     folder = Path(folder)
     receipt = json.loads((folder / "job.json").read_text(encoding="utf8"))
@@ -80,12 +81,16 @@ def apply_detail(source, folder, polygon, *, offset=(0, 0)):
     width, height = original.crop(box).size
     if abs(detail.width / detail.height / (width / height) - 1) > .05:
         raise ValueError("Detail aspect changed")
-    detail = detail.resize((width, height), Image.Resampling.LANCZOS)
+    if not 0.5 <= scale <= 2:
+        raise ValueError("Invalid detail scale")
+    detail = detail.resize((round(width*scale), round(height*scale)), Image.Resampling.LANCZOS)
+    canvas = original.crop(box)
+    canvas.paste(detail, offset)
+    detail = canvas
     mask = Image.new("L", detail.size)
     ImageDraw.Draw(mask).polygon(polygon, fill=255)
     feather = ImageChops.darker(mask, mask.filter(ImageFilter.GaussianBlur(2)))
-    layer = original.crop(box)
-    layer.paste(detail, offset)
+    layer = detail
     result = original.copy()
     result.paste(layer, tuple(box[:2]), feather)
     out = folder / "candidate.png"
@@ -95,7 +100,7 @@ def apply_detail(source, folder, polygon, *, offset=(0, 0)):
     diff = ImageChops.difference(original, Image.open(out).convert("RGB"))
     if not diff.getbbox() or Image.composite(Image.new("RGB", original.size), diff, allowed).getbbox():
         raise ValueError("Missing or out-of-bounds edit")
-    evidence = dict(job=receipt["job"], polygon=polygon, offset=offset, changed_bounds=diff.getbbox(),
+    evidence = dict(job=receipt["job"], polygon=polygon, offset=offset, scale=scale, changed_bounds=diff.getbbox(),
                     changed_outside_mask=0, original=receipt["key"]["source_sha256"],
                     output=hashlib.sha256(out.read_bytes()).hexdigest())
     (folder / "pixel-check.json").write_text(json.dumps(evidence), encoding="utf8")
