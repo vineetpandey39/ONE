@@ -78,5 +78,40 @@ Check exact spelling, punctuation, no other words even on clothes, and readabili
 def finish(source, target, words, side):
     check.normalize_canvas(Path(source), target)
     result = check.verify_rendered(target, words, side=side)
-    result["qc"]["typography"] = "chatgpt_integrated"
+    qc = result["qc"]
+    qc["typography"] = "chatgpt_integrated"
+    # Display type can defeat Windows OCR. A second reader can resolve spelling only.
+    if (not qc["spelling_exact"] and qc.get("inside_text_zone") and qc.get("readable")
+            and qc.get("side") == side and qc.get("under_2mb") and qc.get("size") == [1280, 720]):
+        qc["windows_spelling_exact"] = False
+        try:
+            qc["blind_readback"] = transcribe(target)
+            visible = " ".join(qc["blind_readback"]["lines"])
+            normalize = lambda s: " ".join(s.upper().split())
+            if normalize(visible) == normalize(words):
+                qc["ok"] = qc["spelling_exact"] = True
+        except (StopIteration, OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
+            qc["readback_error"] = str(exc)[:180]
     return result
+
+
+def transcribe(path):
+    """Independent blind read. Never pass expected copy or source title to the verifier."""
+    import urllib.request
+    from . import local_llm, sonia_thumbnail_review as vision
+
+    names = local_llm.installed()
+    model = next(n for n in ("ministral-3:3b", "qwen3.5:9b") if n in names)
+    body = dict(model=model, stream=False, think=False, format="json", keep_alive=0,
+                options=local_llm.options(0, 4096, num_predict=160),
+                messages=[dict(role="user", images=[vision._image(path)],
+                               content='Transcribe all visible lettering from top to bottom verbatim. '
+                                       'Include every digit and punctuation. Do not correct spelling. '
+                                       'Return JSON {"lines":["first line","second line"]}.')])
+    req = urllib.request.Request(local_llm.OLLAMA + "/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=90) as response:
+        lines = json.loads(json.load(response)["message"]["content"])["lines"]
+    if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
+        raise ValueError("missing readback")
+    return {"model": model, "lines": lines}

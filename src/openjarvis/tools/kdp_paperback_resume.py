@@ -191,6 +191,10 @@ def wait_for_reviewed_preview(page, preview: dict) -> None:
         page.get_by_text(notice, exact=False).first.wait_for(
             state="visible", timeout=15000
         )
+    if preview.get("pages"):
+        expect(page.locator("body")).to_contain_text(
+            re.compile(r"/\s*" + str(int(preview["pages"])) + r"\b"), timeout=45000
+        )
     proof_text = page.locator("body").inner_text()
     if re.search(r"(?im)^\s*(?:error|\d+\s+errors?)\s*$", proof_text):
         raise RuntimeError("KDP reports print errors; review corrected proof before approval")
