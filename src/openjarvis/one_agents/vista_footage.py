@@ -239,9 +239,28 @@ def acquire(spec, run_dir, *, review=True, replace_rejected=False, replacement_s
     return manifest
 
 
-def review_manifest(spec, root, manifest):
-    """A local vision model must inspect sampled pixels; never approve by name."""
+def _review_frames(prompt, samples, *, fallback_only=False):
+    """Retry transport failures locally, never retry a negative verdict for a different answer."""
     import httpx
+    images = [base64.b64encode(Path(s["path"]).read_bytes()).decode() for s in samples]
+    models = ("ministral-3:3b",) if fallback_only else ("qwen3.5:9b", "ministral-3:3b")
+    for model in models:
+        body = {"model": model, "stream": False, "format": "json",
+                "messages": [{"role": "user", "content": prompt, "images": images}],
+                "options": {"temperature": 0, "num_predict": 350}}
+        if model == "qwen3.5:9b":
+            body["think"] = False
+        try:
+            response = httpx.post("http://127.0.0.1:11434/api/chat", json=body, timeout=300)
+            response.raise_for_status()
+            return json.loads(response.json()["message"]["content"]), model
+        except httpx.TimeoutException:
+            if model == models[-1]:
+                raise
+
+
+def review_manifest(spec, root, manifest, *, fallback_only=False):
+    """A local vision model must inspect sampled pixels; never approve by name."""
     root = Path(root)
     sample_dir = root / "geography-review"
     sample_dir.mkdir(exist_ok=True)
@@ -269,12 +288,8 @@ def review_manifest(spec, root, manifest):
                   '{"verdict":"approved|rejected|uncertain","observations":"specific visible facts"}.')
         from openjarvis.one_agents import render_priority
         render_priority.require_available()
-        response = httpx.post("http://127.0.0.1:11434/api/chat", json={"model": "qwen3.5:9b",
-            "stream": False, "think": False, "format": "json", "messages": [{"role": "user", "content": prompt,
-            "images": [base64.b64encode(Path(s["path"]).read_bytes()).decode() for s in samples]}],
-            "options": {"temperature": 0, "num_predict": 350}}, timeout=300)
-        response.raise_for_status()
-        verdict = json.loads(response.json()["message"]["content"])
+        verdict, reviewer = _review_frames(prompt, samples, fallback_only=fallback_only)
+        fallback_only = reviewer == "ministral-3:3b"
         original_verdict = str(verdict.get("verdict") or "")
         visible_anchor = ""
         if (original_verdict != "approved"
@@ -290,7 +305,7 @@ def review_manifest(spec, root, manifest):
                 verdict["verdict"] = "approved"
                 verdict["policy"] = "contextual-advisory-v2"
                 verdict["visible_anchor"] = visible_anchor or "provider-metadata"
-        row["visual_geography_review"] = {**verdict, "reviewer": "local:qwen3.5:9b",
+        row["visual_geography_review"] = {**verdict, "reviewer": "local:" + reviewer,
             "requirement": requirement, "media_sha256": row["sha256"], "samples": samples}
         (root / "footage-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         if verdict.get("verdict") != "approved" or not verdict.get("observations"):
