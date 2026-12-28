@@ -98,7 +98,7 @@ def slugify(name: str) -> str:
 
 def account_graph_base(channel: str, platform: str) -> str:
     """Return the Graph API host for the channel's configured login type."""
-    if platform == "instagram" and slugify(channel) == "toonly-moonly":
+    if platform == "instagram" and slugify(channel) in ("toonly-moonly", "planexium"):
         return "https://graph.facebook.com/v27.0"
     return PLATFORMS[platform]["graph_base"]
 

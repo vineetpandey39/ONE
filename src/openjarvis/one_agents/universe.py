@@ -30,7 +30,7 @@ PROFILES = {
     "imagineindia": {"floor": "4", "source": "muse", "posts": ("youtube", "facebook", "instagram"), "long": (), "ids": ("1208655322324462", "28638709669130556", "UCK_XMlM5MZjQ2b1hOgJA7LQ")},
     "shloka_by_shloka": {"floor": "12", "source": "divya", "posts": ("youtube", "facebook", "instagram"), "long": ("youtube",), "after": {"post": ("facebook",), "reel": ()}, "ids": ("UCBT4mvZShb768lDFc6NcUvw",)},
     "sonia_travel_vlogs": {"floor": "12", "source": "vista", "posts": ("youtube",), "long": ("youtube",), "after": {"post": ("facebook",), "reel": ("facebook",)}, "ids": ("UCyqSprXlCEpBXMQRdkstLqA",)},
-    "planexium": {"floor": "12", "source": "planexium", "posts": ("youtube",), "long": ("youtube",), "ids": ("UCuPYr5_YFDy7f_nt-iT6vDQ",)},
+    "planexium": {"floor": "12", "source": "planexium", "posts": ("youtube", "facebook", "instagram"), "long": ("youtube",), "ids": ("UCuPYr5_YFDy7f_nt-iT6vDQ",)},
     "origin_to_ovation": {"floor": "12", "source": "chandan", "posts": ("youtube",), "long": ("youtube",), "ids": ("UClXpP8uPW7uSe0-APZBK0iw",)},
     "toonly_moonly": {"floor": "13", "source": "praeco", "posts": ("youtube",), "long": ("youtube",), "after": {"post": ("facebook",), "reel": ("facebook", "instagram")}, "ids": ("UCPs1CJKlUK0-Sl3ADhSf0jw",)},
 }
