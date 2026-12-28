@@ -76,9 +76,15 @@ def _image(path, crop=None):
         output=io.BytesIO();image.save(output,'JPEG',quality=86)
     return base64.b64encode(output.getvalue()).decode('ascii')
 
-def grip_detail(path, box, terms, request):
+def pose_matches(report):
+    return (report.get("visible_fingers")==4 and report.get("thumb_visible") is False
+            and report.get("back_of_hand_visible") is True)
+
+def grip_detail(path, box, terms, request, dorsal=False):
     # Independently identify the surface without disclosing the expected answer.
     payload={"instruction":"Inspect this close-up only. Identify the object touching the fingers by its actual color, material and shape. Give the object in English. Inspect every digit and wrist. Return hand_review with state, evidence and all five boolean checks."}
+    if dorsal:
+        payload["inspect_pose"]=True
     detail=_image(path,box)
     response,model=request(payload,[detail],detail_only=True)
     report=response.get("hand_review") or {}
@@ -90,7 +96,7 @@ def grip_detail(path, box, terms, request):
         report["evidence"]=evidence
     if not isinstance(evidence,str):
         evidence=""
-    ok=hand_check(response,True) and bool(terms) and any(
+    ok=(not dorsal or pose_matches(report)) and hand_check(response,True) and bool(terms) and any(
         re.search(r"\b"+re.escape(term.strip())+r"\b",evidence,re.I)
         for term in terms if term.strip())
     return {"passed":bool(ok),"review":report,"model":model,"box":box}
@@ -103,6 +109,23 @@ def ask(payload,images,*,detail_only=False):
     body={'model':model,'stream':False,'think':False,'format':'json','keep_alive':0,
           'options':local_llm.options(0,4096,num_predict=900),
           'messages':[{'role':'system','content':('Inspect the single hand closeup. Check anatomical handedness against wrist rotation and thumb opposition. occlusion_ok means the object and fingers overlap in a physically plausible way, including when some fingers are hidden. Output JSON {"hand_review":{"state":"contact/free/uncertain","digits_ok":false,"thumb_ok":false,"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"evidence":"describe surface color and object, fingers and wrist"}}. Set each to true only if visually correct. Natural hidden fingers are allowed.' if detail_only else SYSTEM)},{'role':'user','content':json.dumps(payload),'images':images}]}
+    if detail_only and payload.get("inspect_pose"):
+        body["messages"][0]["content"]+=" Report visible_fingers as observed count excluding thumb. thumb_visible means any part of thumb is visible. back_of_hand_visible means dorsal side faces camera. Count from pixels."
+        fields={key:{"type":"boolean"} for key in ("digits_ok","thumb_ok","wrist_ok","contact_ok","occlusion_ok","thumb_visible","back_of_hand_visible")}
+        fields.update(state={"type":"string"},visible_fingers={"type":"integer"},evidence={"type":"string"})
+        body["format"]={"type":"object","required":["hand_review"],"properties":{"hand_review":{"type":"object","required":list(fields),"properties":fields}}}
+    if payload.get("grip_region") and not detail_only:
+        def schema(fields):
+            return {"type":"object","required":list(fields),"properties":fields}
+        flag={"type":"boolean"}
+        string={"type":"string"}
+        hands=schema(dict(state=string,evidence=string,digits_ok=flag,thumb_ok=flag,
+                          wrist_ok=flag,contact_ok=flag,occlusion_ok=flag))
+        item=schema(dict(id={"type":"integer"},clear_story=flag,generic_postcard=flag,
+                         identity_issue=flag,boxed_panel=flag,story_score={"type":"integer"},
+                         observed_story=string,visible_text=string,choice_options={"type":"array","items":string},
+                         generic_map_prop=flag,reason=string,hand_review=hands))
+        body["format"]=schema({"candidates":{"type":"array","items":item,"minItems":1,"maxItems":1}})
     request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
     return json.loads(raw['message']['content']),model
@@ -112,7 +135,7 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
     if not rows:return {}
     evidence={str(r['path']):{'policy':VERSION,'image_sha256':digest(r['path']),
               'reference_sha256':digest(reference),
-              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual'),r.get('require_grip'),r.get('grip_box'),r.get('grip_terms')],ensure_ascii=False).encode()).hexdigest(),
+              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual'),r.get('require_grip'),r.get('grip_box'),r.get('grip_terms'),r.get('dorsal_grip')],ensure_ascii=False).encode()).hexdigest(),
               'status':'unavailable','eligible':False} for r in rows}
     pending=[]
     for row in rows:
@@ -156,8 +179,8 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
             hook_ok=(hook_matches_story(str(row.get('text') or ''),str(row.get('story_visual') or ''))
                      and bool(words(row.get('text'))) and words(row.get('text'))<=words(answer.get('visible_text') or ''))
             hand_ok=hand_check(answer, require_grip=bool(row.get('require_grip')))
-            if row.get("grip_box") or row.get("grip_terms"):
-                detail=grip_detail(row["path"],row["grip_box"],row["grip_terms"],request or ask)
+            if row.get("grip_box") or row.get("grip_terms") or row.get("dorsal_grip"):
+                detail=grip_detail(row["path"],row["grip_box"],row["grip_terms"],request or ask,bool(row.get("dorsal_grip")))
                 evidence[str(row["path"])]["contact_detail"]=detail
                 hand_ok=hand_ok and detail["passed"] and hand_check(answer,True)
             eligible=(valid and hand_ok and choice_ok and hook_ok and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)

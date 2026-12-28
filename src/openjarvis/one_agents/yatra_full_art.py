@@ -72,7 +72,9 @@ no portrait card, frame, border, arch or split panels. For visible hands show a 
 one opposing thumb and four correctly spaced fingers per hand. Respect natural occlusion.
 Trace the arm from her shoulder to establish anatomical left or right before posing a hand.
 Never mirror a hand independently. For a rail grip show a closed fist, staggered knuckles
-and a thumb opposing the curled digits, with the rail aligned above and below.
+with the rail aligned above and below. For a front-facing host's left hand on the right
+train rail, show four fingers across the near side with the opposing thumb completely hidden
+behind the rail, no exposed thumbnail or thumb crossing the knuckles.
 For grips, fingers curl around the actual edge with contact shadows, thumb on the opposing
 surface, wrist aligned with the sleeve. No fused, duplicated, floating or intersecting digits.
 Leave room for the entire interaction inside the frame or keep unnecessary hands out of view.
