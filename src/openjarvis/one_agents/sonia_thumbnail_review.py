@@ -62,20 +62,37 @@ def hand_check(answer, require_grip=False):
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
-def _image(path):
+def _image(path, crop=None):
     with Image.open(path) as source:
         image=ImageOps.exif_transpose(source).convert('RGB')
+        if crop is not None:
+            x,y,x2,y2=crop
+            if not (0<=x<x2<=image.width and 0<=y<y2<=image.height):
+                raise ValueError("Invalid grip detail")
+            image=image.crop(crop)
         image.thumbnail((768,512))
         output=io.BytesIO();image.save(output,'JPEG',quality=86)
     return base64.b64encode(output.getvalue()).decode('ascii')
 
-def ask(payload,images):
+def grip_detail(path, box, terms, request):
+    # Independently identify the surface without disclosing the expected answer.
+    payload={"instruction":"Inspect this close-up only. Identify the object touching the fingers by its actual color, material and shape. Give the object in English. Inspect every digit and wrist. Return hand_review with state, evidence and all five boolean checks."}
+    detail=_image(path,box)
+    response,model=request(payload,[detail],detail_only=True)
+    report=response.get("hand_review") or {}
+    evidence=str(report.get("evidence",""))
+    ok=hand_check(response,True) and bool(terms) and any(
+        re.search(r"\b"+re.escape(term.strip())+r"\b",evidence,re.I)
+        for term in terms if term.strip())
+    return {"passed":bool(ok),"review":report,"model":model,"box":box}
+
+def ask(payload,images,*,detail_only=False):
     names=local_llm.installed()
     model=next((name for name in ('ministral-3:3b','qwen3.5:9b') if name in names),None)
     if not model:raise RuntimeError('No installed Sonia vision-review model')
     body={'model':model,'stream':False,'think':False,'format':'json','keep_alive':0,
           'options':local_llm.options(0,4096,num_predict=900),
-          'messages':[{'role':'system','content':SYSTEM},{'role':'user','content':json.dumps(payload),'images':images}]}
+          'messages':[{'role':'system','content':('Inspect the single hand closeup. Output JSON {"hand_review":{"state":"contact/free/uncertain","digits_ok":false,"thumb_ok":false,"wrist_ok":false,"contact_ok":false,"occlusion_ok":false,"evidence":"describe surface color and object, fingers and wrist"}}. Set each to true only if visually correct. Natural hidden fingers are allowed.' if detail_only else SYSTEM)},{'role':'user','content':json.dumps(payload),'images':images}]}
     request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
     return json.loads(raw['message']['content']),model
@@ -85,7 +102,7 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
     if not rows:return {}
     evidence={str(r['path']):{'policy':VERSION,'image_sha256':digest(r['path']),
               'reference_sha256':digest(reference),
-              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual'),r.get('require_grip')],ensure_ascii=False).encode()).hexdigest(),
+              'contract_sha256':hashlib.sha256(json.dumps([title,visual,r.get('text'),r.get('story_visual'),r.get('require_grip'),r.get('grip_box'),r.get('grip_terms')],ensure_ascii=False).encode()).hexdigest(),
               'status':'unavailable','eligible':False} for r in rows}
     pending=[]
     for row in rows:
@@ -124,6 +141,10 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
             hook_ok=(hook_matches_story(str(row.get('text') or ''),str(row.get('story_visual') or ''))
                      and bool(words(row.get('text'))) and words(row.get('text'))<=words(answer.get('visible_text') or ''))
             hand_ok=hand_check(answer, require_grip=bool(row.get('require_grip')))
+            if row.get("grip_box") or row.get("grip_terms"):
+                detail=grip_detail(row["path"],row["grip_box"],row["grip_terms"],request or ask)
+                evidence[str(row["path"])]["contact_detail"]=detail
+                hand_ok=hand_ok and detail["passed"] and hand_check(answer,True)
             eligible=(valid and hand_ok and choice_ok and hook_ok and answer['clear_story'] and not any(answer[k] for k in ['generic_postcard','identity_issue','boxed_panel']) and score>=3)
             evidence[str(row['path'])].update(status='reviewed' if valid else 'incomplete',model=model,
                 eligible=bool(eligible),story_score=score if valid else 0,observations=answer,
