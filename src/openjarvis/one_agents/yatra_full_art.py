@@ -64,7 +64,10 @@ CHATGPT IDENTITY CONTRACT. Reference photos show the same adult Sonia. Show her 
 chest up, participating naturally. Match facial geometry, eyes, forehead, nose, jaw, age, skin tone,
 full wavy hair volume, neck and shoulder proportions. Use a naturally expressive curious smile.
 Reference is for identity only. Change clothing to a fresh contrasting travel outfit, pose and surroundings.
-Soft facial key, catchlights, natural texture, clean blemishes. No static railing pose,
+Soft bright facial midtones, catchlights, natural skin texture. Clean temporary blemishes on
+both cheeks including her right cheek. Preserve facial geometry, hair volume and individual strands.
+When a clear daytime sky is part of the scene, use a rich cobalt-blue gradient with bright horizon.
+Keep sunsets, night scenes and indoor settings true to the story. No static railing pose,
 no portrait card, frame, border, arch or split panels. Keep hands natural.
 Render ONLY this exact lettering in this order: {json.dumps(words, ensure_ascii=False)}
 {f'First line {label} is the huge bold destination headline.' if label else ''}

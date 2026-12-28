@@ -82,6 +82,10 @@ def _skin_region(rgb, box, protect=True):
     forehead = (v < .21) & (u > .30) & (u < .70)
     cheeks = (v > .49) & (v < .77) & ((u < .305) | (u > .695))
     protected = np.asarray(_feature_mask((rgb.shape[1], rgb.shape[0]), box)) > 32
+    # Include isolated shadowed pixels fully enclosed by skin on the cheeks.
+    holes = cv2.morphologyEx(skin.astype("uint8"), cv2.MORPH_CLOSE,
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    skin |= holes.astype(bool) & cheeks & interior & (cr > 135) & (cb < 133)
     return skin & ~protected & (forehead | cheeks), skin & ~(protected & protect)
 
 
@@ -119,6 +123,17 @@ def _correct_spots(image, box, strength):
         compact[i] = (area >= 4 and max(dx, dy) <= max(6, .045*w)
                       and max(dx, dy) <= 2.3 * min(dx, dy) and area >= .32*dx*dy)
     spots = keep[labels] | compact[core_labels]
+    # Recover small dark centres missed by the luminance cutoff, only when
+    # the surrounding cheek is skin on every side. Exclude eyes and hair.
+    inner = cv2.morphologyEx(skin.astype("uint8"), cv2.MORPH_CLOSE,
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    surrounded = cv2.erode(inner, np.ones((7, 7), np.uint8)).astype(bool)
+    peaks = (surrounded & (fine_delta > 28) & (darkness > 32)).astype("uint8")
+    _, ids, regions, _ = cv2.connectedComponentsWithStats(peaks)
+    small = np.zeros(len(regions), bool)
+    for i, (_, _, dx, dy, area) in enumerate(regions[1:], 1):
+        small[i] = 3 <= area <= max(12, .001*w*w) and max(dx, dy) <= 2.4*min(dx, dy)
+    spots |= small[ids]
     pad = max(1, round(w / 160))
     expanded = cv2.dilate(spots.astype("uint8"), np.ones((2*pad+1, 2*pad+1), np.uint8))
     mask = (expanded.astype(bool) & skin).astype("uint8") * 255
@@ -149,6 +164,7 @@ def _light(image, face, allowed, lift):
     gain = np.clip((205 - np.median(y[allowed])) * .39, 0, 22) * lift
     weight = cv2.GaussianBlur(allowed.astype(np.float32), (0, 0), max(2, face[2]/40))
     weight *= np.clip(cv2.distanceTransform(allowed.astype("uint8"), cv2.DIST_L2, 3) / max(3, face[2]/45), 0, 1)
+    gain = min(gain, 23.)
     delta = gain * weight * allowed * np.clip((245 - y) / 60, 0, 1)
     # Preserve hue and leave saturated channels alone.
     delta = np.minimum(delta, 255 - rgb.max(axis=2))
@@ -267,6 +283,52 @@ def outline_glow(image: Image.Image, mask: Image.Image, *, spread: int = 34, str
     return Image.composite(image.convert("RGB"), glowing, solid.filter(ImageFilter.GaussianBlur(1.0)))
 
 
+def _daylight_sky(image, face):
+    """Deepen broad, smooth, sky-blue regions touching the top. Exclude the head."""
+    import cv2
+    import numpy as np
+
+    pixels = np.asarray(image)
+    height, width = pixels.shape[:2]
+    top = max(1, round(height * .32))
+    rgb = pixels[:top]
+    hue, saturation, value = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
+    smooth = cv2.morphologyEx(rgb, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).max(axis=2)
+    blue = ((hue >= 97) & (hue <= 114) & (saturation > 47) & (value > 205)
+            & (smooth < 38))
+    x, y, w, h = face
+    # Protect the portrait. Use the top-connected sky colour between flyaways.
+    yy, xx = np.ogrid[:top, :width]
+    head = ((xx-x-.5*w)/(.63*w))**2 + ((yy-y-.43*h)/(.65*h))**2 < 1
+    blue &= ~head
+    # Stop where snow, terrain or a roof breaks the column of blue.
+    interruptions = np.cumsum(~blue, axis=0)
+    blue &= interruptions <= max(6, height*.020)
+    _, labels, sizes, _ = cv2.connectedComponentsWithStats(blue.astype("uint8"))
+    sky = np.zeros(len(sizes), bool)
+    for i in np.unique(labels[0]):
+        if i and sizes[i, 2] >= width * .10 and sizes[i, 4] >= height * width * .004:
+            sky[i] = True
+    mask = sky[labels]
+    changed = np.zeros((height, width), bool)
+    if not mask.any():
+        return image, changed
+    # Retain the natural gradient and taper at clouds, mountains and lettering.
+    distance = cv2.distanceTransform((~mask).astype("uint8"), cv2.DIST_L2, 3)
+    edge = (distance <= max(5, width*.009)) & ~head & (hue >= 96) & (hue <= 115)
+    weight = np.clip(1-distance/max(5, width*.009), 0, 1)
+    weight *= edge * np.clip((saturation.astype(float)-47)/50, 0, 1)
+    weight *= np.clip((value.astype(float)-191)/45, 0, 1)
+    weight *= np.clip(1-yy/(height*.22), 0, 1)**.65
+    weight *= np.clip(1-interruptions/max(10, height*.04), 0, 1)
+    result = pixels.copy()
+    target = np.array([2, 94, 208], dtype=np.float32)
+    amount = np.clip((rgb[..., 0].astype(float)-4)/65, 0, .94)
+    result[:top] = np.rint(rgb + (target-rgb)*(weight*amount)[..., None]).astype(np.uint8)
+    changed[:top] = weight > 0
+    return Image.fromarray(result), changed
+
+
 def retouch(base: Path, out: Path) -> dict[str, Any]:
     """Inspect actual saved pixels. An unsafe edit is discarded before export."""
     original = Image.open(base).convert("RGB")
@@ -288,11 +350,12 @@ def retouch(base: Path, out: Path) -> dict[str, Any]:
     feather = cv2.distanceTransform(allowed.astype("uint8"), cv2.DIST_L2, 3)
     alpha = np.clip(feather / max(4, face[2]/35), 0, 1)
     safe = Image.composite(eyes, cleared, Image.fromarray((alpha*255).astype("uint8")))
-    finished = _light(safe, face, allowed, 1.)
+    bright = _light(safe, face, allowed, 1.38)
+    finished, sky = _daylight_sky(bright, face)
     finished.save(out, "PNG", optimize=True)
     with Image.open(out) as saved:
         after = np.asarray(saved.convert("RGB"))
-    outside = int(np.count_nonzero(np.any(raw != after, axis=2) & ~allowed))
+    outside = int(np.count_nonzero(np.any(raw != after, axis=2) & ~allowed & ~sky))
     def contrast(arr):
         if not spots.any():
             return 0.
@@ -313,7 +376,8 @@ def retouch(base: Path, out: Path) -> dict[str, Any]:
     passed = bool(not unsafe and allowed.any() and (improved or not spots.any())
                   and (end > before or before >= 195))
     receipt["pixel_qc"] = dict(status="reverted" if unsafe else "verified" if passed else "review",
-        verified=passed, protected_pixels_changed=outside, spot_pixels=int(spots.sum()),
+        verified=passed, protected_pixels_changed=outside,
+        sky_pixels=int(np.count_nonzero(sky & np.any(raw != after, axis=2))), spot_pixels=int(spots.sum()),
         spot_contrast_before=round(before_error, 2), spot_contrast_after=round(after_error, 2),
         skin_luma_before=round(before, 2), skin_luma_after=round(end, 2))
     if not unsafe:
