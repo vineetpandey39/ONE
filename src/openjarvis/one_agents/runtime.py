@@ -7484,7 +7484,7 @@ def _run_ares(job: dict[str, Any]) -> dict[str, Any]:
                           details={"channels": plan["channels"], "paid_ads": plan["paid_ads"]})
         from openjarvis.one_agents.publishing_blockers import delivery_hold
         return {"agent": "ARES", "organic_distribution": plan,
-                **delivery_hold("organic_distribution", ["Publishing portfolio adapter currently produces a plan only; no external posting implementation or receipt"], kind="repairable"),
+                **delivery_hold("organic_distribution", ["Publishing portfolio adapter currently produces a plan only; no external posting implementation or receipt"]),
                 "handed_to": {"agent": "METRON", "job_id": metron_job["id"]},
                 "content": "Organic distribution plan drafted; no ad spend or external post executed."}
     return _local_plan(job)

@@ -32,6 +32,8 @@ ACTIVE = {'queued', 'running', 'reserved', 'accepted'}
 LIGHT_MODEL = 'gpt-6.2-sol'
 REPAIR_MODEL = 'gpt-6-astra'
 _LAO_WATCH_CACHE = {}
+# Finished YATRA, Shloka and Toonly files live here (owner, 2026-12-29). Outputs only: receipts stay in the work roots.
+OUTPUT_ROOTS = (Path('C:/Users/pc/Downloads/YATRA'), Path('C:/Users/pc/Documents/Codex'), Path('E:/Apricot_Turquoise_Production'))
 MAX_UNCHANGED_READS = 3  # after this many AI reads of one unchanged job, an edited file no longer buys another
 
 def lao_watch(job_id):
@@ -394,7 +396,7 @@ def validate_evidence(key, day, evidence):
             raise ValueError('Outcome and source references required')
         for artifact in proof.get('artifacts', []):
             p = Path(artifact['path']).resolve()
-            if not any(p.is_relative_to(root) for root in roots):
+            if not any(p.is_relative_to(root) for root in (*roots, *(r.resolve() for r in OUTPUT_ROOTS))):
                 raise ValueError('Artifact outside work roots')
             with p.open('rb') as handle:
                 digest = hashlib.file_digest(handle, 'sha256').hexdigest()
