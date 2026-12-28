@@ -71,10 +71,10 @@ Keep sunsets, night scenes and indoor settings true to the story. No static rail
 no portrait card, frame, border, arch or split panels. For visible hands show a continuous forearm, wrist and palm with natural joints,
 one opposing thumb and four correctly spaced fingers per hand. Respect natural occlusion.
 Trace the arm from her shoulder to establish anatomical left or right before posing a hand.
-Never mirror a hand independently. For a rail grip show a closed fist, staggered knuckles
-with the rail aligned above and below. For a front-facing host's left hand on the right
-train rail, show four fingers across the near side with the opposing thumb completely hidden
-behind the rail, no exposed thumbnail or thumb crossing the knuckles.
+Plan the reach from shoulder to elbow to wrist before placing fingers. If the shoulder
+is behind a door jamb, keep that arm inside, naturally lowered or holding a backpack
+strap near the chest. Never force a grip across a barrier. Use a rail only when easily
+reachable with a neutral wrist. Do not prescribe a universal thumb direction.
 For grips, fingers curl around the actual edge with contact shadows, thumb on the opposing
 surface, wrist aligned with the sleeve. No fused, duplicated, floating or intersecting digits.
 Leave room for the entire interaction inside the frame or keep unnecessary hands out of view.
@@ -120,6 +120,8 @@ def transcribe(path):
                                content='Transcribe all visible lettering from top to bottom verbatim. '
                                        'Include every digit and punctuation. Do not correct spelling. '
                                        'Return JSON {"lines":["first line","second line"]}.')])
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     req = urllib.request.Request(local_llm.OLLAMA + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=90) as response:

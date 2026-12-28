@@ -10,7 +10,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageDraw
 from . import ares_thumbnail as ares
 
 
-def request(source, folder, crop, instruction, *, tool, artifact_roots, timeout=780):
+def request(source, folder, crop, instruction, *, tool, artifact_roots, timeout=780, upper_body=False):
     """Submit once per repair folder. A retry polls the existing job only."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -23,6 +23,12 @@ def request(source, folder, crop, instruction, *, tool, artifact_roots, timeout=
               "boundaries, lighting, colours and object positions. Do not extend or reframe. "
               "Only correct the hand and its immediate contact shadow. " + instruction +
               " Keep all non-hand details exactly as supplied. No text or new objects.")
+    if upper_body:
+        prompt = ("Edit the attached photograph in place. Return one photorealistic image with "
+                  "identical boundaries, framing and aspect ratio. Correct the entire arm pose "
+                  "from shoulder through upper arm, elbow, forearm and wrist as one connected "
+                  "gesture. Never rotate just the hand. " + instruction +
+                  " Preserve face, hair, expression, lighting, background and existing text exactly.")
     filename = "hand-detail.png"
     record = folder / "job.json"
     key = dict(source_sha256=hashlib.sha256(Path(source).read_bytes()).hexdigest(),

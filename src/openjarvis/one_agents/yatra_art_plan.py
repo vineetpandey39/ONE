@@ -11,6 +11,8 @@ def analyze(refs, folder):
                 options=local_llm.options(0,6144,num_predict=950),
                 messages=[dict(role='system',content=system),dict(role='user',
                 content=json.dumps([r['title'] for r in refs]),images=[vision._image(folder/r['file']) for r in refs])])
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     req = urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(req,timeout=110) as response:
         rows=json.loads(json.load(response)['message']['content'])['references']

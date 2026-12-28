@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image,ImageOps
 from openjarvis.one_agents import local_llm
 
-VERSION='sonia-pixel-story-review-v5-grip-region'
+VERSION='sonia-pixel-story-review-v6-arm-reach'
 SYSTEM='''Review actual YouTube thumbnail pixels, not the intention of the brief.
 Image 1 is Sonia's approved identity reference. ONLY the LAST image is the ONE candidate.
 Require a large visible story action, choice or consequence grounded in the brief.
@@ -23,6 +23,9 @@ or uncertain. Describe the visible digits, thumb direction, wrist to sleeve conn
 contact surface in evidence. Natural occlusion can hide fingers. Reject duplicated, fused,
 missing or twisted digits, a disconnected wrist, an impossible thumb, floating or penetrating
 contact, or a grip that fails to wrap around the object's edge. Trace the arm from shoulder through cuff to determine left versus right.
+Inspect the whole arm in the full image before the hand. Follow shoulder, elbow, forearm,
+wrist and contact point in depth. Set wrist_ok false for a forced reversal, disconnected
+arm or reach through a barrier even if the fingers look correct. Describe the chain in evidence.
 Reject a mirrored hand or thumb orientation incompatible with palm and forearm. On a rail
 check the closed fist and continuity above and below the grasp. Assess the weakest hand.
 Mark uncertain checks false. Do not infer validity from a story score.
@@ -126,6 +129,8 @@ def ask(payload,images,*,detail_only=False):
                          observed_story=string,visible_text=string,choice_options={"type":"array","items":string},
                          generic_map_prop=flag,reason=string,hand_review=hands))
         body["format"]=schema({"candidates":{"type":"array","items":item,"minItems":1,"maxItems":1}})
+    from openjarvis.one_agents import render_priority
+    render_priority.require_available()
     request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
     return json.loads(raw['message']['content']),model
