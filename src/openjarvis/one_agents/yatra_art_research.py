@@ -57,12 +57,20 @@ def is_short(row):
         re.search(r'#shorts?\b', row.get('title') or '', re.I))
 
 
+def short_locations(pkg):
+    possible = terms(pkg["primary_query"])
+    # Use only the verified place names in the short's own SEO query when supplied.
+    return set(pkg.get("short_places") or ()) & possible
+
+
 def queries(pkg):
     if pkg.get("content_format")=="youtube_short":
         title=pkg["primary_query"][:90]
         dest=str(pkg.get("destination") or title)[:60]
         keys=[w for w in re.findall(r"[A-Z][A-Za-z]{2,}",title) if terms(w)
               and w.lower() not in {"views","why","indian","what","when","where","update","new","tips","idea","before","your","this","that","visa","flight","ticket","check","news"}]
+        if pkg.get("short_places"):
+            keys = list(pkg["short_places"])[:3]
         return list(dict.fromkeys([title+" #shorts", dest+" "+' '.join(keys[:2])+" #shorts"]+
             [w+" travel #shorts" for w in keys[:3]]+[dest+" #shorts"]))[:5]
     key = str(pkg.get('destination') or pkg['primary_query']).strip()[:90]
@@ -97,6 +105,8 @@ def candidates(pkg, batches):
             if vertical:
                 places=terms(pkg.get("destination",""))
                 significant=terms(pkg["primary_query"])-set("or vs views idea tips what before news why this update check your visa new".split())
+                if short_locations(pkg) and not (short_locations(pkg) & overlap):
+                    continue
                 if not ((places | significant) & overlap):
                     continue
             unique[r['id']] = dict(r, relevance=len(overlap)/len(anchors))

@@ -25,6 +25,18 @@ def prepare(spec, folder):
     title=spec["title"].split("#")[0].strip()
     pkg={"recommended_title":title,"primary_query":title,"destination":spec.get("destination") or title,
          "content_format":"youtube_short"}
+    # Restrict generic country searches to any named cities present in the title.
+    import os
+    dataset=Path(os.environ.get("VISTA_RUNNER",r"C:\Users\pc\Documents\LAO\vista\production.py")).parents[1]/"yatra-map"/"ne_10m_populated_places.geojson"
+    if dataset.is_file():
+        names={str(f["properties"].get("NAMEASCII","")).lower() for f in json.loads(dataset.read_text(encoding="utf8"))["features"]}
+        pkg["short_places"]=list(dict.fromkeys(w for w in re.findall("[a-z]{4,}",title.lower())
+                                  if w in names and w not in {"nice","tour","city","visa","pass","stay","trip","travel","from","best","deal","more"}))
+    if not pkg.get("short_places"):
+        common=set("views rafting india travel trip budget first pass flight visa flights why before checking how when your stay update road where weekend news train airport fees guide hotel place places ticket tips best cheap from should this that".split())
+        spoken=set(re.findall("[a-z]{4,}"," ".join(script).lower()))
+        pkg["short_places"]=list(dict.fromkeys(w.lower() for w in re.findall(r"[A-Z][a-z]{3,}",title)
+                              if w.lower() in spoken-common))
     info={"key":key,"title":title,"status":"brief_fallback","stages":{}}
     ev={"refs":[]}
     analysis=[]
@@ -40,14 +52,17 @@ def prepare(spec, folder):
     # When vision is unavailable, titles alone get no pixel-evidence points.
     refs=ev["refs"] if analysis else [{"id":"script","score":0,"title":""}]
     observations=analysis or [dict(id="script",subject="",lighting="",emotion="",lesson="Use the narrated story only.")]
-    for attempt in range(2):
-        try:
-            rows=plan.propose(pkg,script,observations)
-            hooks=plan.ranked(rows,script,{"refs":refs},observations)
-            info.update(hooks=hooks,status="ranked" if analysis else "script_ranked")
-            break
-        except Exception as exc:
-            info["stages"]["proposal_"+str(attempt+1)]=type(exc).__name__
+    try:
+        rows=plan.propose(pkg,script,observations)
+        # Normalise minor model formatting issues. Never invent cue/reference numbers.
+        for r in rows:
+            r["text"]=" ".join(r["text"].upper().split()).rstrip("?! .")+"?"
+            if len(refs)==1:
+                r["reference"]=1
+        hooks=plan.ranked(rows,script,{"refs":refs},observations)
+        info.update(hooks=hooks,status="ranked" if analysis else "script_ranked")
+    except Exception as exc:
+        info["stages"]["proposal"]=type(exc).__name__
     if not info.get("hooks"):
         # A model timeout must not disqualify the story. Rank only supplied
         # short phrases from the writer's storyboard, bound to their own cue.
@@ -94,10 +109,21 @@ def check(attempt):
                  and not re.search(r"\b(?:no|without|not|never)\b.{0,12}\b(?:grip|hold|grasp)",gesture,re.I))
     row=dict(ok=True,path=attempt["path"],text=b["headline"],story_visual=b["background"],
              require_grip=contact,source="chatgpt")
+    def inspect(payload, images, **kwargs):
+        payload={**payload,"vertical_review":(
+            "This is a vertical 9:16 Short. Count the visible foreground hands separately. "
+            "An image border, a text box or a gesture toward a photo is not a physical contact surface. "
+            "Open presenting palms without a real held object are free. Identify the physical object "
+            "and where the fingers curl behind it for a grip. Check each wrist and forearm against "
+            "the visible face and shoulder. Mark uncertain when the evidence is missing.")}
+        return vision.ask(payload, images, **kwargs)
     evidence=vision.review_candidates([row],reference=Path(attempt["portrait"]),
-                                       title=attempt["story_title"],visual=b["background"])
+                                       title=attempt["story_title"],visual=b["background"],request=inspect)
     report=evidence.get(str(row["path"]),{})
-    if not report.get("eligible") or report.get("hand_contract_passed") is not True:
+    hand=report.get("observations",{}).get("hand_review") or {}
+    imaginary_contact=hand.get("state")=="contact" and re.search(
+        r"(?:edge of (?:the )?(?:image|frame)|decision.making action|image border)",str(hand.get("evidence")),re.I)
+    if imaginary_contact or not report.get("eligible") or report.get("hand_contract_passed") is not True:
         raise ValueError("VISTA thumbnail needs visual review. Preserve the finished art and retry only QC: "
                          +str(report.get("status","missing")))
     return report
