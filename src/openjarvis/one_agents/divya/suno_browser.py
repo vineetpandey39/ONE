@@ -472,8 +472,14 @@ def run(engine,args):
         return value
     # The long-lived LAO worker must use the current brand voice contract.
     import importlib
-    from . import suno_music
+    # LAO stays alive across deployments. Refresh the style dependencies too.
+    from . import bhajan_rhythm, scripture_weave, suno_music
+    importlib.reload(bhajan_rhythm)
+    importlib.reload(scripture_weave)
     payload=importlib.reload(suno_music).request(m)
+    planned=root/'review-package/suno-request.json'
+    if planned.exists() and fingerprint(payload)!=fingerprint(read(planned)):
+        raise Blocked('Suno plan differs from the live composer; stop before editing or spending')
     try:
         settings=fill_and_verify(page,payload,read(root/'config.json').get('suno_account_handle','vineet_niittech'))
     except Exception:
