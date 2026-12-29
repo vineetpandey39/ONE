@@ -533,6 +533,30 @@ def main():
         ap.error('The reaction revision is a Shorts-only export')
     out=root/('edit/shorts-sita-reactions-v2' if args.reaction_shorts else 'edit/long-motion-v2' if args.long_motion else 'edit/unbranded' if args.unbranded else 'edit/v2')
     out.mkdir(parents=True,exist_ok=True)
+    if args.shorts_only and not args.audio_only:
+        from .devotional_hooks import build_atlas,hook_tile_spec
+        from .render import cards_module
+        from .core import artifact,Blocked
+        atlas_file=root/'edit/v2/caption-atlas.json'
+        atlas=read(atlas_file)
+        raw_plan=read(root/'edit/v2/vocals-first-plan.json')
+        if not raw_plan.get('local_derivative_sources'):
+            cuts=raw_plan['shorts']
+            existing={x['text']:x for x in atlas}
+            specs=[hook_tile_spec(h) for cut in cuts for h in cut.get('hook_overlays',[])]
+            if any(x['text'] not in existing for x in specs):
+                from .short_render_source import validate_plan
+                validate_plan(root)
+                before=fingerprint(cuts)
+                with cards_module(read(root/'config.json')).CardRenderer() as renderer:
+                    build_atlas(root,cuts,renderer.page,atlas)
+                if fingerprint(cuts)!=before:raise Blocked('Updated hooks need a reviewed plan')
+                existing={x['text']:x for x in atlas}
+                for spec in specs:
+                    item=existing[spec['text']]
+                    if item['file']!=spec['file'] or digest(artifact(root,item['file']))!=item['sha256']:
+                        raise Blocked('Rendered hook tile not bound to plan')
+                write(atlas_file,atlas)
     prominent=not args.shorts_only and read(root/'mission.json').get('prominent_landscape_motion') is True
     motion=Revision(root,'' if args.unbranded else 'D I V Y A',long_motion=args.long_motion or prominent)
     beatmap=read(root/'edit/v2/beat-map.json')
