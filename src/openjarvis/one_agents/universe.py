@@ -454,10 +454,10 @@ def sweep() -> None:
     """A post whose program died would look active for ever. After three silent hours the screen says so."""
     with _locked():
         log = _read(); last = {e["mission_id"]: e for e in log if e["mission_id"].startswith("POST-")}
-        done = {e["mission_id"] for e in log if e["type"].endswith("mission.completed")}
+        done = {e["mission_id"] for e in log if e["type"].endswith(("mission.completed", "mission.rejected"))}
         route = {e["mission_id"]: e["route"][0] for e in log if "route" in e}
         rows = [(m, "destination.failed", {"code": "OUTCOME_UNKNOWN", "outbox": "UNKNOWN", "reason": "The program stopped without saying how it ended.", "fix": "Check the platform first", "i": e.get("i", 0), "platform": e.get("platform") or route[m]})
-                for m, e in last.items() if m not in done and not e["type"].endswith("destination.failed") and time.time() * 1000 - e["t"] > STALE * 1000]
+                for m, e in last.items() if m not in done and not e["type"].endswith(("destination.failed", "mission.review_reset", "mission.review_returned")) and time.time() * 1000 - e["t"] > STALE * 1000]
         if rows:
             _add(rows, log)
         now = _after(); dead = [e for e in now.values() if e["state"] == "sending" and time.time() - e.get("since", 0) > STALE]
