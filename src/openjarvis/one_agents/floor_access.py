@@ -7,11 +7,13 @@ ROOT = Path(__file__).resolve().parents[4]
 
 def owned(head, root=ROOT):
     floors = root / "one-company" / "floors"
-    paths = sorted(p for p in floors.glob("floor_*") if p.is_dir())
+    paths = sorted(p for p in floors.iterdir() if p.name.startswith("floor_") and p.is_dir()) if floors.is_dir() else []
     if not paths or any(p.resolve() != p.absolute() or getattr(p, "is_junction", lambda: False)() for p in paths):
         raise RuntimeError("Missing or redirected floor directory")
-    matches = [p for p in paths if any(h.name.casefold() == head.casefold()
-                                      for h in (p / "head").glob("*") if h.is_dir())]
+    matches = [p for p in paths if (p / "head").is_dir() and any(h.name.casefold() == head.casefold()
+                                      for h in (p / "head").iterdir() if h.is_dir())]
+    if head.casefold() == 'olympus':
+        matches = [p for p in paths if p.name == 'floor_ph_olympus']
     if len(matches) > 1:
         raise RuntimeError("Ambiguous floor head")
     return matches, [p for p in paths if p not in matches]

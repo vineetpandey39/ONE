@@ -459,7 +459,8 @@ def finish_batch(rid, batch, response, cli):
                    (time.time(),cli,json.dumps(response),rid))
 
 
-def cli_commands(output, model=LIGHT_MODEL, effort="low"):
+def cli_commands(output, model=LIGHT_MODEL, effort="low", head=""):
+    from . import floor_access
     commands=[]
     standalone=Path.home()/'AppData/Local/Programs/OpenAI/Codex/bin/codex.exe'
     codex=str(standalone) if standalone.is_file() else shutil.which('codex')
@@ -476,7 +477,7 @@ def cli_commands(output, model=LIGHT_MODEL, effort="low"):
         usage=[] if governor_routing.config(STATE)['mode']=='off' else ['--output-format','stream-json','--verbose']
         commands.append(('claude',[claude,'--print',*usage,'--model','sonnet','--permission-mode','acceptEdits',
                                  '--allowedTools','Read,Glob,Grep,Edit,Write,Bash']))
-    return commands
+    return [(name, floor_access.scope(cmd, name, head)) for name, cmd in commands]
 
 
 def completed_response(output, batch):
@@ -527,7 +528,7 @@ def run_batch(rid, head, batch):
         selected=db.execute('SELECT model,effort FROM run_policy WHERE run_id=?',(rid,)).fetchone()
     model,effort=(selected['model'],selected['effort']) if selected else (LIGHT_MODEL,'low')
     (run_dir/'model-policy.json').write_text(json.dumps({'model':model,'effort':effort,'prompt_characters':len(prompt)}),encoding='utf-8')
-    tiers=cli_commands(output,model,effort)+[(t,None) for t in governor_fallback.api_tiers(ROOT)]
+    tiers=cli_commands(output,model,effort,head)+[(t,None) for t in governor_fallback.api_tiers(ROOT)]
     # Spread self-healing across every available provider instead of always starting on Codex and then piling
     # onto Claude when Codex is out: each batch starts one tier further round, and the rest remain its failover.
     if ROTATE_TIERS and len(tiers)>1:
@@ -604,7 +605,7 @@ def run_batch(rid, head, batch):
         try:
             # A fresh CLI invocation can read current source without restarting healthy workers.
             with (run_dir/(name+'.log')).open('w',encoding='utf-8') as log:
-                proc=subprocess.Popen(floor_access.scope(command,name,head),stdin=subprocess.PIPE,stdout=log,stderr=subprocess.STDOUT,
+                proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=log,stderr=subprocess.STDOUT,
                     cwd=ROOT/'src',text=True,encoding='utf-8',errors='replace',
                     env=governor_fallback.claude_env() if name=='claude' else None,
                     creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
