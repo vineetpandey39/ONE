@@ -24,6 +24,15 @@ def read_roots(head, run_dir, root=ROOT):
     return (root / "src", run_dir, *own)
 
 
+def check_path(path, head, root=ROOT):
+    """Validate explicit launcher inputs before the CLI reads them outside its sandbox."""
+    _, foreign = owned(head, root)
+    for item in (Path(path).absolute(), Path(path).resolve()):
+        if any(item.is_relative_to(d) for d in foreign + [root / "one-company" / ".git"]):
+            raise PermissionError("Other floor input refused")
+    return Path(path)
+
+
 def scope(command, backend, head, root=ROOT):
     """Never allow a foreign floor as a workspace. Unknown heads get no floor."""
     own, foreign = owned(head, root)
@@ -36,6 +45,12 @@ def scope(command, backend, head, root=ROOT):
     fs = {":root": "read", ":workspace_roots": {
         ".": "write", ".git": "read", ".agents": "read", ".codex": "read"},
         ":tmpdir": "write", ":slash_tmp": "write"}
+    if backend == "codex" and "--sandbox" in cmd:
+        i = cmd.index("--sandbox")
+        if cmd[i+1] != "read-only":
+            raise ValueError("Conflicting sandbox mode")
+        del cmd[i:i+2]
+        fs = {":root": "read"}
     for path in denied:
         fs[path.as_posix()] = "deny"
     def toml(v):
@@ -46,7 +61,8 @@ def scope(command, backend, head, root=ROOT):
     if backend == "codex":
         if "--sandbox" in cmd or "-s" in cmd:
             raise ValueError("Legacy sandbox conflicts with floor boundary")
-        cmd.remove("--approve-for-me")
+        if "--approve-for-me" in cmd:
+            cmd.remove("--approve-for-me")
         return cmd[:2] + ["-c", profile, "-c", 'default_permissions="one_floor"',
                           "-c", 'approval_policy="never"', "-c", "features.prefer_mxc=true"] + cmd[2:]
     if backend == "claude":
