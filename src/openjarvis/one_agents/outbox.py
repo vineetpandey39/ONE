@@ -516,6 +516,9 @@ def carry(profile: str, title: str, how: dict) -> dict:
         entry = load(key) if path.is_file() else {"key": key, "day": time.strftime("%Y-%m-%d"), "profile": profile, "kind": "YouTube video", "form": "carried", "caption": "", "files": [],
                                                   "route": ["youtube"], "urls": [], "mission": None, "legs": {"youtube": {"state": "waiting", "tries": 0, "next": 0}}}
         leg = entry["legs"]["youtube"]
+        if leg.get("owner_disposition"):
+            raise GiveBack("The owner rejected this mission." if leg["owner_disposition"] == "rejected"
+                           else "This mission is held for owner review.")
         if leg["state"] != "posted":  # the agent may bring corrected details for the same video
             entry.update(title=" ".join(title.split())[:120], youtube=how, job=JOB.get(), created=time.time(), claimed=False)
             leg.update(state="waiting", next=leg.get("quota_until", 0), tries=0 if leg["state"] == "stuck" else leg["tries"]); save(entry)
@@ -563,6 +566,67 @@ def note(profile: str, platform: str, title: str, kind: str, remote_id: str, per
     trip = universe.Flight.leg(profile, platform, mission, 0, 1, False)
     trip.landed(evidence, permalink, already=True); universe.arrived(mission, 1, 0)
     return mission
+
+
+def _record_owner_rejection(entry: dict, leg: dict) -> None:
+    """Keep the draft identity and retire the matching delivery job."""
+    from . import runtime
+
+    uploader = _uploader(entry["youtube"])
+    uploader.ledger_record(entry["youtube"]["sha"], owner_disposition="rejected",
+                           rejected_mission=entry["mission"], rejected_at=leg["rejected_at"],
+                           upload_open=False)
+    if entry.get("job"):
+        reason = f"Rejected by the owner in ONE Universe ({entry['mission']})."
+        with runtime._connect() as db:
+            db.execute("UPDATE jobs SET status='cancelled', error=?, updated_at=? "
+                       "WHERE id=? AND status IN ('queued','failed')",
+                       (reason, runtime._now(), entry["job"]))
+
+
+def set_review_disposition(mission: str, action: str) -> str:
+    """An owner decision holds the exact mission without touching any remote draft."""
+    if not re.fullmatch(r"POST-\d{4,}", mission) or action not in ("reset", "reject", "return"):
+        raise ValueError("Select a blocked ONE outbox mission and an action.")
+    matches = [entry for entry in entries() if entry.get("mission") == mission]
+    if len(matches) != 1:
+        raise ValueError("This mission has no single outbox record to review.")
+    key = matches[0]["key"]
+    with _only_one(_path(key).with_name("entry.lock")) as held:
+        if not held:
+            raise ValueError("ONE is working on this mission. Try again when it is held.")
+        entry = load(key)
+        if entry.get("mission") != mission or entry["route"] != ["youtube"] or entry["legs"]["youtube"]["state"] != "stuck":
+            raise ValueError("Only blocked YouTube outbox missions can be reset or rejected here.")
+        leg = entry["legs"]["youtube"]
+        if leg.get("owner_disposition") == "rejected" and action != "reject":
+            raise ValueError("This mission was rejected by the owner.")
+        if action == "return" and leg.get("owner_disposition") != "review":
+            raise ValueError("This mission is not held for owner review.")
+        disposition, kind = {
+            "reset": ("review", "mission.review_reset"),
+            "reject": ("rejected", "mission.rejected"),
+            "return": (None, "mission.review_returned"),
+        }[action]
+        if action == "reject" and entry.get("job"):
+            from . import runtime
+
+            job = runtime.get_job(entry["job"])
+            if job and job["status"] not in ("queued", "failed", "cancelled"):
+                raise ValueError("This delivery job is active or finished. Rejection requires a blocked job.")
+        if leg.get("owner_disposition") != disposition:
+            leg.update(owner_disposition=disposition, tries=0, next=0)
+            if action == "reject":
+                leg["rejected_at"] = time.time()
+            save(entry)
+        if action == "reject":
+            _record_owner_rejection(entry, leg)
+        with universe._locked():
+            log = universe._read()
+            last = next((event for event in reversed(log) if event["mission_id"] == mission), {})
+            if last.get("type") != "distribution." + kind:
+                universe._add([(mission, kind, {"platform": "youtube", "i": 0})], log)
+    return disposition or "returned"
 
 
 def keep_going() -> list[str]:
