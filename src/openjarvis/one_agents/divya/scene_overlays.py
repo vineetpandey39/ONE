@@ -151,4 +151,7 @@ def apply(frame,t,scene,local_time,shot_duration):
     h,w=frame.shape[:2]
     for xa,ya,xb,yb in protection(scene):
         alpha[int(ya*h):math.ceil(yb*h),int(xa*w):math.ceil(xb*w)]=0
+    if scene.get('prominent_long_overlays'):
+        tint=cv2.multiply(np.ascontiguousarray(rgb),cv2.cvtColor(alpha,cv2.COLOR_GRAY2BGR),scale=1/255,dtype=cv2.CV_32F)
+        return cv2.add(frame,cv2.multiply(cv2.bitwise_not(frame),tint,dtype=cv2.CV_8U))
     return np.clip(frame+(255-frame)*(rgb.astype(np.float32)/255)*alpha,0,255).astype(np.uint8)

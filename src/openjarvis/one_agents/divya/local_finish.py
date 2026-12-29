@@ -135,7 +135,15 @@ class Motion:
             rays*=1.0 if treatment=='rays' else 0.0
             glow*=.35 if treatment in ('flame','rays') else .1
         strength=cv2.resize((fog+rays+glow).astype(np.float32),(W,H))[:,:,None]
-        frame=np.clip(frame*self.vignette+(255-frame)*strength,0,255).astype(np.uint8)
+        if getattr(self,'mission',{}).get('prominent_landscape_motion') is True:
+            # Keep frame buffers in native OpenCV operations, avoiding float64 broadcasts.
+            if not hasattr(self,'_vignette_bgr'):
+                self._vignette_bgr=cv2.cvtColor(self.vignette.astype(np.float32),cv2.COLOR_GRAY2BGR)
+            base=cv2.multiply(frame,self._vignette_bgr,dtype=cv2.CV_32F)
+            light=cv2.multiply(cv2.bitwise_not(frame),cv2.cvtColor(strength,cv2.COLOR_GRAY2BGR),dtype=cv2.CV_32F)
+            frame=cv2.add(base,light,dtype=cv2.CV_8U)
+        else:
+            frame=np.clip(frame*self.vignette+(255-frame)*strength,0,255).astype(np.uint8)
         sparks=np.zeros((270,480,3),dtype=np.uint8)
         for p in (self.particles if treatment in (None,'stars') else []):
             px=int((p[0]*480+9*math.sin(t*.25+p[2]*6))%480);py=int((p[1]*300-t*(3+p[2]*9))%300)-15

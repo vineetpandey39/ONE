@@ -82,7 +82,8 @@ def entries() -> list[dict]:
 
 
 def open_legs(entry: dict) -> list[str]:
-    return [p for p in entry["route"] if entry["legs"][p]["state"] not in FINAL]
+    return [p for p in entry["route"] if entry["legs"][p]["state"] not in FINAL
+            and not entry["legs"][p].get("owner_disposition")]
 
 
 @contextmanager
@@ -531,9 +532,13 @@ def carry(profile: str, title: str, how: dict) -> dict:
         if leg["state"] in FINAL or leg["next"] - time.time() > 330:
             break
     if leg["state"] == "posted":
-        with _only_one(path.with_name("entry.lock"), 60):
-            save({**load(key), "claimed": True})
-        return leg["report"]
+        with _only_one(path.with_name("entry.lock"), 60) as claimed:
+            current = load(key)
+            current_leg = current["legs"]["youtube"]
+            if not claimed or current_leg.get("owner_disposition") or current_leg["state"] != "posted":
+                raise GiveBack("This YouTube delivery is no longer available to the worker.")
+            save({**current, "claimed": True})
+            return current_leg["report"]
     if leg["state"] == "off":
         raise universe.SwitchedOff(leg["why"])
     if leg["state"] == "stuck":
@@ -544,6 +549,17 @@ def carry(profile: str, title: str, how: dict) -> dict:
 def _wake(entry: dict) -> None:
     """ONE finished the upload after the agent's job had already ended as failed: the same job runs again. Its upload step then
     finds the finished video, so only the agent's own last steps are left. Only jobs that are nothing but delivery are woken."""
+    with _only_one(_path(entry["key"]).with_name("entry.lock")) as mine:
+        if not mine:
+            return
+        entry = load(entry["key"])
+        leg = entry["legs"]["youtube"]
+        if entry.get("claimed") or leg.get("owner_disposition") or leg["state"] != "posted":
+            return
+        _wake_reviewable(entry)
+
+
+def _wake_reviewable(entry: dict) -> None:
     from . import runtime
     job = runtime.get_job(entry["job"]) if entry.get("job") else None
     if job and job["status"] == "running":
@@ -555,9 +571,7 @@ def _wake(entry: dict) -> None:
             with runtime._connect() as db:
                 db.execute("UPDATE jobs SET status='queued', error='', updated_at=?, resume_count=COALESCE(resume_count,0)+1 WHERE id=? AND status='failed'", (runtime._now(), job["id"]))
             print("woke", job["id"], flush=True)
-    with _only_one(_path(entry["key"]).with_name("entry.lock")) as mine:
-        if mine:
-            save({**load(entry["key"]), "claimed": True})
+    save({**entry, "claimed": True})
 
 
 def note(profile: str, platform: str, title: str, kind: str, remote_id: str, permalink: str | None, evidence: str) -> str:
@@ -580,14 +594,14 @@ def _record_owner_rejection(entry: dict, leg: dict) -> None:
         reason = f"Rejected by the owner in ONE Universe ({entry['mission']})."
         with runtime._connect() as db:
             db.execute("UPDATE jobs SET status='cancelled', error=?, updated_at=? "
-                       "WHERE id=? AND status IN ('queued','failed')",
+                       "WHERE id=? AND status IN ('queued','failed','completed')",
                        (reason, runtime._now(), entry["job"]))
 
 
-def set_review_disposition(mission: str, action: str) -> str:
-    """An owner decision holds the exact mission without touching any remote draft."""
-    if not re.fullmatch(r"POST-\d{4,}", mission) or action not in ("reset", "reject", "return"):
-        raise ValueError("Select a blocked ONE outbox mission and an action.")
+def set_review_disposition(mission: str, action: str, expected: dict | None = None):
+    """Review a specific YouTube delivery under the same lock used by the worker."""
+    if not re.fullmatch(r"POST-\d{4,}", mission) or action not in ("status", "reset", "reject", "return", "reject_private", "private"):
+        raise ValueError("Select a ONE outbox mission and a review action.")
     matches = [entry for entry in entries() if entry.get("mission") == mission]
     if len(matches) != 1:
         raise ValueError("This mission has no single outbox record to review.")
@@ -596,37 +610,71 @@ def set_review_disposition(mission: str, action: str) -> str:
         if not held:
             raise ValueError("ONE is working on this mission. Try again when it is held.")
         entry = load(key)
-        if entry.get("mission") != mission or entry["route"] != ["youtube"] or entry["legs"]["youtube"]["state"] != "stuck":
-            raise ValueError("Only blocked YouTube outbox missions can be reset or rejected here.")
+        if entry.get("mission") != mission or entry["route"] != ["youtube"] or "sha" not in entry.get("youtube", {}):
+            raise ValueError("This mission has no supported YouTube delivery to review.")
         leg = entry["legs"]["youtube"]
-        if leg.get("owner_disposition") == "rejected" and action != "reject":
+        if leg["state"] not in ("stuck", "posted") or (action in ("reset", "return") and leg["state"] != "stuck"):
+            raise ValueError("Review is available on held and posted YouTube outbox missions.")
+        rejected = leg.get("owner_disposition") == "rejected"
+        if rejected and action in ("reset", "return"):
             raise ValueError("This mission was rejected by the owner.")
         if action == "return" and leg.get("owner_disposition") != "review":
             raise ValueError("This mission is not held for owner review.")
-        disposition, kind = {
-            "reset": ("review", "mission.review_reset"),
-            "reject": ("rejected", "mission.rejected"),
-            "return": (None, "mission.review_returned"),
-        }[action]
-        if action == "reject" and entry.get("job"):
-            from . import runtime
+        if action == "private" and not rejected:
+            raise ValueError("Reject this mission before changing its YouTube visibility.")
 
-            job = runtime.get_job(entry["job"])
-            if job and job["status"] not in ("queued", "failed", "cancelled"):
-                raise ValueError("This delivery job is active or finished. Rejection requires a blocked job.")
-        if leg.get("owner_disposition") != disposition:
-            leg.update(owner_disposition=disposition, tries=0, next=0)
-            if action == "reject":
-                leg["rejected_at"] = time.time()
-            save(entry)
-        if action == "reject":
-            _record_owner_rejection(entry, leg)
-        with universe._locked():
-            log = universe._read()
-            last = next((event for event in reversed(log) if event["mission_id"] == mission), {})
-            if last.get("type") != "distribution." + kind:
-                universe._add([(mission, kind, {"platform": "youtube", "i": 0})], log)
-    return disposition or "returned"
+        privatize = action in ("reject_private", "private")
+        checked = None
+        if action == "status" or privatize or expected is not None:
+            from . import youtube_mission_review
+
+            uploader = _uploader(entry["youtube"])
+            checked, access, status = youtube_mission_review.inspect(entry, uploader)
+            if action == "status":
+                return {**checked, "rejected": rejected}
+            if not isinstance(expected, dict) or any(expected.get(k) != checked[k] for k in ("video_id", "visibility")):
+                raise ValueError("YouTube status changed. Open the status panel again before confirming.")
+            if privatize and checked["visibility"] != "public":
+                raise ValueError("Only the verified public video can be made private here.")
+
+        if action != "private":
+            disposition, kind = {
+                "reset": ("review", "mission.review_reset"),
+                "reject": ("rejected", "mission.rejected"),
+                "reject_private": ("rejected", "mission.rejected"),
+                "return": (None, "mission.review_returned"),
+            }[action]
+            if disposition == "rejected" and entry.get("job"):
+                from . import runtime
+
+                job = runtime.get_job(entry["job"])
+                if job and job["status"] not in ("queued", "failed", "cancelled", "completed"):
+                    raise ValueError("This delivery job is active. Let it finish before rejecting.")
+            if leg.get("owner_disposition") != disposition:
+                leg.update(owner_disposition=disposition, tries=0, next=0)
+                if disposition == "rejected":
+                    leg.update(rejected_at=time.time(), state="stuck", why="Rejected by the owner")
+                    entry["claimed"] = True
+                save(entry)
+            if disposition == "rejected":
+                _record_owner_rejection(entry, leg)
+            with universe._locked():
+                log = universe._read()
+                last = next((e for e in reversed(log) if e["mission_id"] == mission and e["type"] != "distribution.destination.privatized"), {})
+                if last.get("type") != "distribution." + kind:
+                    universe._add([(mission, kind, {"platform": "youtube", "i": 0})], log)
+
+        if privatize:
+            video_id = checked["video_id"]
+            visibility = youtube_mission_review.make_private(uploader, video_id, access, status)
+            checked["visibility"] = visibility
+            if visibility == "private":
+                uploader.ledger_record(entry["youtube"]["sha"], video_id=video_id, privacy="private")
+                leg["visibility"] = "private"
+                save(entry)
+                universe.write(mission, "destination.privatized", i=0, platform="youtube", video_id=video_id, visibility="private")
+            return {"state": "rejected", "youtube": {**checked, "rejected": True}, "private_verified": visibility == "private"}
+        return disposition or "returned"
 
 
 def keep_going() -> list[str]:

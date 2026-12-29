@@ -533,13 +533,14 @@ def main():
         ap.error('The reaction revision is a Shorts-only export')
     out=root/('edit/shorts-sita-reactions-v2' if args.reaction_shorts else 'edit/long-motion-v2' if args.long_motion else 'edit/unbranded' if args.unbranded else 'edit/v2')
     out.mkdir(parents=True,exist_ok=True)
-    motion=Revision(root,'' if args.unbranded else 'D I V Y A',long_motion=args.long_motion)
+    prominent=not args.shorts_only and read(root/'mission.json').get('prominent_landscape_motion') is True
+    motion=Revision(root,'' if args.unbranded else 'D I V Y A',long_motion=args.long_motion or prominent)
     beatmap=read(root/'edit/v2/beat-map.json')
     from .core import selected_music
     music=selected_music(root)
     from .scene_overlays import spec as overlay_spec
     write(out/'scene-manifest.json',{'distinct_images':len(motion.bank),'shots':[{'start':a,'end':b,'asset':str(motion.bank[i]),'sha256':digest(motion.bank[i]),'devotional_overlays':overlay_spec(motion.overlay_scenes[i])} for a,b,i in zip(motion.bounds,motion.bounds[1:],motion.order)],'source_music':digest(music),'additional_music_credits':0})
-    if args.long_motion:
+    if args.long_motion or prominent:
         motion.write_long_motion_proof(out)
     for t in [3,9,20,27,34,40,49,60,80,92,130,160]:
         if t<motion.duration:cv2.imwrite(str(out/f'proof-{t:03}.jpg'),motion.frame(t))
