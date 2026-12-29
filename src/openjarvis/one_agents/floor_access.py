@@ -1,0 +1,60 @@
+"""Filesystem boundary for autonomous ONE launchers. No document reads for discovery."""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def owned(head, root=ROOT):
+    floors = root / "one-company" / "floors"
+    paths = sorted(p for p in floors.glob("floor_*") if p.is_dir())
+    if not paths or any(p.resolve() != p.absolute() or getattr(p, "is_junction", lambda: False)() for p in paths):
+        raise RuntimeError("Missing or redirected floor directory")
+    matches = [p for p in paths if any(h.name.casefold() == head.casefold()
+                                      for h in (p / "head").glob("*") if h.is_dir())]
+    if len(matches) > 1:
+        raise RuntimeError("Ambiguous floor head")
+    return matches, [p for p in paths if p not in matches]
+
+
+def read_roots(head, run_dir, root=ROOT):
+    own, _ = owned(head, root)
+    return (root / "src", run_dir, *own)
+
+
+def scope(command, backend, head, root=ROOT):
+    """Never allow a foreign floor as a workspace. Unknown heads get no floor."""
+    own, foreign = owned(head, root)
+    cmd = list(command)
+    company = root / "one-company"
+    for i in range(len(cmd)-2, 0, -1):
+        if cmd[i] == "--add-dir" and Path(cmd[i+1]).resolve() == company.resolve():
+            cmd[i:i+2] = [v for d in own for v in ("--add-dir", str(d))]
+    denied = foreign + [company / ".git"]
+    fs = {":root": "read", ":workspace_roots": {
+        ".": "write", ".git": "read", ".agents": "read", ".codex": "read"},
+        ":tmpdir": "write", ":slash_tmp": "write"}
+    for path in denied:
+        fs[path.as_posix()] = "deny"
+    def toml(v):
+        if isinstance(v, dict):
+            return "{" + ",".join(json.dumps(k)+"="+toml(x) for k,x in v.items()) + "}"
+        return json.dumps(v)
+    profile = "permissions.one_floor=" + toml({"filesystem": fs})
+    if backend == "codex":
+        if "--sandbox" in cmd or "-s" in cmd:
+            raise ValueError("Legacy sandbox conflicts with floor boundary")
+        cmd.remove("--approve-for-me")
+        return cmd[:2] + ["-c", profile, "-c", 'default_permissions="one_floor"',
+                          "-c", 'approval_policy="never"', "-c", "features.prefer_mxc=true"] + cmd[2:]
+    if backend == "claude":
+        # Restrict native tools and shell subprocesses through the same OS sandbox.
+        codex = Path.home()/"AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"
+        if not codex.exists():
+            raise RuntimeError("Missing Windows sandbox launcher")
+        rules = [f"{op}(//{p.drive[0]}/{p.as_posix()[3:]}/**)" for p in denied
+                 for op in ("Read", "Edit")]
+        return [str(codex), "sandbox", "-P", "one_floor", "-c", profile,
+                "-c", "features.prefer_mxc=true", "--", cmd[0],
+                "--settings", json.dumps({"permissions":{"deny":rules}}), *cmd[1:]]
+    raise ValueError("Unrecognized agent backend")

@@ -992,6 +992,9 @@ def _nemotron_content_tool_calls(content: Any) -> list[dict[str, Any]]:
 
 
 def _run_cli(name: str, command: list[str], *, repo: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+    if name in ('codex','claude'):
+        from .floor_access import scope
+        command = scope(command, name, 'helios')
     """Run Qwen Code with a disposable isolated profile; other CLIs inherit env."""
     if name == "qwen-local-tools":
         return _run_qwen_native_tools(command, repo=repo, timeout=timeout)
