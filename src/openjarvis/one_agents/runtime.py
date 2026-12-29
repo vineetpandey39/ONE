@@ -821,6 +821,10 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
             "SELECT 1 FROM jobs kdp_active WHERE kdp_active.agent_id='imprimatur' "
             "AND kdp_active.status='running'))"
         )
+        # Skip only parked Shorts. Other lanes remain claimable during a render.
+        from . import vista_gpu
+        if vista_gpu.waiting(db):
+            planexium_available += " AND NOT (jobs.agent_id='vista' AND coalesce(jobs.error,'')='vista_gpu_wait')"
         row = (db.execute(
                    "SELECT * FROM jobs WHERE status IN ('queued','reserved') AND id = ? AND "
                    + planexium_available, (job_id,)).fetchone()
@@ -831,7 +835,8 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
             return None
         now = _now()
         changed = db.execute(
-            "UPDATE jobs SET status = 'running', progress = 5, updated_at = ?, heartbeat_at = ? WHERE id = ? AND status = ?",
+            "UPDATE jobs SET status = 'running', progress = 5, updated_at = ?, heartbeat_at = ?, "
+            "error=CASE WHEN error='vista_gpu_wait' THEN '' ELSE error END WHERE id = ? AND status = ?",
             (now, now, row["id"], row["status"]),
         ).rowcount
         if not changed:
@@ -13588,6 +13593,10 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     if not _job_is_active(str(job.get("id") or "")):
         return
     if "error" in outcome:
+        if job.get("agent_id") == "vista":
+            from . import vista_gpu
+            if vista_gpu.park(_connect, job, outcome["error"], _now()):
+                return
         trace = str(outcome.get("traceback") or "").strip()
         agent_id = str(job.get("agent_id") or "").lower()
         if agent_id in {"hermes", "biblos", "scribe", "imprimatur", "mercury", "leda", "metron", "peitho", "googlebooks", "applebooks", "kobobooks", "directbooks", "nookbooks", "librarybooks"}:

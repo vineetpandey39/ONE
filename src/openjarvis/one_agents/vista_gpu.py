@@ -1,0 +1,46 @@
+"""Park a Short before local vision inference without holding the browser or watchdog."""
+import json
+from pathlib import Path
+
+from . import render_priority
+
+
+def waiting(db):
+    if not db.execute("SELECT 1 FROM jobs WHERE agent_id='vista' AND status IN ('queued','reserved') "
+                      "AND error='vista_gpu_wait' LIMIT 1").fetchone():
+        return False
+    return render_priority.paused()
+
+
+def park(connect, job, error, now, *, recover_failed=False):
+    if not isinstance(error, render_priority.LocalDeferred) or not getattr(error, "vista_root", None):
+        return False
+    root = Path(error.vista_root)
+    task = json.loads(job["task"])
+    spec = task["production_spec"]
+    try:
+        saved = json.loads((root / "spec.json").read_bytes())
+    except (OSError, ValueError):
+        return False
+    if (not root.name.endswith("-" + spec["slug"])
+            or not (root / "footage-manifest.json").is_file()
+            or (root / "editorial-hold.json").exists() or (root / "seo").exists()
+            or saved.get("script_source") != "vista_writer"
+            or any(saved.get(k) != spec.get(k) for k in ("slug", "slot", "story", "slot_contract"))):
+        return False
+    task["rebuild_run_dir"] = str(root)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if recover_failed:
+            if not str(job["error"]).startswith(render_priority.REASON + "\n") or db.execute(
+                "SELECT 1 FROM jobs WHERE agent_id='vista' AND (status IN ('queued','running','reserved') "
+                "OR created_at>?)", (job["created_at"],)
+            ).fetchone():
+                return False
+        return db.execute(
+            "UPDATE jobs SET status='queued',error='vista_gpu_wait',updated_at=?,task=? "
+            "WHERE id=? AND agent_id='vista' AND mode='execute' AND status=? AND task=? "
+            "AND external_kind='vista_checkpoint' AND external_job=? AND error IS ?",
+            (now, json.dumps(task), job["id"], "failed" if recover_failed else "running",
+             job["task"], "vista:" + job["id"], job.get("error")),
+        ).rowcount == 1
