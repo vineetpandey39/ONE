@@ -47,10 +47,22 @@ def build(root,payload=None):
    if not row.get('protected_regions'):raise Blocked('Observed protection regions required')
    candidates.append((scene,row))
   chosen=[]
+  direction=m.get('reviewed_portrait_shots',{}).get(cut['id'])
+  if direction is not None and len(direction)!=count:raise Blocked('Shot direction must cover the exact planned shot count')
   for i in range(count):
    available=[x for x in candidates if x[1]['image_sha256'] not in {a[1]['image_sha256'] for a in chosen} and (i*step>=10 or x[1].get('hook_headroom_eligible'))]
    if not available:raise Blocked('Insufficient distinct section-relevant observed head-safe sources; creative review required')
-   chosen.append(available[0])
+   if direction is None:
+    chosen.append(available[0])
+   else:
+    spec=direction[i]
+    matches=[pair for pair in available if pair[0]['image']==spec['image'] and pair[1]['image_sha256']==spec['image_sha256']]
+    if len(matches)!=1:raise Blocked('Reviewed shot missing, repeated, irrelevant or lacks headroom')
+    scene,row=matches[0]
+    if 'focus_region_index' in spec:
+     from .portrait_story_motion import shot_head_bounds
+     row={**row,'head_bounds':shot_head_bounds(spec,row),'focus_region_index':spec['focus_region_index']}
+    chosen.append((scene,row))
   rows=[]
   for i,(scene,row) in enumerate(chosen):
    a=i*step;b=duration if i==count-1 else (i+1)*step
@@ -62,6 +74,7 @@ def build(root,payload=None):
      intersects=ax*w<left+cw and bx*w>left and ay*h<top+ch and by*h>top
      if intersects and not (left<=ax*w<bx*w<=left+cw and top<=ay*h<by*h<=top+ch):raise Blocked('Actual moving crop partially clips another observed human/deity/animal head')
    rows.append({'image':scene['image'],'image_sha256':row['image_sha256'],'start_offset':a,'end_offset':b,'head_bounds':row['head_bounds'],'portrait_transition':'cut'})
+   if 'focus_region_index' in row:rows[-1]['focus_region_index']=row['focus_region_index']
   cut.update(portrait_visuals=rows,dynamic_portrait_story=True,portrait_transition='cut')
   require_storyboard_policy(root,cut)
  write(path,plan);result={'status':'SOURCE_BOUND_MOVING_STORYBOARD_READY_PROOF_REQUIRED','plan_sha256':digest(path),'portrait_review_sha256':digest(root/'reviews/portrait-framing.json'),'human_review_claimed':False}
