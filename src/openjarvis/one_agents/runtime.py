@@ -852,8 +852,18 @@ def finish_job(job_id: str, result: dict[str, Any]) -> None:
         from . import pixel_concept
         current = get_job(job_id)
         if not current or current["status"] != "running":
-            raise ValueError("PIXEL requires a running job")
-        pixel_concept.verify(current, result)
+            return
+        # Scheduled floor-watch jobs return monitoring data, never a playable.
+        if current["mode"] != "watch":
+            try:
+                pixel_concept.verify(current, result)
+            except Exception as exc:
+                fail_job(job_id, ValueError(f"PIXEL evidence rejected: {exc}"))
+                return
+        with _connect() as db:
+            db.execute("UPDATE jobs SET status = 'completed', progress = 100, result = ?, updated_at = ? WHERE id = ? AND status = 'running'",
+                       (json.dumps(result, ensure_ascii=True), _now(), job_id))
+        return
     with _connect() as db:
         db.execute(
             "UPDATE jobs SET status = 'completed', progress = 100, result = ?, updated_at = ? WHERE id = ?",
