@@ -23,7 +23,7 @@ def key(url):
 
 
 def reserve(channel, urls, winner, reviews=None):
-    if channel not in ("toonly", "shloka", "shloka-shorts-pilot") or len(urls) != 2:
+    if channel not in ("toonly", "shloka", "shloka-shorts-pilot", "shloka-extra") or len(urls) != 2:
         raise ValueError("Expected one channel and two takes")
     if channel == "shloka-shorts-pilot" and not ((reviews or {}).get("owner_approved_extra_download") is True and str((reviews or {}).get("authorization_reference") or "").strip()):
         raise ValueError("Extra pilot download requires explicit owner authorization")
@@ -33,6 +33,12 @@ def reserve(channel, urls, winner, reviews=None):
     if channel == "toonly" and not all(str((reviews or {}).get(u) or "").strip() for u in urls):
         raise ValueError("Listen to both previews and record both reviews")
     day = today()
+    if channel == "shloka-extra":
+        a = reviews or {}
+        if (a.get("owner_approved_extra_download") is not True or not a.get("authorization_reference")
+                or a.get("date") != day.isoformat() or a.get("urls") != urls or a.get("winner") != winner
+                or a.get("maximum_native_wav_downloads") != 1 or a.get("allow_create") is not False):
+            raise ValueError("Owner authorization required for this specific extra WAV today")
     start = day.replace(day=12)
     if day < start:
         start = (start.replace(day=1) - timedelta(days=1)).replace(day=12)
@@ -42,6 +48,10 @@ def reserve(channel, urls, winner, reviews=None):
         db.execute("""CREATE TABLE IF NOT EXISTS slots(
             day TEXT, channel TEXT, song TEXT PRIMARY KEY, other TEXT, proof TEXT,
             UNIQUE(day, channel))""")
+        if channel == "shloka-extra" and not db.execute(
+            "SELECT 1 FROM slots WHERE day=? AND channel='shloka' AND proof IS NOT NULL", (day.isoformat(),)
+        ).fetchone():
+            raise ValueError("Extra download requires an existing completed daily Shloka slot")
         if db.execute("SELECT COUNT(*) FROM slots WHERE day>=?", (start.isoformat(),)).fetchone()[0] >= 60:
             raise ValueError("Premier download budget exhausted")
         if db.execute("SELECT 1 FROM slots WHERE song IN (?,?) OR other IN (?,?)", ids + ids).fetchone():

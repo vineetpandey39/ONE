@@ -213,6 +213,15 @@ def _download_versions(page,root,*,reconcile=False):
         write(root/'runtime/suno-create-request.json',create)
     # Owner limit: one downloaded alternative per Create; Suno's monthly
     # allowance is shared with Toonly/Moonly. A resume never downloads version 2.
+    selection = root/'reviews/owner-wav-selection.json'
+    extra = read(selection) if selection.exists() else None
+    if extra is not None:
+        mission = read(root/'mission.json')
+        if (mission.get('brand') != 'shloka_by_shloka' or extra.get('mission_id') != mission.get('mission_id')
+                or extra.get('request_sha256') != create.get('request_sha256')
+                or extra.get('urls') != create['song_urls'] or extra.get('winner') not in create['song_urls']):
+            raise Blocked('Invalid owner WAV selection for this mission')
+        create['preferred_download_song_url'] = extra['winner']
     chosen=[manifest['versions'][0]['song_url']] if manifest['versions'] else [owner_review['winner'] if owner_review else create.get('preferred_download_song_url') or create['song_urls'][0]]
     if any(url not in create['song_urls'] for url in chosen):raise Blocked('Saved download belongs to another Create')
     for url in chosen:
@@ -290,6 +299,10 @@ def _download_versions(page,root,*,reconcile=False):
                     if (auth.get('request_sha256')!=create['request_sha256'] or auth.get('maximum_credits')!=10 or auth.get('maximum_creates')!=1 or auth.get('maximum_chosen_native_wav_downloads')!=1 or not auth.get('owner_authorization')):raise Blocked('Exact owner pilot budget required for additional chosen download')
                     quota_lane='shloka-shorts-pilot';quota_review={'owner_approved_extra_download':True,'authorization_reference':auth['owner_authorization']}
                 require_recovery_allowed(root, 'music_browser_download')
+                if extra is not None:
+                    import importlib
+                    importlib.reload(suno_quota)
+                    quota_lane, quota_review = 'shloka-extra', extra
                 try:suno_quota.reserve(quota_lane,create['song_urls'],url,quota_review)
                 except ValueError as exc:raise Blocked(str(exc)) from exc
                 write(click_receipt,{'status':'SUBMITTING','song_url':url,'format':'WAV',
