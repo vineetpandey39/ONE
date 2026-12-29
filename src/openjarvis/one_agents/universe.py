@@ -124,8 +124,28 @@ def shape(path) -> tuple[int, int, float] | None:
         return None
 
 
+def creative_policy():
+    import importlib.util
+    src = Path(__file__).resolve().parents[4] / "one-company/floors/floor_04_media/lib/creative_gate.py"
+    spec = importlib.util.spec_from_file_location("one_reel_gate", src)
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    return policy
+
+
+def creative_release(profile, path):
+    """Resolve the same fail-closed policy in package and standalone Gate processes."""
+    if profile != "aibyvineet":
+        return
+    try:
+        return creative_policy().require(profile, path)
+    except Exception as error:
+        raise WrongForm("Creative hold: nine verified scores of at least 9/10 required. " + str(error)) from error
+
+
 def form(profile: str, platform: str, path) -> str | None:
     """"reel" or "video" (long). Raises WrongForm where the owner allows only reels. None: could not be measured."""
+    creative_release(profile, path)
     got = shape(path)
     kind = None if got is None else "reel" if got[1] > got[0] and got[2] <= REEL else "video"
     if kind != "reel" and platform not in PROFILES[profile]["long"]:

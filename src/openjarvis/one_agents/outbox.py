@@ -71,6 +71,12 @@ def load(key: str) -> dict:
 
 
 def save(entry: dict) -> None:
+    if entry.get("profile") == "aibyvineet" and entry.get("form") == "reel" and entry.get("files"):
+        rejected = next((leg for leg in entry["legs"].values() if leg.get("owner_disposition") == "rejected"), None)
+        if rejected and not entry.get("creative_rejection_saved"):
+            media = _path(entry["key"]).parent / "files" / entry["files"][0]
+            universe.creative_policy().feedback("aibyvineet", media, False, "Owner rejected " + str(entry.get("title", ""))[:150])
+            entry["creative_rejection_saved"] = True
     path = _path(entry["key"]); temp = path.with_suffix(".tmp")
     with temp.open("w", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False, indent=1)); f.flush(); os.fsync(f.fileno())
@@ -391,8 +397,21 @@ def sender(entry: dict, platform: str):
 
 
 # ---- the line
+def _creative_check(profile, form, files, urls=None, youtube=None):
+    if profile != "aibyvineet":
+        return
+    if form == "images" and files and all(Path(f).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"} for f in files):
+        return
+    if form == "carried":
+        files = [(youtube or {}).get("video")]
+    if urls or len(files) != 1 or not files[0]:
+        raise universe.WrongForm("Creative hold: one locally verified reel required")
+    universe.creative_release(profile, files[0])
+
+
 def put(key: str, profile: str, kind: str, title: str, caption: str, files: list, route: list[str], *, form: str, youtube: dict | None = None, job: str = "", urls: list[str] | None = None) -> dict:
     """Writes one post down, once. The same key again is the same post, whatever new files somebody brings."""
+    _creative_check(profile, form, files, urls, youtube)
     path = _path(key)
     if path.is_file():
         return load(key)
@@ -429,12 +448,18 @@ def run(key: str, wait: float = 0) -> dict:
             keep(state="sending", tries=leg["tries"] + 1)
             trip = universe.Flight.leg(entry["profile"], platform, entry["mission"], entry["route"].index(platform), leg["tries"], shown)
             try:
+                _creative_check(entry["profile"], entry["form"],
+                                [_path(key).parent / "files" / f for f in entry["files"]],
+                                entry.get("urls"), entry.get("youtube"))
                 universe.require(entry["profile"], platform)
                 if "caption" not in leg and platform != "youtube":
                     keep(caption=trip.seo(entry["caption"], entry["title"]))  # fixed from here on, because it is also how the post is found again
                 got = sender(entry, platform)(entry, leg, trip, keep)
                 keep(state="posted", id=got["id"], permalink=got.get("permalink"), visibility=got.get("visibility", "public"), why="", at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
                 trip.landed(f"{NAME[platform]} shows it.", got.get("permalink"), got.get("visibility", "public"), got["id"] if platform == "youtube" else None, already=bool(got.get("already")))
+            except universe.WrongForm as exc:
+                keep(state="stuck", why=str(exc))
+                trip.failed(str(exc), fix="New verified creative review required before dispatch.", needs_you=True)
             except universe.SwitchedOff as exc:
                 keep(state="off", why=str(exc)); trip.skipped(str(exc))
             except DailyQuota as exc:
