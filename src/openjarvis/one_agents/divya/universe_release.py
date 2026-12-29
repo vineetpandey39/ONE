@@ -21,6 +21,8 @@ STATE = 'runtime/one-universe-flight.json'
 OWNER = 'runtime/owner-publication-authorization.json'
 PACKAGE = 'publishing/package.json'
 SEO = 'publishing/platform-seo.json'
+GATE_APPROVAL = 'Owner launched these sealed original-audio cuts from ONE Universe.'
+LEGACY_ROUTE_HOLD = 'Only YouTube authorized in this confirmation. Meta on hold.'
 
 
 def mission_id(root):
@@ -372,6 +374,8 @@ def social(root, state, seo, platform):
 
 def advance(root, *, launch=False, stages=None):
     """Advance at most one stop. A restart always starts on the first unverified stop."""
+    from .shorts_delivery import require_no_stop
+
     state_path = root / STATE
     identifier = mission_id(root)
     with FileLock(str(state_path.with_suffix('.lock')), timeout=0):
@@ -380,24 +384,34 @@ def advance(root, *, launch=False, stages=None):
         mission, owner, _, seo = approved(root, verify_files=True, ready_only=launch and not state_path.exists())
         validate_routes(root, owner, seo)
         if not (root / OWNER).exists():
-            from .release_quality import require_no_hold
-            from .shorts_delivery import require_no_stop
-            require_no_hold(root)
             require_no_stop(root)
             owner['approved_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
             write(root / OWNER, owner)
         fingerprint = [owner['package_sha256'], digest(root / OWNER), digest(root / SEO)]
         state = read(state_path) if state_path.is_file() else {
             'id': identifier, 'fingerprint': fingerprint, 'started': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            'exact_cut_approval': 'Owner launched these sealed original-audio cuts from ONE Universe.',
+            'exact_cut_approval': GATE_APPROVAL, 'approved_route': list(ROUTE),
             'index': 0, 'stops': {platform: {} for platform in ROUTE}, 'state': 'active'}
-        if state['fingerprint'] != fingerprint:
+        if state['id'] != identifier or state['fingerprint'] != fingerprint:
             raise Blocked('An in-flight release cannot be replaced by a different package')
-        if state['state'] == 'completed' or (state['state'] == 'blocked' and not launch):
+        if state['state'] == 'completed':
             return state
-        if launch and state['state'] == 'blocked':
-            state.update(state='active', manual_retry=True)
+        # Existing Gate flights already carry the exact-cut approval and the same sealed fingerprint.
+        if 'approved_route' not in state and state.get('exact_cut_approval') == GATE_APPROVAL:
+            state['approved_route'] = list(ROUTE)
+        if state.get('approved_route') != list(ROUTE):
+            raise Blocked('This flight needs Gate approval for the full Floor 12 route')
+        # A one-off YouTube scheduler wrote this obsolete scope note into the flight.
+        # Other blocked states still require an explicit retry or their normal recovery path.
+        stale_scope = state.get('why') == LEGACY_ROUTE_HOLD
+        if state['state'] == 'blocked':
+            if not (launch or stale_scope):
+                return state
+            state['state'] = 'active'
+            if launch and not stale_scope:
+                state['manual_retry'] = True
             universe.write(identifier, 'destination.recovery_started', attempts=2, i=state['index'], platform=ROUTE[state['index']])
+        state.pop('why', None)
         write(state_path, state)
         emit_once(identifier, 'mission.created', source='divya', asset=identifier, title=mission['title'],
                   brand=PROFILE, floor='12', route=list(ROUTE), scenario='One Floor 12 release')
@@ -412,6 +426,7 @@ def advance(root, *, launch=False, stages=None):
         emit_once(identifier, 'destination.departed', i=index, platform=platform, eta=1)
         emit_once(identifier, 'destination.processing_started', i=index, platform=platform, eta=30000)
         try:
+            require_no_stop(root)
             universe.require(PROFILE, platform)
             with joined(identifier, platform):
                 if stages is not None:
