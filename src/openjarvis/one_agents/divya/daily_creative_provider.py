@@ -132,7 +132,8 @@ def resume_structured_bible(job_id):
             or payload.get('action') != 'daily_creative_package' or result.get('_blocked') is not True
             or (result.get('blocked_reason') != 'Identity and native-frame direction required'
                 and not (payload.get('creative_bible_repair') and result.get('blocked_reason') == 'Prior creative dispatch/response stopped; explicit reconciliation required'))
-            or root != Path(policy['output_root']).resolve()/('shloka-daily-'+day)):
+            or root.parent != Path(policy['output_root']).resolve()
+            or not re.fullmatch(r'shloka-daily-'+re.escape(day)+r'(-[a-z0-9]+)*', root.name)):
         raise DraftStopped('Exact current-day rejected creative package required')
     original = runtime.get_job(payload['provider_result_consumption_of'])
     head = runtime.get_job(payload['parent_job'])
