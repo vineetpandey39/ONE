@@ -38,9 +38,9 @@ def park(connect, job, error, now, *, recover_failed=False):
             ).fetchone():
                 return False
         return db.execute(
-            "UPDATE jobs SET status='queued',error='vista_gpu_wait',updated_at=?,task=? "
+            "UPDATE jobs SET status='queued',error='vista_gpu_wait',updated_at=?,task=?,resume_count=resume_count+1 "
             "WHERE id=? AND agent_id='vista' AND mode='execute' AND status=? AND task=? "
-            "AND external_kind='vista_checkpoint' AND external_job=? AND error IS ?",
+            "AND external_kind='vista_checkpoint' AND external_job=? AND error IS ? AND resume_count=?",
             (now, json.dumps(task), job["id"], "failed" if recover_failed else "running",
-             job["task"], "vista:" + job["id"], job.get("error")),
+             job["task"], "vista:" + job["id"], job.get("error"), job["resume_count"]),
         ).rowcount == 1
