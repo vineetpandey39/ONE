@@ -364,6 +364,18 @@ def resume_pending_sweep(job_id: str, *, checkpoint_revision: str = "", localiza
                         or any(isinstance(row.get(field), str) and row[field].strip()
                                for field in ("posted", "existing"))
                     )}
+        unavailable = {
+            row["video_id"] for row in result.get("results", [])
+            if row.get("video_id") and row.get("skipped") == "no longer present on the authorised channel"
+        }
+        if unavailable:
+            from . import youtube_publish
+
+            ledger = youtube_publish._load("youtube_api_upload").ledger_load()
+            for video_id in unavailable:
+                entries = [entry for entry in ledger.values() if entry.get("video_id") == video_id]
+                if entries and all(entry.get("youtube_unavailable") is True for entry in entries):
+                    reviewed.add(video_id)
         planexium_reviewed = {row["video_id"] for row in result.get("planexium", [])
                               if row.get("video_id") and row.get("channel") == "planexium"
                               and (row.get("waiting") == "private"
