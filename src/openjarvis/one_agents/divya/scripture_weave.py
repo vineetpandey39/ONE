@@ -44,7 +44,7 @@ def style_for(mission, sections):
     if minutes not in ([7, 8], [10, 10]):
         raise Blocked("Scripture weave supports a 7–8 minute or 10 minute brief")
     duration = "7–8 minutes" if minutes == [7, 8] else "10 minutes"
-    return (
+    legacy = (
         f"Light original devotional bhajan, aim for {duration} in one continuous take. "
         "Warm clear solo vocal, steady gentle keherwa, soft tabla, tanpura, light harmonium "
         "and sparse bansuri. Maintain the same singer, key, pulse and accompaniment "
@@ -54,3 +54,10 @@ def style_for(mission, sections):
         "words, unwritten repetitions and section resets. Sing the entire ending before "
         "a gentle cadence and fade. Use a fresh melody without musical references."
     )
+
+    # Preserve the signed request of a previously prepared song on resume.
+    if mission.get('suno_style_prompt') == legacy:
+        return legacy
+    from .bhajan_rhythm import music, check_verse_fit
+    check_verse_fit(sections)
+    return music(mission.get('deity','devotional'), f"Aim for {duration} in one continuous take. ")

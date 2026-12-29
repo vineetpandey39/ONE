@@ -54,6 +54,8 @@ def validate_draft(draft,deity):
     mission={'composition_type':'original_bhajan','lyric_sections':sections,'lyrics':[x for s in sections for x in s['lines']],
       'songwriting':commission_fields(addressee=draft['addressee'],central_emotion=intent.get('main_emotion',''),main_idea=draft['display_title'],emotional_arc=[x.strip() for x in intent.get('arc','').split(';')],hook_lines=sections[0]['lines']),
       'songwriting_review':draft.get('songwriting_review') or {}}
+    from .bhajan_rhythm import check_verse_fit
+    check_verse_fit(sections)
     audit=validate_original_song(mission)
     return audit
 

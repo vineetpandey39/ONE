@@ -10,6 +10,7 @@ def prepare(payload,*,policy_path=None,today=None):
     from .daily_lyrics_provider import _deity_matches
     from .songwriting import commission_fields,validate_original_song
     from .suno_music import request
+    from .bhajan_rhythm import music, check_verse_fit
     p=load_policy(policy_path);day=date.fromisoformat(payload['production_date']);root=Path(payload['root']).resolve()
     if (payload.get('manual_preproduction_authorized') is not True or day!=(today or datetime.now(ZoneInfo('Asia/Kolkata')).date())
         or payload.get('channel_id')!=p['channel_id'] or root!=Path(p['output_root']).resolve()/('shloka-daily-'+day.isoformat())):raise Blocked('Exact today/channel/no-spend daily scope required')
@@ -29,7 +30,8 @@ def prepare(payload,*,policy_path=None,today=None):
         sections=[{'name':s['label'],'lines':s['lines'],'duration':35} for s in sections],songwriting_review=draft['songwriting_review'],
         songwriting=commission_fields(addressee=draft.get('addressee') or {'Lakshmi':'माँ लक्ष्मी'}[deity],central_emotion=draft['songwriting']['main_emotion'],main_idea=draft['display_title'],emotional_arc=[x.strip() for x in draft['songwriting']['arc'].split(';')],hook_lines=sections[0]['lines']),
         music_provider='suno',music_model='v6',text_review='PENDING',pronunciation_review='PENDING',public_publish_authorized=False,upload_authorized=False,
-        suno_style_prompt=f"Original Hindi {deity} devotional bhajan, natural clear average-paced singing,84 BPM gentle keherwa. Warm expressive solo voice, harmonium, tanpura, soft tabla, bansuri. Sing every supplied word in order with complete phrases, no ad-libs. Brief music-only pauses between completed antaras; smooth resolved ending. Production directions are not sung lyrics.")
+        suno_style_prompt=music(deity))
+    check_verse_fit(sections)
     audit=validate_original_song(m)
     m.update(schema='one.divya-mission/v2',brand=p['brand'],channel_id=p['channel_id'],mission_id=root.name,production_date=day.isoformat(),agent_id='naad',head_agent='helios',floor_id='12',scenes=[],schedule_enabled=False)
     music_request=request(m)

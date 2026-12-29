@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .core import Blocked, fingerprint, write
+from .bhajan_rhythm import WRITING
 
 
 STANDARD_VERSION = "divya-devotional-songwriting/v1"
@@ -32,7 +33,7 @@ def permanent_prompt() -> str:
         "breathing pattern. Preserve correct grammar, respectful address and devotional facts. Do not rewrite "
         "traditional sacred text to force rhyme. Silently read every line aloud, check connected meaning, audible "
         "rhyme, cadence, hook strength and devotional accuracy, then rewrite weak pairs before returning only the "
-        "finished labelled lyrics."
+        "finished labelled lyrics." + WRITING
     )
 
 
