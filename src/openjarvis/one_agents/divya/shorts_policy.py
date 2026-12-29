@@ -98,8 +98,25 @@ def _section_role(section):
 
 def _has_pair_roles(sections):return {'antara','mukhda'}<={_section_role(s) for s in sections or []}
 
+def _resolved_refrain(cut,indices,cues,sections):
+    """Opt-in editorial close for a sub-15s refrain followed by a repeated prayer."""
+    if not cut.get("include_closing_couplet") or len(sections or [])<2:
+        return False
+    chorus,outro=sections[-2:]
+    lines=outro.get("lines",[])
+    if (_section_role(chorus)!="mukhda" or len(chorus["lines"])!=4
+            or str(outro.get("name","")).casefold() not in ("समापन","outro","closing")
+            or len(lines)<4 or lines[0]!=lines[2] or not lines[1].rstrip().endswith(("।","॥","!","?","."))):
+        return False
+    first=len(cues)-len(lines)-4
+    return (first>=0 and indices==list(range(first,first+6))
+            and cues[first+3]["end"]-cues[first]["start"]<15
+            and cues[first+5]["end"]<=cut["end"]<=cues[first+6]["start"])
+
+
 def _cut_role(cut,cues,sections):
     indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']];cursor=0
+    if _resolved_refrain(cut,indices,cues,sections):return "mukhda"
     for section in sections or []:
         end=cursor+len(section.get('lines',[]))
         if indices==list(range(cursor,end)):return _section_role(section)
@@ -210,7 +227,7 @@ def validate_pair_sections(cuts,cues,sections,*,allow_final_resolution=False):
         cursor+=len(section.get('lines',[]));boundaries.add(cursor)
     for cut in cuts:
         indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
-        if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:
+        if not indices or indices[0] not in boundaries or (indices[-1]+1 not in boundaries and not _resolved_refrain(cut,indices,cues,sections)):
             raise Blocked('Short cuts a whole lyrical section')
         if any(cues[i]['start']<cut['start']-.001 or cues[i]['end']>cut['end']+.001 for i in indices):
             raise Blocked('Short cuts a measured sung phrase')
@@ -271,10 +288,12 @@ def plan(root, *, preview=False):
         shorts=[]
         for number,window in enumerate(windows,1):
             cut={'id':f'short-{number:02}','start':float(window['start']),'end':float(window['end']),'phrase_boundary_end':True}
+            if number==2 and window.get("include_closing_couplet") is True:
+                cut["include_closing_couplet"]=True
             try:qa=validate_cut(cut,cues,beatmap['beats'],duration)
             except Blocked as exc:return _review(root,beatmap,ev,[],preview,str(exc))
             indices=[i for i,c in enumerate(cues) if c['end']>cut['start'] and c['start']<cut['end']]
-            if not indices or indices[0] not in boundaries or indices[-1]+1 not in boundaries:return _review(root,beatmap,ev,[],preview,'Reviewed Short cuts a complete lyrical section')
+            if not indices or indices[0] not in boundaries or (indices[-1]+1 not in boundaries and not _resolved_refrain(cut,indices,cues,mission['sections'])):return _review(root,beatmap,ev,[],preview,'Reviewed Short cuts a complete lyrical section')
             try:decision=gate(root,cut,cues,ev);report=decision['opening']
             except Blocked as exc:return _review(root,beatmap,ev,[],preview,str(exc))
             if not decision['allowed']:
