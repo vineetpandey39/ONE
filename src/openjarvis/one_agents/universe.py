@@ -135,7 +135,7 @@ def creative_policy():
 
 def creative_release(profile, path):
     """Resolve the same fail-closed policy in package and standalone Gate processes."""
-    if profile != "aibyvineet":
+    if profile not in ("aibyvineet", "planexium"):
         return
     try:
         return creative_policy().require(profile, path)
@@ -145,9 +145,10 @@ def creative_release(profile, path):
 
 def form(profile: str, platform: str, path) -> str | None:
     """"reel" or "video" (long). Raises WrongForm where the owner allows only reels. None: could not be measured."""
-    creative_release(profile, path)
     got = shape(path)
     kind = None if got is None else "reel" if got[1] > got[0] and got[2] <= REEL else "video"
+    if profile == "aibyvineet" or (profile == "planexium" and kind != "video"):
+        creative_release(profile, path)
     if kind != "reel" and platform not in PROFILES[profile]["long"]:
         if kind or not PROFILES[profile]["long"]:
             raise WrongForm(f"{profile} posts only upright reels up to {REEL // 60} minutes on {platform}, and this is not one, so nothing was sent" if kind

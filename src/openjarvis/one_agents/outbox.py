@@ -71,11 +71,11 @@ def load(key: str) -> dict:
 
 
 def save(entry: dict) -> None:
-    if entry.get("profile") == "aibyvineet" and entry.get("form") == "reel" and entry.get("files"):
+    if entry.get("profile") in ("aibyvineet", "planexium") and entry.get("form") == "reel" and entry.get("files"):
         rejected = next((leg for leg in entry["legs"].values() if leg.get("owner_disposition") == "rejected"), None)
         if rejected and not entry.get("creative_rejection_saved"):
             media = _path(entry["key"]).parent / "files" / entry["files"][0]
-            universe.creative_policy().feedback("aibyvineet", media, False, "Owner rejected " + str(entry.get("title", ""))[:150])
+            universe.creative_policy().feedback(entry["profile"], media, False, "Owner rejected " + str(entry.get("title", ""))[:150])
             entry["creative_rejection_saved"] = True
     path = _path(entry["key"]); temp = path.with_suffix(".tmp")
     with temp.open("w", encoding="utf-8") as f:
@@ -398,7 +398,7 @@ def sender(entry: dict, platform: str):
 
 # ---- the line
 def _creative_check(profile, form, files, urls=None, youtube=None):
-    if profile != "aibyvineet":
+    if profile not in ("aibyvineet", "planexium"):
         return
     if form == "images" and files and all(Path(f).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"} for f in files):
         return
@@ -406,6 +406,10 @@ def _creative_check(profile, form, files, urls=None, youtube=None):
         files = [(youtube or {}).get("video")]
     if urls or len(files) != 1 or not files[0]:
         raise universe.WrongForm("Creative hold: one locally verified reel required")
+    if profile == "planexium" and form in ("carried", "video"):
+        size = universe.shape(files[0])
+        if size and (size[1] <= size[0] or size[2] > universe.REEL):
+            return
     universe.creative_release(profile, files[0])
 
 
