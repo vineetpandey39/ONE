@@ -12005,7 +12005,13 @@ def _yatra_narrate(tool: Any, plan_record: dict[str, Any], asset_folder: str,
     manifest = folder / "narration.segments.json"
     if manifest.exists():
         result["manifest"] = str(manifest)
-        record = json.loads(manifest.read_text(encoding="utf-8"))
+        if status == "Successful" and job and not _json_task(job).get("existing_narration_only"):
+            from . import sonia_voice_repair
+            record = sonia_voice_repair.check(
+                tool, job, manifest, full_script, video_title, lexicon, _YATRA_NARRATION_PROCESS,
+                _YATRA_TOOLS, _require_active_job)
+        else:
+            record = json.loads(manifest.read_text(encoding="utf-8"))
         # The cue times in the script were an estimate written before the voice
         # existed. The measured timeline is what the edit is cut against, and
         # it is what says how many seconds of footage each scene owes.
