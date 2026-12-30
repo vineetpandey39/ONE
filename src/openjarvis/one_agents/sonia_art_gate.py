@@ -49,8 +49,13 @@ def require(package, selected=None):
     if not expected or actual != expected:
         raise ValueError('thumbnail changed after approval')
     pkg=json.loads(read(package))
-    if pkg.get('brand')=='sonia_travel_vlogs' and pkg.get('content_format','long_form')=='long_form' and receipt.get('source')!='editorial_approval':
-        from . import yatra_art_plan as art
+    sonia = pkg.get('brand')=='sonia_travel_vlogs' and pkg.get('content_format','long_form')=='long_form'
+    if sonia and receipt.get('source')=='editorial_approval':
+        from .ares_thumbnail import valid_editorial_approval
+        if valid_editorial_approval(root)!=receipt or not receipt.get('approved_by'):
+            raise ValueError('Missing explicit editorial approval')
+    elif sonia:
+        from . import yatra_art_plan as art, yatra_full_art, ares_thumbnail, sonia_thumbnail_review
         try:
             variants=pkg['thumbnail']['variants']
             proof=art.validate_strategy(root,pkg,variants)
@@ -58,13 +63,19 @@ def require(package, selected=None):
             if (receipt.get('creative_bible')!=art.bible.VERSION or receipt.get('plan_hash')!=proof
                     or receipt.get('thumbnail_plan')!=variants[0]['plan_key'] or len(attempts)!=4
                     or len({r['lao_job'] for r in attempts if r.get('lao_job')})!=4
+                    or review.get('policy')!=sonia_thumbnail_review.VERSION or review.get('hook_contract_passed') is not True
+                    or not winner.get('qc',{}).get('ok') or review!=winner.get('visual_review')
                     or review.get('hand_contract_passed') is not True or not winner.get('retouch',{}).get('pixel_qc',{}).get('verified')
                     or winner['text']!=variants[0]['text'] or receipt.get('winning_hook')!=winner['text']
                     or digest(Path(winner['path']))!=actual):
                 raise ValueError('Incomplete ARES approval or winning hook mismatch')
             for i,(row,v) in enumerate(zip(attempts,variants),1):
                 base=folder/f'variant-{i}-base.png'
-                if (row.get('prompt_source')!='yatra_full_art' or row.get('plan_hash')!=proof
+                prompt,words=yatra_full_art.brief(pkg,v,v['left_usp'],row['variety'],row['layout'],i-1,
+                    art.scenes(root),row['style']==ares_thumbnail.BLACK_DUAL_COLOUR_STYLE)
+                if (row.get('prompt_hash')!=hashlib.sha256(prompt.encode()).hexdigest()
+                        or row.get('rendered_text')!=words or row.get('story_visual')!=v['left_usp']
+                        or row.get('prompt_source')!='yatra_full_art' or row.get('plan_hash')!=proof
                         or row['text']!=v['text'] or row.get('art_reference')!=v['art_reference']
                         or not row.get('prompt_hash') or base.resolve().parent!=folder or digest(base)!=row['base_hash']):
                     raise ValueError('Unbound ChatGPT artwork')
