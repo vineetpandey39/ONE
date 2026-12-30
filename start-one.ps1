@@ -467,6 +467,8 @@ if ($foundWorkerPid -gt 0) {
                 Select-Object -ExpandProperty FullName
         }
         if (Test-Path -LiteralPath $companyTriggerSource) { $companyTriggerSource }
+        $kairosSource = Join-Path $oneRoot "one-company/floors/floor_04_media/lib/kairos_agent.py"
+        if (Test-Path -LiteralPath $kairosSource) { $kairosSource }
         if (Test-Path -LiteralPath $workerBootstrap) { $workerBootstrap }
     )
     $runtimeChanged = $workerProcess -and [bool]($reloadSources | Where-Object {
