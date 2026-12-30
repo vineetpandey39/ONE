@@ -845,7 +845,10 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     if approved:
         return approved
     if full_art:
-        receipt.update(prompt_source="yatra_full_art", rendered_text=lettering)
+        receipt.update(prompt_source="yatra_full_art", rendered_text=lettering,
+                       plan_hash=variant.get("plan_hash"),art_reference=variant.get("art_reference"),
+                       prompt_hash=hashlib.sha256(prompt.encode()).hexdigest(),
+                       base_hash=hashlib.sha256(base.read_bytes()).hexdigest())
         if not finish.get("pixel_qc", {}).get("verified"):
             receipt.update(ok=False, stage="retouch_review", repair_scope="thumbnail_only",
                            error="Face retouch needs review. Preserve the generated artwork.")
@@ -856,7 +859,7 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     return receipt
 
 
-def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: Iterable[Path],
+def make_thumbnail_experiment(package_path: Path, *, progress=None, history_root=None, tool: Any, artifact_roots: Iterable[Path],
                               poll_seconds: float = 30, max_wait_seconds: float = 1800,
                               sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Generate, score and retain four variants; promote only the winner to final.png."""
@@ -872,13 +875,19 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
         # with an automatic score winner.
         return approved
     from . import yatra_art_plan
+    from . import yatra_full_art
+    strict=yatra_full_art.enabled(pkg,package_path.parent.parent)
+    if progress:progress("Researching top 10 videos, three references and three hooks")
     variants = yatra_art_plan.prepare(pkg, package_path.parent.parent, experiment_variants)
+    if strict:
+        variants=variants or pkg['thumbnail'].get('variants') or []
+        proof=yatra_art_plan.validate_strategy(package_path.parent.parent,pkg,variants)
     if variants is None:
         variants = experiment_variants(pkg["thumbnail"])
     pkg["thumbnail"]["variants"] = variants
     package_path.write_text(json.dumps(pkg, ensure_ascii=False, indent=2), encoding="utf-8")
     root = package_path.parent.parent
-    history = thumbnail_history(root.parent, exclude=root, brand=sonia_thumbnail_bible.BRAND, content_format='long_form')
+    history = thumbnail_history(history_root or root.parent, exclude=root, brand=sonia_thumbnail_bible.BRAND, content_format='long_form')
     style = requested_thumbnail_style(pkg["thumbnail"])
     # Rotate the host side between videos and test both hierarchies inside the
     # experiment.  The previous hard-coded `right` made every YATRA thumbnail
@@ -889,6 +898,7 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
                              [h["portrait"] for h in history])
     results = []
     for index, variant in enumerate(variants):
+        if progress:progress(f"ChatGPT artwork {index+1}/4 · {variant['text']}")
         approved = valid_editorial_approval(root)
         if approved:
             return approved
@@ -910,6 +920,7 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
     # Review actual generated pixels; prompt labels and contrast scores do
     # not establish story execution or preserved natural anatomy.
     reference = root / 'thumbnail' / 'reference-sheet.jpg'
+    if progress:progress("Checking story, text, identity, grip and facial retouch")
     reviews = review_thumbnail_candidates(results, reference=reference,
         title=pkg['recommended_title'],
         visual=' '.join(str(v.get('left_usp') or '') for v in variants))
@@ -919,6 +930,11 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
     eligible = [r for r in results if r.get("ok") and r.get("preupload_score")
                 and sonia_thumbnail_bible.hook_matches_story(str(r.get('text') or ''),str(r.get('story_visual') or ''))
                 and r['visual_review'].get('eligible') is True]
+    if strict:
+        eligible=[r for r in eligible if r.get("text")==variants[0]["text"] and
+                  r.get("plan_hash")==proof and r["visual_review"].get("hand_contract_passed")]
+        if len({r.get("lao_job") for r in results if r.get("lao_job") and r.get("prompt_hash") and r.get("base")})!=4:
+            eligible=[]
     if eligible:
         strongest = max(float(r['visual_review']['story_score']) for r in eligible)
         eligible = [r for r in eligible if float(r['visual_review']['story_score']) == strongest]
@@ -972,6 +988,8 @@ def make_thumbnail_experiment(package_path: Path, *, tool: Any, artifact_roots: 
                    "variety": winner.get("variety") or {},
                    "visual_review": winner["visual_review"],
                    "selection": "Actual-pixel story/anatomy review, then strongest story score, recent variety and mechanical legibility; actual CTR requires YouTube Test & Compare"}
+        if strict:
+            receipt.update(thumbnail_plan=variants[0]['plan_key'],plan_hash=proof,winning_hook=winner['text'])
         from openjarvis.one_agents import youtube_thumbnail_ab
         receipt["native_ab_test"] = youtube_thumbnail_ab.build_plan(
             root, receipt, visibility="private", content_format=str(pkg.get("content_format") or "long_form"))

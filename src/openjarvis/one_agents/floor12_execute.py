@@ -148,6 +148,34 @@ def captions(root,out,delivery,kind):
     return ('Pending' if pending or not n else 'Verified',f"{n} serving · {pending} pending · "+str(state.get('error') or 'ECHO'))
 
 
+def regenerate(root,out,data,update):
+    from . import ares_thumbnail,runtime,sonia_art_gate
+    from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
+    env={}
+    for line in (HOME.parent/'one.env').read_text(encoding='utf-8-sig').splitlines():
+        key,_,value=line.partition('=')
+        if key.strip().startswith('LAO_'):env[key.strip()]=value.strip().strip(chr(34)).strip(chr(39))
+    for k in ('LAO_BASE_URL','LAO_EMAIL','LAO_PASSWORD','LAO_ACCESS_TOKEN','LAO_TOOL_TIMEOUT_SECONDS'):
+        if env.get(k):os.environ[k]=env[k]
+    package=out/'seo/youtube-seo-package.json'
+    package.parent.mkdir(exist_ok=True)
+    shutil.copyfile(root/'production-plan.json',out/'production-plan.json')
+    pkg=load(root/'seo/youtube-seo-package.json')
+    thumb=pkg['thumbnail']
+    for field in ('manual','approved','locked','manual_hook','variants','chatgpt_prompt_template'):
+        thumb.pop(field,None)
+    pkg.pop('thumbnail_receipt',None)
+    save(package,pkg)
+    receipt=ares_thumbnail.make_thumbnail_experiment(package,tool=LaoOrchestratorTool(),
+        artifact_roots=runtime._YATRA_ROBOT_ARTIFACTS,progress=update,history_root=root.parent,
+        poll_seconds=12,max_wait_seconds=1350)
+    if not receipt.get('ok'):
+        raise ValueError(receipt.get('error','No approved artwork'))
+    final=sonia_art_gate.require(package)
+    data.update(artwork=data['id'],art_sha=sha(final))
+    return f"10 videos · 3 references · 3 hooks · 4 variants · {receipt['winning_hook']}"
+
+
 def run(req):
     from . import runtime, sonia_captions
     sys.path[:0]=[str(LAO/'video-toolchain'),str(LAO/'yatra-edit')]
@@ -155,8 +183,10 @@ def run(req):
     root=(base/req['key']).resolve()
     names=req['names']
     rid=req['id']
+    art='Regenerate thumbnail'
+    owners={art:'ARES'} if names==[art] else OWNERS
     if (root.parent!=base or root.name!=req['key'] or not re.fullmatch('[0-9a-f]{24}',rid)
-            or not names or not set(names)<=OWNERS.keys() or len(names)!=len(set(names))):
+            or not names or not set(names)<=owners.keys() or len(names)!=len(set(names))):
         raise ValueError('Invalid request')
     folder=HOME/'floor12-reviews'/hashlib.sha256(('execute:YATRA:'+root.name).encode()).hexdigest()
     out=folder/rid
@@ -179,10 +209,10 @@ def run(req):
                 or sha(master)!=record['master_sha256']):
             raise ValueError('Private master verification failed')
         data['source']=record['master_sha256']
-        for i,name in enumerate(OWNERS):
+        for i,name in enumerate(owners):
             if name not in names:continue
             entry=data['steps'][name]
-            owner=OWNERS[name].lower()
+            owner=owners[name].lower()
             jid=owner+'-repair-'+rid+'-'+str(i)
             entry.update(status='Running',job=jid)
             save(state,data)
@@ -191,7 +221,12 @@ def run(req):
                          task=json.dumps(dict(brand=package['brand'],stage='selected_repair',criterion=name,asset_folder=root.name)))
                 if runtime._govern(job) is not None:raise PermissionError('Governance refused')
                 status='Verified'
-                if name==B:
+                if name==art:
+                    def stage(message):
+                        entry['detail']=message
+                        save(state,data)
+                    detail=regenerate(root,out,data,stage)
+                elif name==B:
                     info=rebuild(root,out)
                     detail=info['version']+' · timing checked'
                     if FOCUS not in names:

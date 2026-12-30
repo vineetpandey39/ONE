@@ -48,6 +48,28 @@ def require(package, selected=None):
         expected = review.get('image_sha256')
     if not expected or actual != expected:
         raise ValueError('thumbnail changed after approval')
+    pkg=json.loads(read(package))
+    if pkg.get('brand')=='sonia_travel_vlogs' and pkg.get('content_format','long_form')=='long_form' and receipt.get('source')!='editorial_approval':
+        from . import yatra_art_plan as art
+        try:
+            variants=pkg['thumbnail']['variants']
+            proof=art.validate_strategy(root,pkg,variants)
+            attempts=receipt['variants']
+            if (receipt.get('creative_bible')!=art.bible.VERSION or receipt.get('plan_hash')!=proof
+                    or receipt.get('thumbnail_plan')!=variants[0]['plan_key'] or len(attempts)!=4
+                    or len({r['lao_job'] for r in attempts if r.get('lao_job')})!=4
+                    or review.get('hand_contract_passed') is not True or not winner.get('retouch',{}).get('pixel_qc',{}).get('verified')
+                    or winner['text']!=variants[0]['text'] or receipt.get('winning_hook')!=winner['text']
+                    or digest(Path(winner['path']))!=actual):
+                raise ValueError('Incomplete ARES approval or winning hook mismatch')
+            for i,(row,v) in enumerate(zip(attempts,variants),1):
+                base=folder/f'variant-{i}-base.png'
+                if (row.get('prompt_source')!='yatra_full_art' or row.get('plan_hash')!=proof
+                        or row['text']!=v['text'] or row.get('art_reference')!=v['art_reference']
+                        or not row.get('prompt_hash') or base.resolve().parent!=folder or digest(base)!=row['base_hash']):
+                    raise ValueError('Unbound ChatGPT artwork')
+        except (KeyError,TypeError,IndexError,OSError,AttributeError) as exc:
+            raise ValueError('Missing four-phase ARES evidence') from exc
     with Image.open(final) as image:
         if image.width < 640 or abs(image.width / image.height - 16/9) > .02:
             raise ValueError('invalid long-form thumbnail dimensions')

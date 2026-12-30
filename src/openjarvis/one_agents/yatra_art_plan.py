@@ -192,10 +192,51 @@ def prepare(pkg, root, compose):
         analysis=cached('analysis',lambda:analyze(ev['refs'],folder))
         plan=cached('plan',lambda:dict(analysis=analysis,weights=WEIGHTS,
             hooks=ranked(seo(pkg,script,analysis),script,ev,analysis),metric='editorial opportunity, not predicted CTR'))
-        return experiment(plan,compose)
+        return bind_plan(root,pkg,experiment(plan,compose),key,ev,plan)
     except Exception as exc:
         from .render_priority import LocalDeferred
         if isinstance(exc, LocalDeferred):
             raise
         logging.getLogger(__name__).warning('YATRA artwork fallback to existing Bible: %s',exc)
         return None
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def validate_strategy(root,pkg,variants):
+    """Require a complete topic-bound chain. Never infer it from the presence of a PNG."""
+    if len(variants)!=4:raise ValueError('Four research variants required')
+    key=variants[0].get('plan_key','')
+    if not re.fullmatch('[0-9a-f]{64}',key):raise ValueError('Missing research plan')
+    folder=root/'thumbnail-research'/key
+    if folder.resolve().parent!=root.resolve()/'thumbnail-research':raise ValueError('Unexpected plan directory')
+    ev,plan=[json.loads((folder/f).read_bytes()) for f in ('research.json','plan.json')]
+    refs=ev['refs']
+    hooks=plan['hooks']
+    ids=[x['id'] for x in refs]
+    topic=fingerprint([scenes(root),pkg['recommended_title'],pkg.get('destination'),pkg.get('primary_query')])
+    if (ev.get('version')!=research.VERSION or len({r['id'] for r in ev['top']})<10
+            or len(ids)!=3 or len(set(ids))!=3 or not set(ids)<={r['id'] for r in ev['top']}
+            or [a['id'] for a in plan['analysis']]!=ids or len(hooks)!=3
+            or len({h['text'] for h in hooks})!=3 or hooks!=sorted(hooks,key=lambda h:-h['score'])
+            or any(h['source']!=scenes(root)[h['cue']-1] or h['reference'] not in ids for h in hooks)):
+        raise ValueError('Incomplete research or hook evidence')
+    for ref in refs:
+        f=folder/ref['file']
+        if f.resolve().parent!=folder or hashlib.sha256(f.read_bytes()).hexdigest()!=ref['sha256']:
+            raise ValueError('Changed research image')
+    proof=fingerprint([topic,ev,plan])
+    for v,expected in zip(variants,experiment(plan,lambda x:x['variants'])):
+        if (v.get('plan_key')!=key or v.get('plan_hash')!=proof or
+                any(v.get(k)!=value for k,value in expected.items())):
+            raise ValueError('Hook, research or scene changed')
+    return proof
+
+
+def bind_plan(root,pkg,variants,key,ev,plan):
+    topic=fingerprint([scenes(root),pkg['recommended_title'],pkg.get('destination'),pkg.get('primary_query')])
+    for v in variants:
+        v.update(plan_key=key,plan_hash=fingerprint([topic,ev,plan]))
+    return variants
