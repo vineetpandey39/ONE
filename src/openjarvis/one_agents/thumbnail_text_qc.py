@@ -28,10 +28,11 @@ def read_layout(image: str | Path, *, timeout: int = 120) -> dict[str, Any]:
     """OCR lines with word boxes, via the Windows OCR engine."""
     done = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_OCR_SCRIPT), str(image)],
-        capture_output=True, text=True, timeout=timeout)
+        capture_output=True, text=True, encoding='utf-8-sig', timeout=timeout)
     if done.returncode != 0:
         raise RuntimeError("Windows OCR failed: " + ((done.stderr or done.stdout).strip() or str(done.returncode))[:300])
-    data = json.loads(done.stdout or "{}")
+    if not done.stdout:raise ValueError("Missing Windows OCR response")
+    data = json.loads(done.stdout)
     lines = data.get("lines") or []
     data["lines"] = [lines] if isinstance(lines, dict) else lines
     for line in data["lines"]:

@@ -3,6 +3,7 @@
 # verify that a model-rendered thumbnail spells its hook exactly and to
 # measure how large and where that text sits.
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $path = (Resolve-Path -LiteralPath $args[0]).ProviderPath
 [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime] | Out-Null

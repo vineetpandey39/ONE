@@ -866,7 +866,8 @@ def retained_art(previous,root,index,variant,portrait):
     path=previous/f'{stem}-receipt.json'
     if not path.is_file():return
     row=json.loads(path.read_bytes())
-    if (not row.get('ok') or row.get('plan_hash')!=variant.get('plan_hash')
+    recheck=not row.get('ok') and row.get('retouch',{}).get('pixel_qc',{}).get('verified') and not row.get('qc',{}).get('ocr_tokens')
+    if ((not row.get('ok') and not recheck) or row.get('plan_hash')!=variant.get('plan_hash')
             or row.get('text')!=variant['text'] or not row.get('lao_job') or not row.get('prompt_hash')
             or row.get('prompt_source')!='yatra_full_art' or Path(row['portrait'])!=portrait):return
     old_review=previous/f'{stem}-final.png.story-review.json'
@@ -881,6 +882,12 @@ def retained_art(previous,root,index,variant,portrait):
     sheet=previous/'reference-sheet.jpg'
     if not (folder/sheet.name).exists():shutil.copyfile(sheet,folder/sheet.name)
     row.update(path=str(folder/files[1].name),base=str(folder/files[0].name),reused_job=row['lao_job'])
+    if recheck:
+        from . import yatra_full_art
+        side='left' if row['layout']=='right' else 'right'
+        check=yatra_full_art.finish(folder/files[2].name,folder/files[1].name,row['rendered_text'],side)
+        row.update(ok=check['qc']['ok'],qc=check['qc'])
+        if not row['ok']:return
     row['retouch']['path']=str(folder/files[2].name)
     row['identity_lock']['reference_sheet']=str(folder/sheet.name)
     (folder/path.name).write_text(json.dumps(row,ensure_ascii=False),encoding='utf8')
