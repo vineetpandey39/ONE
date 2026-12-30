@@ -13,5 +13,22 @@ def queue(data, enqueue):
 
 
 if __name__ == '__main__':
-    from openjarvis.one_agents.runtime import enqueue_job
-    print(json.dumps(queue(json.load(sys.stdin), enqueue_job)))
+    from openjarvis.one_agents import runtime
+    import secrets
+
+    def local(agent, task, mode):
+        if agent != 'helios' or mode != 'plan' or runtime.AGENTS[agent].get('seat') == 'worker':
+            raise ValueError('HELIOS local plans only')
+        job = dict(floor_id='12',id='helios-review-'+secrets.token_hex(12),agent_id=agent,task=task,mode=mode,tier='fast')
+        if runtime._govern(job) is not None:
+            raise RuntimeError('Review declined by governance')
+        try:
+            report = runtime._local_plan(job)
+        finally:
+            runtime.floors_bridge.audit(agent_id=agent, floor_id='12', job_id=job['id'],
+                correlation_id=job['id'], action='plan', approval_level='A0',
+                status='completed' if 'report' in locals() else 'failed')
+        print(json.dumps(dict(id=job['id'],content=report['content'][:4000])))
+        return job
+
+    queue(json.load(sys.stdin), local)
