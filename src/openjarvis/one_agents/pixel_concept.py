@@ -10,6 +10,9 @@ profile: monsoon-rescue for three-boat towing, monsoon-docks for timed harbour p
 redstone-quarry for quarry or desert timed collection, mountain-rush for alpine checkpoint racing,
 jungle-escape for forest survival and medkits, midnight-corridor for stealth, keys and patrols,
 city-builder for building homes and power stations. Use unsupported for unrelated mechanics.
+For mountain-rush, jungle-escape, midnight-corridor and city-builder ONLY, first infer the intended player experience from the brief, not another game. Return three additional top-level strings:
+focus: tension, discovery, speed or clarity. framing: follow, lead or overview. weather: dry, rain or mist.
+Preserve explicit choices. A dark escape can use tension and follow. A planning game may need clarity and overview. Do not force genre defaults when a brief specifies another intention.
 For these four new games loads controls the number of checkpoints or plots, default 10.
 title: original short English game title, letters numbers spaces only, maximum 22 chars.
 difficulty: easy, normal or hard. light: dawn, storm or sunset.
@@ -46,6 +49,9 @@ def design(task):
         n=int(data[k])
         if not lo<=n<=hi:raise ValueError('Out of bounds '+k)
         design[k]=n
+    if data['profile'] in ('mountain-rush','jungle-escape','midnight-corridor','city-builder'):
+        design['intent']=dict(focus=pick('focus',('tension','discovery','speed','clarity')),
+            framing=pick('framing',('follow','lead','overview')),weather=pick('weather',('dry','rain','mist')))
     return {'profile':data['profile'],'design':design},model
 
 def run(job):
