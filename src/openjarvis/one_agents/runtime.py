@@ -827,7 +827,7 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         # Skip only parked Shorts. Other lanes remain claimable during a render.
         from . import vista_gpu
         if vista_gpu.waiting(db):
-            planexium_available += " AND NOT (jobs.agent_id='vista' AND coalesce(jobs.error,'')='vista_gpu_wait')"
+            planexium_available += " AND NOT (jobs.agent_id IN ('vista','lyra','ares') AND coalesce(jobs.error,'')='vista_gpu_wait')"
         row = (db.execute(
                    "SELECT * FROM jobs WHERE status IN ('queued','reserved') AND id = ? AND "
                    + planexium_available, (job_id,)).fetchone()
@@ -7240,9 +7240,10 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
         stages.set_stage("lyra", stages.EXECUTING,
                          "Building search, chapters, packaging and private-upload manifest")
         repair = payload.get("thumbnail_repair_package")
-        package = {"path": repair} if repair else _sonia_seo_package(payload)
+        saved = payload.get("_gpu_package") if job.get("external_kind") == "sonia_art_checkpoint" else None
+        package = saved or ({"path": repair} if repair else _sonia_seo_package(payload))
         stages.set_stage("lyra", stages.EXECUTING,
-                         "Generating and scoring three thumbnail variants in ChatGPT")
+                         "Generating and scoring four thumbnail variants in ChatGPT")
         try:
             from openjarvis.one_agents import ares_thumbnail
             from openjarvis.tools.lao_orchestrator import LaoOrchestratorTool
@@ -7258,6 +7259,10 @@ def _run_lyra(job: dict[str, Any]) -> dict[str, Any]:
                     Path(package["path"]), tool=LaoOrchestratorTool(),
                     artifact_roots=_YATRA_ROBOT_ARTIFACTS, max_wait_seconds=780)
         except Exception as exc:  # noqa: BLE001 - gate records the missing thumbnail
+            from .render_priority import LocalDeferred
+            if isinstance(exc, LocalDeferred):
+                exc.saved_package = package
+                raise
             package["thumbnail_receipt"] = {
                 "ok": False, "stage": "error",
                 "error": f"{type(exc).__name__}: {str(exc)[:200]}",
@@ -13624,6 +13629,10 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     if not _job_is_active(str(job.get("id") or "")):
         return
     if "error" in outcome:
+        if job.get("agent_id") in ("ares", "lyra"):
+            from . import vista_gpu
+            if vista_gpu.park_art(_connect, job, outcome["error"], _now()):
+                return
         if job.get("agent_id") == "vista":
             from . import vista_gpu
             if vista_gpu.park(_connect, job, outcome["error"], _now()):

@@ -44,13 +44,19 @@ def prepare(spec, folder):
     ev={"refs":[]}
     analysis=[]
     try:
-        ev=research.collect(pkg,work)
+        saved = work / "evidence.json"
+        ev = json.loads(saved.read_bytes()) if saved.is_file() else research.collect(pkg,work)
+        if saved.is_file() and (not ev.get("refs") or any(not (work / r["file"]).is_file() for r in ev["refs"])):
+            ev = research.collect(pkg, work)
         info["research"]=ev
         save(work/"evidence.json",ev)
         if ev["refs"]:
             analysis=plan.analyze(ev["refs"],work)
             info["analysis"]=analysis
     except Exception as exc:
+        from .render_priority import LocalDeferred
+        if isinstance(exc, LocalDeferred):
+            raise
         info["stages"]["research"]=type(exc).__name__
     # When vision is unavailable, titles alone get no pixel-evidence points.
     refs=ev["refs"] if analysis else [{"id":"script","score":0,"title":""}]
@@ -65,6 +71,9 @@ def prepare(spec, folder):
         hooks=plan.ranked(rows,script,{"refs":refs},observations)
         info.update(hooks=hooks,status="ranked" if analysis else "script_ranked")
     except Exception as exc:
+        from .render_priority import LocalDeferred
+        if isinstance(exc, LocalDeferred):
+            raise
         info["stages"]["proposal"]=type(exc).__name__
     if not info.get("hooks"):
         # A model timeout must not disqualify the story. Rank only supplied

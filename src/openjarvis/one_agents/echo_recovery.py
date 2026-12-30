@@ -334,6 +334,8 @@ def localization_recovery_revision(job_id: str) -> str:
     if not job_id:
         return ""
     with runtime._connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff_keys'").fetchone():
+            return ""
         row = db.execute(
             "SELECT key FROM handoff_keys WHERE job_id=? AND key GLOB ?",
             (job_id, LOCALIZATION_RECOVERY_PREFIX + "*"),

@@ -212,6 +212,9 @@ def review_candidates(candidates,*,reference,title,visual,request=None):
                 eligible=bool(eligible),story_score=score if valid else 0,observations=answer,
                 hand_contract_passed=hand_ok,choice_contract_passed=bool(choice_ok),hook_contract_passed=bool(hook_ok))
         except Exception as exc:
+            from .render_priority import LocalDeferred
+            if isinstance(exc, LocalDeferred):
+                raise
             evidence[str(row['path'])]['error']=f'{type(exc).__name__}: {str(exc)[:240]}'
     # Cached evidence is reusable only for these exact candidate/reference bytes.
     for row in rows:

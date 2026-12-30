@@ -6,7 +6,7 @@ from . import render_priority
 
 
 def waiting(db):
-    if not db.execute("SELECT 1 FROM jobs WHERE agent_id='vista' AND status IN ('queued','reserved') "
+    if not db.execute("SELECT 1 FROM jobs WHERE agent_id IN ('vista','ares','lyra') AND status IN ('queued','reserved') "
                       "AND error='vista_gpu_wait' LIMIT 1").fetchone():
         return False
     return render_priority.paused()
@@ -44,3 +44,30 @@ def park(connect, job, error, now, *, recover_failed=False):
             (now, json.dumps(task), job["id"], "failed" if recover_failed else "running",
              job["task"], "vista:" + job["id"], job.get("error"), job["resume_count"]),
         ).rowcount == 1
+
+
+def park_art(connect, job, error, now):
+    """Only reattach idempotent artwork checkpoints. Never retry an upload."""
+    if not isinstance(error, render_priority.LocalDeferred):
+        return False
+    task = json.loads(job["task"])
+    if task.get("brand") != "sonia_travel_vlogs":
+        return False
+    if (job["agent_id"], task.get("stage")) == ("ares", "vista_thumbnail_seo"):
+        if not task.get("handoff"):
+            return False
+    elif (job["agent_id"], task.get("stage")) == ("lyra", "seo"):
+        package = getattr(error, "saved_package", None)
+        if not package or not Path(package["path"]).is_file():
+            return False
+        task["_gpu_package"] = package
+    else:
+        return False
+    with connect() as db:
+        return db.execute(
+            "UPDATE jobs SET status='queued',error='vista_gpu_wait',updated_at=?,task=?,"
+            "external_kind='sonia_art_checkpoint',external_job=?,resume_count=resume_count+1 "
+            "WHERE id=? AND status='running' AND task=? AND resume_count=? "
+            "AND external_kind IN ('','sonia_art_checkpoint')",
+            (now, json.dumps(task), "sonia-art:" + job["id"], job["id"], job["task"],
+             job["resume_count"])).rowcount == 1

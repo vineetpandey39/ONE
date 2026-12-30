@@ -194,5 +194,8 @@ def prepare(pkg, root, compose):
             hooks=ranked(seo(pkg,script,analysis),script,ev,analysis),metric='editorial opportunity, not predicted CTR'))
         return experiment(plan,compose)
     except Exception as exc:
+        from .render_priority import LocalDeferred
+        if isinstance(exc, LocalDeferred):
+            raise
         logging.getLogger(__name__).warning('YATRA artwork fallback to existing Bible: %s',exc)
         return None
