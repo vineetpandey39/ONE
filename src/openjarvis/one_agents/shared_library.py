@@ -25,9 +25,14 @@ def _motion():
 
 def catalog():
     """Read available shared capabilities without starting renderers."""
-    if not _MOTION.is_file():
-        return {}
-    return {"motion": _motion().catalog()}
+    result = {"motion": _motion().catalog()} if _MOTION.is_file() else {}
+    path = Path("E:/ONE-Suite/one-company/floors/floor_04_media/lib/story62.py")
+    if path.is_file():
+        spec = importlib.util.spec_from_file_location("story62", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        result["storytelling_retention"] = module.catalog()
+    return result
 
 
 def render_motion(spec, frames, output, *, fps=30, width=1920):
