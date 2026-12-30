@@ -125,6 +125,14 @@ def captions(root,out,delivery,kind):
         raise ValueError('Expected same private upload')
     if kind==DUB:
         save(out/'dub-check.json',dict(video=vid,original=remote['snippet'].get('defaultAudioLanguage'),verified=False))
+        evidence=HOME/'floor12-reviews'/'studio'/(vid+'.json')
+        if evidence.is_file():
+            result=load(evidence)
+            if (result.get('video')==vid and result.get('channel')==cap.CHANNEL
+                    and result.get('url')=='https://studio.youtube.com/video/'+vid+'/translations'
+                    and result.get('published') and result.get('checked')):
+                save(out/'dub-check.json',result)
+                return 'Verified',', '.join(result['published'])+' · Studio '+result['checked']
         return 'Pending','Studio audio track readback required'
     package=root/'seo/youtube-seo-package.json'
     srt=root/'subtitles/hi.srt'
