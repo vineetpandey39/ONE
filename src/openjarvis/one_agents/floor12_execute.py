@@ -1,0 +1,214 @@
+"""Bounded HELIOS repairs for a verified private YATRA production."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+B, SRC, ENC, ART, HOOK, HAND, SUB, DUB = (
+    'Voice cleanup B','Speaker & pitch · source','Speaker & pitch · encoded',
+    'Thumbnail research','Three scored hooks','Hand, grip & proportion QC',
+    'Translated subtitles','Published audio dubs')
+OWNERS={B:'YATRA',SRC:'YATRA',ENC:'YATRA',ART:'ARES',HOOK:'LYRA',HAND:'ARES',SUB:'ECHO',DUB:'ECHO'}
+HOME=Path(os.environ.get('OPENJARVIS_HOME','E:/ONE-Suite/data'))
+LAO=Path.home()/'Documents/LAO'
+
+
+def sha(file):
+    with file.open('rb') as f:
+        return hashlib.file_digest(f,'sha256').hexdigest()
+
+
+def load(path):
+    return json.loads(path.read_bytes().decode('utf-8-sig'))
+
+
+def save(path,data):
+    tmp=path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8')
+    os.replace(tmp,path)
+
+
+def ff(*args):
+    subprocess.run(['ffmpeg','-nostdin','-v','error',*map(str,args)],check=True,timeout=480)
+
+
+def rebuild(root,out):
+    import one_audio
+    import subscribe_overlay
+    edit=root/'edit'
+    clean=out/'narration.clean.wav'
+    receipt=one_audio.clean_normalized_narration(edit/'narration.before-cleanup.wav',clean)
+    if 'voice-B' not in receipt['version']:
+        raise ValueError('Unexpected cleanup version')
+    # Remove exactly the old stem, preserving the original music and motion cues.
+    soundtrack=out/'mix.m4a'
+    ff('-i',edit/'soundtrack-premaster.wav','-i',edit/'soundtrack-voice.wav','-i',clean,
+       '-filter_complex',"[0:a][1:a][2:a]amix=inputs=3:weights='1 -1 1':normalize=0:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11",
+       '-c:a','aac','-b:a','192k',soundtrack)
+    schedule=load(edit/'subscribe-overlay-report.json')
+    mixed=subscribe_overlay.mix_bell_sound(soundtrack,schedule,out)
+    candidate=out/'review.mp4'
+    ff('-i',edit/'master.mp4','-i',mixed,'-map','0:v:0','-map','1:a:0','-c','copy','-movflags','+faststart',candidate)
+    def probe(p):
+        rows=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+            'stream=codec_type,duration,nb_frames','-of','json',str(p)]))['streams']
+        return {r['codec_type']:r for r in rows}
+    streams=probe(candidate)
+    if streams['video']!=probe(edit/'master.mp4')['video'] or abs(float(streams['video']['duration'])-float(streams['audio']['duration']))>.10:
+        raise ValueError('Timing mismatch')
+    ff('-i',candidate,'-map','0:a','-f','null','-')
+    return receipt
+
+
+def voice(root,out,master):
+    from one_voice_gate import verify
+    segs=load(root/'narration/narration.segments.json')['segments']
+    if not segs:raise ValueError('No source segments')
+    rows=[]
+    cursor=0
+    for item in segs:
+        path=Path(item['path']).resolve()
+        if not path.is_relative_to((root/'narration').resolve()):
+            raise ValueError('Unexpected audio path')
+        end=cursor+float(item['seconds'])
+        rows.append(dict(start=cursor,end=end) if master else dict(file=str(path)))
+        cursor=end
+    return verify(rows,out,master)['segments']
+
+
+def artwork(root,out,pkg,kind):
+    from . import yatra_art_plan as art, sonia_thumbnail_review as vision
+    if kind==HAND:
+        folder=root/'thumbnail'
+        image=folder/'final.png'
+        receipt=load(folder/'thumbnail-receipt.json')
+        row=next(r for r in receipt['variants'] if Path(r['path']).resolve().parent==folder and sha(Path(r['path']))==sha(image))
+        dest=out/'winner.png'
+        shutil.copyfile(image,dest)
+        candidate=dict(row,path=str(dest))
+        ref=Path(row.get('portrait') or receipt['portrait']).resolve()
+        if not ref.is_relative_to(root.parent):raise ValueError('Reference outside YATRA')
+        check=vision.review_candidates([candidate],reference=ref,title=pkg['recommended_title'],
+            visual=row['story_visual'])[str(dest)]
+        if check.get('status')!='reviewed' or not check.get('hand_contract_passed'):
+            raise ValueError('Hand review requires inspection')
+        return 'Winner checked · '+check['model']
+    if not (out/'research.json').exists():
+        ev=art.research.collect(pkg,out)
+        save(out/'research.json',ev)
+    ev=load(out/'research.json')
+    if not ev['refs']:raise ValueError('No peer thumbnails')
+    if not (out/'analysis.json').exists():
+        save(out/'analysis.json',art.analyze(ev['refs'],out))
+    analysis=load(out/'analysis.json')
+    if kind==ART:return f"{len(analysis)} references analyzed"
+    script=art.scenes(root)
+    hooks=art.ranked(art.seo(pkg,script,analysis),script,ev,analysis)
+    if len(hooks)!=3:raise ValueError('Incomplete scoring')
+    save(out/'hooks.json',hooks)
+    return ' · '.join(str(h['text'])+' '+str(h['score']) for h in hooks)
+
+
+def captions(root,out,delivery,kind):
+    from . import sonia_captions as cap, youtube_publish
+    vid=delivery['video_id']
+    u=youtube_publish._load('youtube_api_upload')
+    access,_=u.refresh_access(u.load_credentials())
+    remote=u._own_video(access,vid)
+    if remote['snippet']['channelId']!=cap.CHANNEL or remote['status']['privacyStatus']!='private':
+        raise ValueError('Expected same private upload')
+    if kind==DUB:
+        save(out/'dub-check.json',dict(video=vid,original=remote['snippet'].get('defaultAudioLanguage'),verified=False))
+        return 'Pending','Studio audio track readback required'
+    package=root/'seo/youtube-seo-package.json'
+    srt=root/'subtitles/hi.srt'
+    result=cap.register(package,dict(video_id=vid,delivery_verification=delivery),'hi',srt)
+    if result['status']!='registered':raise ValueError('Registration failed')
+    p=cap.home()/vid/'state.json'
+    if load(p)['source_hash']!=sha(srt):raise ValueError('Caption source changed')
+    if vid in cap.due():cap.process(u,vid)
+    state=load(p)
+    n=sum(r.get('status')=='serving' for r in state['tracks'].values())
+    pending=len(state['pending'])
+    return ('Pending' if pending or not n else 'Verified',f"{n} serving · {pending} pending · "+str(state.get('error') or 'ECHO'))
+
+
+def run(req):
+    from . import runtime, sonia_captions
+    sys.path[:0]=[str(LAO/'video-toolchain'),str(LAO/'yatra-edit')]
+    base=(Path.home()/'Downloads/YATRA').resolve()
+    root=(base/req['key']).resolve()
+    names=req['names']
+    rid=req['id']
+    if (root.parent!=base or root.name!=req['key'] or not re.fullmatch('[0-9a-f]{24}',rid)
+            or not names or not set(names)<=OWNERS.keys() or len(names)!=len(set(names))):
+        raise ValueError('Invalid request')
+    folder=HOME/'floor12-reviews'/hashlib.sha256(('execute:YATRA:'+root.name).encode()).hexdigest()
+    out=folder/rid
+    state=out/'progress.json'
+    data=load(state)
+    if data['id']!=rid or data['names']!=names or data['status']!='Queued':raise ValueError('Outdated request')
+    data.update(status='Running',pid=os.getpid())
+    done=threading.Event()
+    def tick():
+        while not done.wait(4):(out/'heartbeat').touch()
+    threading.Thread(target=tick,daemon=True).start()
+    save(state,data)
+    try:
+        record=load(root/'seo/api-private-delivery-verification.json')
+        delivery=record['delivery']
+        master=root/'edit/master.mp4'
+        package=load(root/'seo/youtube-seo-package.json')
+        if (not delivery['verified'] or delivery['video_id']!=data['video'] or delivery['channel_id']!=sonia_captions.CHANNEL
+                or package['brand']!='sonia_travel_vlogs' or delivery['privacy_status']!='private'
+                or sha(master)!=record['master_sha256']):
+            raise ValueError('Private master verification failed')
+        data['source']=record['master_sha256']
+        for i,name in enumerate(OWNERS):
+            if name not in names:continue
+            entry=data['steps'][name]
+            owner=OWNERS[name].lower()
+            jid=owner+'-repair-'+rid+'-'+str(i)
+            entry.update(status='Running',job=jid)
+            save(state,data)
+            try:
+                job=dict(id=jid,floor_id='12',agent_id=owner,mode='execute',
+                         task=json.dumps(dict(brand=package['brand'],stage='selected_repair',criterion=name,asset_folder=root.name)))
+                if runtime._govern(job) is not None:raise PermissionError('Governance refused')
+                status='Verified'
+                if name==B:
+                    info=rebuild(root,out)
+                    detail=info['version']+' · timing checked'
+                    data.update(review=rid,sha=sha(out/'review.mp4'))
+                elif name in (SRC,ENC):
+                    if name==ENC and B in names and not data.get('review'):raise ValueError('No corrected master')
+                    target=(out/'review.mp4' if data.get('review') else master) if name==ENC else None
+                    detail=str(voice(root,out,target))+' segments checked'
+                elif name in (ART,HOOK,HAND):
+                    detail=artwork(root,out,package,name)
+                else:
+                    status,detail=captions(root,out,delivery,name)
+                entry.update(status=status,detail=detail)
+            except Exception as exc:
+                (out/f'error-{i}.txt').write_text(type(exc).__name__+' '+str(exc)[:500],encoding='utf8')
+                entry.update(status='Blocked',detail=type(exc).__name__+' · inspect receipt')
+            save(state,data)
+            runtime.floors_bridge.audit(agent_id=owner,floor_id='12',job_id=jid,correlation_id=rid,
+                action='execute',approval_level='A0',status='completed' if entry['status']=='Verified' else 'blocked')
+        data['status']='Verified' if all(x['status']=='Verified' for x in data['steps'].values()) else 'Partial'
+    except Exception as exc:
+        data.update(status='Blocked',error=type(exc).__name__)
+        (out/'error.txt').write_text(str(exc)[:500],encoding='utf8')
+    finally:
+        done.set()
+        save(state,data)
+
+
+if __name__=='__main__':
+    run(json.load(sys.stdin))
