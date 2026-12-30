@@ -18,6 +18,7 @@ starts over blindly: before anything is sent a second time, the platform itself 
 """
 from __future__ import annotations
 
+import io
 import json
 import msvcrt
 import os
@@ -29,6 +30,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -50,6 +52,10 @@ class DailyQuota(RuntimeError):
 
 class NotYet(RuntimeError):
     """Not finished and not failed for good: go on later from the saved step."""
+
+
+class PhotoFetchFailed(NotYet):
+    """This media source could not serve an Instagram photo."""
 
 
 class GiveBack(RuntimeError):
@@ -154,13 +160,14 @@ class Meta:
 
 
 @contextmanager
-def tunnel(folder: Path):
+def tunnel(folder: Path, *, discovery_wait=40):
     from . import floors_bridge
     exe = os.environ.get("CLOUDFLARED_EXE") or shutil.which("cloudflared") or str(Path.home() / "AppData/Local/Programs/cloudflared/cloudflared.exe")
     if not Path(exe).is_file():
         raise RuntimeError("cloudflared is required to give Meta temporary access to the files")
     with floors_bridge.load("floor_04_media", "imagineindia_carousel").public_https(folder, Path(exe)) as base:
-        time.sleep(40)  # Meta must be able to find the new address first
+        if discovery_wait:
+            time.sleep(discovery_wait)
         yield base
 
 
@@ -177,6 +184,86 @@ def _ready(meta: Meta, box: str, seconds: float) -> str:
 def _on_instagram(meta: Meta, caption: str) -> dict | None:
     rows = meta.get(f"{meta.id}/media", fields="id,caption,permalink", limit=25).get("data") or []
     return next((r for r in rows if str(r.get("caption") or "").strip() == caption.strip()), None)
+
+
+def _get_hosted_photo(url: str, limit: int) -> bytes:
+    try:
+        with httpx.stream("GET", url, timeout=6, follow_redirects=False) as response:
+            if response.status_code != 200 or not response.headers.get("content-type", "").lower().startswith("image/"):
+                raise PhotoFetchFailed("Instagram photo URL did not return an image")
+            data = bytearray()
+            for chunk in response.iter_bytes(chunk_size=64 * 1024):
+                if len(data) + len(chunk) > limit:
+                    raise PhotoFetchFailed("Hosted Instagram photo did not match the expected file size")
+                data.extend(chunk)
+            return bytes(data)
+    except httpx.HTTPError:
+        raise PhotoFetchFailed("Instagram photo URL could not be fetched over HTTPS") from None
+
+
+def _check_tunnel_photo(url: str, path: Path) -> None:
+    expected = path.read_bytes()
+    for delay in (0, 4, 10, 20):
+        time.sleep(delay)
+        try:
+            if _get_hosted_photo(url, len(expected)) == expected:
+                return
+        except PhotoFetchFailed:
+            pass
+    raise PhotoFetchFailed("Instagram media tunnel did not serve the approved photo")
+
+
+def _facebook_photo_url(entry: dict, path: Path) -> str | None:
+    """Use only a verified photo from this mission's already-public Facebook post."""
+    from PIL import Image, ImageChops, ImageStat
+
+    facebook = entry["legs"].get("facebook", {})
+    if facebook.get("state") != "posted" or facebook.get("visibility") != "public" or not facebook.get("id"):
+        return None
+    try:
+        meta = Meta(account(entry["profile"], "facebook"))
+        receipt = meta.get(facebook["id"], fields="id,attachments{media,subattachments}")
+        items = (receipt.get("attachments") or {}).get("data") or []
+        if str(receipt.get("id")) != str(facebook["id"]) or len(items) != 1 or items[0].get("subattachments"):
+            return None
+        url = ((items[0].get("media") or {}).get("image") or {}).get("src") or ""
+        host = urlsplit(url)
+        if host.scheme != "https" or not (host.hostname or "").endswith(".fbcdn.net") or host.username or host.password:
+            return None
+        data = _get_hosted_photo(url, 12 * 1024 * 1024)
+        with Image.open(io.BytesIO(data)) as hosted, Image.open(path) as approved:
+            if hosted.format != "JPEG" or hosted.width < min(720, approved.width):
+                return None
+            if abs(hosted.width / hosted.height - approved.width / approved.height) > 0.01:
+                return None
+            diff = ImageChops.difference(approved.convert("RGB").resize((256, 256)), hosted.convert("RGB").resize((256, 256)))
+            return url if max(ImageStat.Stat(diff).mean) < 4 else None
+    except (NotYet, OSError, ValueError):
+        return None
+
+
+def _photo_error(message: str) -> bool:
+    return "only photo or video can be accepted as media type" in message.casefold()
+
+
+def _create_instagram_container(meta: Meta, entry: dict, urls: list[str], caption: str, keep) -> str:
+    ai = {"is_ai_generated": "true"} if entry["profile"] == "aibyvineet" else {}
+    target = f"{meta.id}/media"
+    if entry["form"] == "reel":
+        last = {"media_type": "REELS", "video_url": urls[0], "caption": caption, "share_to_feed": "true", "thumb_offset": "1500", **ai}
+    elif len(urls) == 1:
+        last = {"image_url": urls[0], "caption": caption, **ai}
+    else:
+        parts = []
+        for n, url in enumerate(urls[:10], 1):
+            part = str(meta.post(target, {"image_url": url, "is_carousel_item": "true"})["id"])
+            if _ready(meta, part, 180) != "FINISHED":
+                raise NotYet(f"Instagram did not take picture {n}")
+            parts.append(part)
+        last = {"media_type": "CAROUSEL", "children": ",".join(parts), "caption": caption, **ai}
+    box = str(meta.post(target, last)["id"])
+    keep(container=box)  # Reconcile this same container even if the process stops during preparation.
+    return box
 
 
 def instagram(entry: dict, leg: dict, trip, keep) -> dict:
@@ -196,7 +283,7 @@ def instagram(entry: dict, leg: dict, trip, keep) -> dict:
         if code == "PUBLISHED":
             return {**out(), "already": True}
         if code in ("ERROR", "EXPIRED"):  # this container was never published and never can be
-            keep(container=None); box = None
+            keep(container=None, photo_source_failed=leg.get("photo_source")); box = None
         elif code != "FINISHED":
             raise NotYet("Instagram is still preparing it")
     if not box:
@@ -204,26 +291,35 @@ def instagram(entry: dict, leg: dict, trip, keep) -> dict:
             return {"id": str(row["id"]), "permalink": row.get("permalink"), "already": True}
         trip.step("preparing")
         folder = _path(entry["key"]).parent / "files"
-        ai = {"is_ai_generated": "true"} if entry["profile"] == "aibyvineet" else {}
-        with nullcontext("") if entry["urls"] else tunnel(folder) as base:  # pictures that already have a public address need no tunnel
-            trip.step("uploading")
-            urls = entry["urls"] or [f"{base}/{name}" for name in entry["files"]]
-            if entry["form"] == "reel":
-                last = {"media_type": "REELS", "video_url": urls[0], "caption": caption, "share_to_feed": "true", "thumb_offset": "1500", **ai}
-            elif len(urls) == 1:
-                last = {"image_url": urls[0], "caption": caption, **ai}
-            else:
-                parts = []
-                for n, url in enumerate(urls[:10], 1):
-                    parts.append(str(meta.post(f"{meta.id}/media", {"image_url": url, "is_carousel_item": "true"})["id"]))
-                    if _ready(meta, parts[-1], 180) != "FINISHED":
-                        raise NotYet(f"Instagram did not take picture {n}")
-                last = {"media_type": "CAROUSEL", "children": ",".join(parts), "caption": caption, **ai}
-            box = str(meta.post(f"{meta.id}/media", last)["id"])
-            code = _ready(meta, box, 600)
-            if code != "FINISHED":
-                raise NotYet(f"Instagram could not prepare it ({code or 'no answer'})")
-            keep(container=box)
+        local_photos = entry["form"] in ("image", "images") and not entry["urls"]
+        files = [folder / name for name in entry["files"]]
+        failed_source = leg.get("photo_source_failed")
+        retry_tunnel = failed_source == "tunnel" or (not failed_source and _photo_error(leg.get("why") or ""))
+        fallback = _facebook_photo_url(entry, files[0]) if local_photos and len(files) == 1 and retry_tunnel else None
+        public = [fallback] if fallback else entry["urls"]
+        source = "facebook" if fallback else "tunnel"
+        try:
+            with nullcontext("") if public else tunnel(folder, discovery_wait=0 if local_photos else 40) as base:
+                urls = public or [f"{base}/{file.name}" for file in files]
+                if local_photos and not fallback:
+                    for url, path in zip(urls, files):
+                        _check_tunnel_photo(url, path)
+                trip.step("uploading")
+                if local_photos:
+                    keep(photo_source=source)
+                box = _create_instagram_container(meta, entry, urls, caption, keep)
+                code = _ready(meta, box, 600)
+                if code in ("ERROR", "EXPIRED"):
+                    keep(container=None)
+                    if local_photos:
+                        raise PhotoFetchFailed(f"Instagram could not prepare the hosted photo ({code})")
+                if code != "FINISHED":
+                    raise NotYet(f"Instagram could not prepare it ({code or 'no answer'})")
+        except RuntimeError as exc:
+            if local_photos and (isinstance(exc, PhotoFetchFailed) or _photo_error(str(exc)) or "secure slide tunnel" in str(exc)):
+                keep(photo_source_failed=source)
+                raise PhotoFetchFailed(f"Instagram could not fetch or prepare the photo from {source}. ONE will use the same mission to retry.") from None
+            raise
     trip.step("publishing")
     try:
         keep(media_id=str(meta.post(f"{meta.id}/media_publish", {"creation_id": box}).get("id") or ""))
