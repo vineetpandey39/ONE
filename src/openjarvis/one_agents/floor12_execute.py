@@ -194,10 +194,11 @@ def run(req):
                 if name==B:
                     info=rebuild(root,out)
                     detail=info['version']+' · timing checked'
-                    data.update(review=rid,sha=sha(out/'review.mp4'))
+                    if FOCUS not in names:
+                        data.update(review=rid,sha=sha(out/'review.mp4'))
                 elif name==FOCUS:
                     from opening_city_focus import render_review
-                    if B in names and not data.get('review'):
+                    if B in names and data['steps'][B]['status']!='Verified':
                         raise ValueError('Voice repair failed')
                     def update(message):
                         entry['detail']=message
