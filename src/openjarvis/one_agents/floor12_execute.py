@@ -14,7 +14,8 @@ B, SRC, ENC, ART, HOOK, HAND, SUB, DUB = (
     'Voice cleanup B','Speaker & pitch · source','Speaker & pitch · encoded',
     'Thumbnail research','Three scored hooks','Hand, grip & proportion QC',
     'Translated subtitles','Published audio dubs')
-OWNERS={B:'YATRA',SRC:'YATRA',ENC:'YATRA',ART:'ARES',HOOK:'LYRA',HAND:'ARES',SUB:'ECHO',DUB:'ECHO'}
+FOCUS='Opening camera focus'
+OWNERS={B:'YATRA',FOCUS:'YATRA',SRC:'YATRA',ENC:'YATRA',ART:'ARES',HOOK:'LYRA',HAND:'ARES',SUB:'ECHO',DUB:'ECHO'}
 HOME=Path(os.environ.get('OPENJARVIS_HOME','E:/ONE-Suite/data'))
 LAO=Path.home()/'Documents/LAO'
 
@@ -194,8 +195,25 @@ def run(req):
                     info=rebuild(root,out)
                     detail=info['version']+' · timing checked'
                     data.update(review=rid,sha=sha(out/'review.mp4'))
+                elif name==FOCUS:
+                    from opening_city_focus import render_review
+                    if B in names and not data.get('review'):
+                        raise ValueError('Voice repair failed')
+                    def update(message):
+                        entry['detail']=message
+                        save(state,data)
+                    path=out/'review.mp4'
+                    candidate=out/'opening-review.mp4'
+                    result=render_review(root,out,path if B in names else master,candidate,update)
+                    update('Checking speaker and pitch on final encode')
+                    count=voice(root,out,candidate)
+                    result.update(segments=count,sha256=sha(candidate),job=jid,source_master=data['source'])
+                    save(out/'opening-focus.json',result)
+                    os.replace(candidate,path)
+                    data.update(review=rid,sha=result['sha256'])
+                    detail=' → '.join(result['cities'])+f" · {result['frames']} frames · {count} voice checks"
                 elif name in (SRC,ENC):
-                    if name==ENC and B in names and not data.get('review'):raise ValueError('No corrected master')
+                    if name==ENC and (B in names or FOCUS in names) and not data.get('review'):raise ValueError('No corrected master')
                     target=(out/'review.mp4' if data.get('review') else master) if name==ENC else None
                     detail=str(voice(root,out,target))+' segments checked'
                 elif name in (ART,HOOK,HAND):
