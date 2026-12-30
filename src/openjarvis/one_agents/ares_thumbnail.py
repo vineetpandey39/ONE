@@ -859,7 +859,35 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     return receipt
 
 
-def make_thumbnail_experiment(package_path: Path, *, progress=None, history_root=None, tool: Any, artifact_roots: Iterable[Path],
+def retained_art(previous,root,index,variant,portrait):
+    """Keep good ChatGPT jobs, then perform a new whole-batch pixel review."""
+    if not previous:return
+    stem=f'variant-{index+1}'
+    path=previous/f'{stem}-receipt.json'
+    if not path.is_file():return
+    row=json.loads(path.read_bytes())
+    if (not row.get('ok') or row.get('plan_hash')!=variant.get('plan_hash')
+            or row.get('text')!=variant['text'] or not row.get('lao_job') or not row.get('prompt_hash')
+            or row.get('prompt_source')!='yatra_full_art' or Path(row['portrait'])!=portrait):return
+    old_review=previous/f'{stem}-final.png.story-review.json'
+    if old_review.exists() and json.loads(old_review.read_bytes()).get('eligible') is False:return
+    folder=root/'thumbnail'
+    folder.mkdir(exist_ok=True)
+    base=previous/f'{stem}-base.png'
+    if not base.exists() or hashlib.sha256(base.read_bytes()).hexdigest()!=row['base_hash']:return
+    files=[previous/(stem+suffix) for suffix in ('-base.png','-final.png','-retouched.png','-variety.json')]
+    if any(not f.is_file() or f.is_symlink() for f in files):return
+    for file in files:shutil.copyfile(file,folder/file.name)
+    sheet=previous/'reference-sheet.jpg'
+    if not (folder/sheet.name).exists():shutil.copyfile(sheet,folder/sheet.name)
+    row.update(path=str(folder/files[1].name),base=str(folder/files[0].name),reused_job=row['lao_job'])
+    row['retouch']['path']=str(folder/files[2].name)
+    row['identity_lock']['reference_sheet']=str(folder/sheet.name)
+    (folder/path.name).write_text(json.dumps(row,ensure_ascii=False),encoding='utf8')
+    return row
+
+
+def make_thumbnail_experiment(package_path: Path, *, previous=None, progress=None, history_root=None, tool: Any, artifact_roots: Iterable[Path],
                               poll_seconds: float = 30, max_wait_seconds: float = 1800,
                               sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Generate, score and retain four variants; promote only the winner to final.png."""
@@ -902,7 +930,7 @@ def make_thumbnail_experiment(package_path: Path, *, progress=None, history_root
         approved = valid_editorial_approval(root)
         if approved:
             return approved
-        result = make_thumbnail(package_path, tool=tool, artifact_roots=artifact_roots,
+        result = retained_art(previous,root,index,variant,portrait) or make_thumbnail(package_path, tool=tool, artifact_roots=artifact_roots,
                                 variant_index=index, poll_seconds=poll_seconds,
                                 max_wait_seconds=max_wait_seconds, sleep=sleep,
                                 layout=layouts[index], portrait=portrait)
@@ -921,9 +949,15 @@ def make_thumbnail_experiment(package_path: Path, *, progress=None, history_root
     # not establish story execution or preserved natural anatomy.
     reference = root / 'thumbnail' / 'reference-sheet.jpg'
     if progress:progress("Checking story, text, identity, grip and facial retouch")
-    reviews = review_thumbnail_candidates(results, reference=reference,
-        title=pkg['recommended_title'],
-        visual=' '.join(str(v.get('left_usp') or '') for v in variants))
+    if strict:
+        reviews={}
+        for row,v in zip(results,variants):
+            reviews.update(review_thumbnail_candidates([row], reference=reference,
+                title=pkg['recommended_title'], visual=v['left_usp']))
+    else:
+        reviews = review_thumbnail_candidates(results, reference=reference,
+            title=pkg['recommended_title'],
+            visual=' '.join(str(v.get('left_usp') or '') for v in variants))
     for row in results:
         row['visual_review'] = reviews.get(str(row.get('path') or ''),
             {'status': 'unavailable', 'eligible': False})
