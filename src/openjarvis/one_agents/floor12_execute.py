@@ -119,6 +119,34 @@ def voice(root,out,master):
     return verify(rows,out,master)['segments']
 
 
+def saved_research(out,version):
+    """Recover recent same-master research after a failed pixel review."""
+    current=load(out/'progress.json')
+    for folder in sorted(out.parent.glob('*/research.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:5]:
+        try:
+            prev=load(folder.parent/'progress.json')
+            if (prev.get('status')!='Partial' or not current.get('source')
+                    or prev.get('video')!=current['video'] or prev.get('source')!=current['source']
+                    or prev.get('steps',{}).get(ART,{}).get('status')!='Blocked'):
+                continue
+            ev=load(folder)
+            if ev.get('version')!=version or not 0<=time.time()-ev['time']<21600 or len(ev['refs'])!=3:
+                continue
+            files=[]
+            for ref in ev['refs']:
+                src=folder.parent/ref['file']
+                if (not re.fullmatch(r'[A-Za-z0-9_-]{11}[.]jpg',ref['file']) or
+                        src.resolve().parent!=folder.parent or sha(src)!=ref['sha256']):
+                    break
+                files.append(src)
+            if len(files)==3:
+                for src in files:
+                    shutil.copyfile(src,out/src.name)
+                return ev
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            continue
+
+
 def artwork(root,out,pkg,kind):
     from . import yatra_art_plan as art, sonia_thumbnail_review as vision
     if kind==HAND:
@@ -137,7 +165,7 @@ def artwork(root,out,pkg,kind):
             raise ValueError('Hand review requires inspection')
         return 'Winner checked · '+check['model']
     if not (out/'research.json').exists():
-        ev=art.research.collect(pkg,out)
+        ev=saved_research(out,art.research.VERSION) or art.research.collect(pkg,out)
         save(out/'research.json',ev)
     ev=load(out/'research.json')
     if not ev['refs']:raise ValueError('No peer thumbnails')
@@ -342,7 +370,7 @@ def run(req):
                 if isinstance(exc,LocalDeferred):
                     entry.update(status='Pending',detail='Blender active · retry after render')
                 else:
-                    reason=str(exc) if str(exc) in ('Timing mismatch','No corrected master','Hand review requires inspection') else 'inspect receipt'
+                    reason=str(exc) if str(exc).startswith('incomplete visual analysis for reference ') or str(exc) in ('Timing mismatch','No corrected master','Hand review requires inspection') else 'inspect receipt'
                     entry.update(status='Blocked',detail=type(exc).__name__+' · '+reason)
             finally:
                 report_stage(owner,jid)
