@@ -302,15 +302,20 @@ def run(req):
                 or package['brand']!='sonia_travel_vlogs' or delivery['privacy_status']!='private'
                 or sha(master)!=record['master_sha256']):
             raise ValueError('Private master verification failed')
+        if data.get('source',record['master_sha256'])!=record['master_sha256']:
+            raise ValueError('Master changed before recovery')
         data['source']=record['master_sha256']
+        data['repair_key']=root.name
         deadline=time.monotonic()+1200
         for i,name in sorted(enumerate(owners),key=lambda pair: pair[1] in (ART,HOOK,HAND,art)):
             if name not in names:continue
             entry=data['steps'][name]
+            if entry['status']!='Queued':continue
             owner=owners[name].lower()
             jid=owner+'-repair-'+rid+'-'+str(i)
             entry.update(status='Running',job=jid)
             save(state,data)
+            started_art=False
             try:
                 job=dict(id=jid,floor_id='12',agent_id=owner,mode='execute',
                          task=json.dumps(dict(brand=package['brand'],stage='selected_repair',criterion=name,asset_folder=root.name)))
@@ -324,6 +329,7 @@ def run(req):
                 if name in (ART,HOOK,HAND,art):
                     wait_gpu(stage,deadline)
                 if name==art:
+                    started_art=True
                     detail=regenerate(root,out,data,stage)
                 elif name==B:
                     info=rebuild(root,out)
@@ -367,7 +373,8 @@ def run(req):
             except Exception as exc:
                 (out/f'error-{i}.txt').write_text(type(exc).__name__+' '+str(exc)[:500],encoding='utf8')
                 from .render_priority import LocalDeferred
-                if isinstance(exc,LocalDeferred):
+                if isinstance(exc,LocalDeferred) and (name in (ART,HOOK,HAND) or (name==art and not started_art)):
+                    entry['retry']='gpu'
                     entry.update(status='Pending',detail='Blender active · retry after render')
                 else:
                     reason=str(exc) if str(exc).startswith('incomplete visual analysis for reference ') or str(exc) in ('Timing mismatch','No corrected master','Hand review requires inspection') else 'inspect receipt'
