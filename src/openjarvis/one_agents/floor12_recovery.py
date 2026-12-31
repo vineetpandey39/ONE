@@ -57,14 +57,18 @@ def link_art(data, art, folder):
 
 def reconcile(pointer, due):
     from . import render_priority, sonia_captions as cap
-    rid = f.load(pointer)['id']
+    receipt = f.load(pointer)
+    if not receipt.get('steps') or not receipt.get('video'):
+        return
+    rid = receipt['id']
     if not re.fullmatch('[0-9a-f]{24}', rid):
         return
     folder = pointer.parent/rid
     path = folder/'progress.json'
+    if not path.is_file():return
     data = f.load(path)
     key = data.get('repair_key')
-    if (not key or Path(key).name != key or key in ('.','..') or not re.fullmatch(r'[\w-]{11}',data['video']) or data['id'] != rid or data['status'] != 'Partial'
+    if (receipt['video']!=data['video'] or receipt['names']!=data['names'] or not key or Path(key).name != key or key in ('.','..') or not re.fullmatch(r'[\w-]{11}',data['video']) or data['id'] != rid or data['status'] != 'Partial'
             or hashlib.sha256(('execute:YATRA:'+key).encode()).hexdigest() != pointer.parent.name
             or not 0 <= time.time()-data['time'] <= 7*86400):
         return
