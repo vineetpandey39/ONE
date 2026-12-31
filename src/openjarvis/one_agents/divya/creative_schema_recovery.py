@@ -44,7 +44,11 @@ def project(root, payload, *, get_job=None):
             or fingerprint(_marked_json(raw['raw_response'],'BEGIN_SHLOKA_DAILY_CREATIVE_JSON','END_SHLOKA_DAILY_CREATIVE_JSON'))!=fingerprint(record['response'])):
         raise Blocked('Actual creative provider or approved lyric lineage changed')
     value=copy.deepcopy(record['response']);bible=value.get('visual_consistency_bible')
-    if not isinstance(bible,dict) or not bible or not all(isinstance(k,str) and k.strip() and isinstance(v,str) and v.strip() for k,v in bible.items()):
+    def textual(v):
+        # Text, or a non-empty list of text (e.g. camera_language); both survive json.dumps unchanged.
+        return (isinstance(v,str) and bool(v.strip())) or (
+            isinstance(v,list) and bool(v) and all(isinstance(x,str) and x.strip() for x in v))
+    if not isinstance(bible,dict) or not bible or not all(isinstance(k,str) and k.strip() and textual(v) for k,v in bible.items()):
         raise Blocked('Only a labeled textual bible object may be losslessly adapted')
     value['visual_consistency_bible']=json.dumps(bible,ensure_ascii=False,indent=2)
     assert json.loads(value['visual_consistency_bible'])==bible
