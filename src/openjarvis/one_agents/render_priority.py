@@ -14,6 +14,11 @@ def rendering(name, argv):
     args = [str(a).lower().replace("\\", "/") for a in argv[1:]]
     name = name.lower()
     if name in ("blender", "blender.exe"):
+        if any(a in ("-b", "--background") for a in args) and any(
+            "/apricot_turquoise_production/" in a or "/floor_13_claude_studio/scene_jobs/" in a
+            for a in args
+        ):
+            return True
         if any(a in ("-f", "-a", "--render-frame", "--render-anim") for a in args):
             return True
         return any(a in ("-b", "--background") for a in args) and any(
@@ -22,6 +27,8 @@ def rendering(name, argv):
         return False
     for arg in args:
         leaf = arg.rsplit("/", 1)[-1]
+        if leaf == "verify_batch13.py" and "/floor_13_claude_studio/scene_jobs/" in arg:
+            return True
         if leaf in ("render_guarded.py", "remaining28.py", "render_frames.py"):
             return True
         if leaf == "launch.py" and "launch" in args and "/apricot_turquoise_production/" in arg:
@@ -57,7 +64,19 @@ def detect():
         if name not in ("blender.exe", "python.exe", "pythonw.exe", "py.exe"):
             continue
         try:
-            if rendering(name, p.cmdline()):
+            argv = p.cmdline()
+            if name == 'blender.exe' and any(x in ('-b', '--background') for x in argv):
+                # Relative scripts inherit the studio work directory.
+                if any('/apricot_turquoise_production/' in x.lower().replace(chr(92), '/') for x in argv):
+                    return True
+                if rendering(name, argv):
+                    return True
+                try:
+                    if '/apricot_turquoise_production/' in p.cwd().lower().replace(chr(92), '/') + '/':
+                        return True
+                except (psutil.AccessDenied, OSError):
+                    pass
+            elif rendering(name, argv):
                 return True
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             continue
@@ -116,16 +135,19 @@ def unload_resident():
 def monitor(state):
     """Governor background observer. Eligibility itself is checked synchronously at each call."""
     import json
+    next_check = 0.0
     previous = None
     while True:
         try:
             active = paused()
-            if active != previous:
+            if active and (active != previous or time.monotonic() >= next_check):
+                next_check = time.monotonic() + 30
                 if active:
                     try:
                         unload_resident()
                     except (OSError, ValueError) as error:
                         print("Render priority: Ollama eviction unavailable", type(error).__name__, flush=True)
+            if active != previous:
                 dest = state/'render-priority.json'
                 temp = dest.with_suffix('.tmp')
                 temp.write_text(json.dumps(dict(pid=os.getpid(), paused=active, changed=time.time())), encoding='utf8')
