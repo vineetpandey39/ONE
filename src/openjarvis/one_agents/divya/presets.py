@@ -9,6 +9,7 @@ PRESETS = {
  'GANESH_FESTIVAL': {'deity':'Ganesh','color':'#FF8C57','accent':'#FFE79B','motif':'soft-particles','bpm':112,'fog':0.06,'petals':True,'lightning':False},
  'RAM_AYODHYA': {'deity':'Ram','color':'#FFCC7A','accent':'#B5D8FF','motif':'contour','bpm':80,'fog':0.10,'petals':True,'lightning':False},
  'SARASWATI_SERENE': {'deity':'Saraswati','color':'#E3EDFF','accent':'#F3DDA9','motif':'soft-particles','bpm':60,'fog':0.12,'petals':True,'lightning':False},
+ 'VISHNU_NARAYAN': {'deity':'Vishnu','color':'#5BA8F0','accent':'#FFD97A','motif':'soft-particles','bpm':88,'fog':0.12,'petals':True,'lightning':False},
 }
 VOCAL_STYLES = {
  'powerful_male': {'direction':'resonant male devotional singing, precise Hindi and Sanskrit diction, mridangam and damru', 'tts_voice_id':'xXkBR6e4rJbGFb4Y0JLx'},
