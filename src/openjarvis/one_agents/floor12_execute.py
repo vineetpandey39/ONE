@@ -267,6 +267,7 @@ def regenerate(root,out,data,update):
         if prior.parent==out:continue
         last=load(prior)
         if last.get('names')!=['Regenerate thumbnail']:continue
+        if last.get('error')=='CalledProcessError' and not (prior.parent/'thumbnail').exists():continue
         err=prior.parent/'error-0.txt'
         saved_only=bool(last.get('video')==data['video'] and last.get('source')==data['source']
                         and err.is_file() and err.read_text(encoding='utf8').startswith('LocalDeferred ')
