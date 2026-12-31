@@ -827,7 +827,7 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         # Skip only parked Shorts. Other lanes remain claimable during a render.
         from . import vista_gpu
         if vista_gpu.waiting(db):
-            planexium_available += " AND NOT (jobs.agent_id IN ('vista','lyra','ares') AND coalesce(jobs.error,'')='vista_gpu_wait')"
+            planexium_available += " AND NOT (jobs.agent_id IN ('vista','lyra','ares','helios') AND coalesce(jobs.error,'')='vista_gpu_wait')"
         row = (db.execute(
                    "SELECT * FROM jobs WHERE status IN ('queued','reserved') AND id = ? AND "
                    + planexium_available, (job_id,)).fetchone()
@@ -10485,6 +10485,9 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                             tags=["sonia-travel-vlogs", "vista" if is_vista_short else "yatra", "sanjeevani", "commissioned"])
         except Exception as exc:
             stages.clear_stage(head_id)
+            from .render_priority import LocalDeferred
+            if is_vista_short and isinstance(exc, LocalDeferred):
+                raise
             reason = f"{type(exc).__name__}: {exc}"[:500]
             return {"agent": head_name, "mode": "blocked", "_blocked": True,
                     "content": f"Sonia Travel Vlogs stopped: {reason}.",
@@ -13629,6 +13632,10 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     if not _job_is_active(str(job.get("id") or "")):
         return
     if "error" in outcome:
+        if job.get("agent_id") == "helios":
+            from . import vista_gpu
+            if vista_gpu.park_research(_connect, job, outcome["error"], _now()):
+                return
         if job.get("agent_id") in ("ares", "lyra"):
             from . import vista_gpu
             if vista_gpu.park_art(_connect, job, outcome["error"], _now()):

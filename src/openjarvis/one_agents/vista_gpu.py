@@ -6,10 +6,23 @@ from . import render_priority
 
 
 def waiting(db):
-    if not db.execute("SELECT 1 FROM jobs WHERE agent_id IN ('vista','ares','lyra') AND status IN ('queued','reserved') "
+    if not db.execute("SELECT 1 FROM jobs WHERE agent_id IN ('vista','ares','lyra','helios') AND status IN ('queued','reserved') "
                       "AND error='vista_gpu_wait' LIMIT 1").fetchone():
         return False
     return render_priority.paused()
+
+
+def park_research(connect, job, error, now):
+    """Return only the original, still-owned HELIOS research slot to the queue."""
+    if not isinstance(error, render_priority.LocalDeferred):
+        return False
+    with connect() as db:
+        return db.execute(
+            "UPDATE jobs SET status='queued',error='vista_gpu_wait',updated_at=?,resume_count=resume_count+1 "
+            "WHERE id=? AND agent_id='helios' AND mode='execute' AND status='running' "
+            "AND external_kind='vista_research_checkpoint' AND external_job=? AND resume_count=?",
+            (now, job["id"], "vista-research:" + job["id"], job["resume_count"]),
+        ).rowcount == 1
 
 
 def park(connect, job, error, now, *, recover_failed=False):
