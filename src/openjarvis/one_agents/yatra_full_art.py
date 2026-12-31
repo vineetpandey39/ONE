@@ -90,6 +90,31 @@ Keep letters within 55% width from that side, 5% safe inset on all edges. Leave 
 Check exact spelling, punctuation, no other words even on clothes, and readability at 160x90.""", words
 
 
+def scale_review(target, words, side, result):
+    """Require two independent scale measurements and an exact blind transcript."""
+    from tempfile import TemporaryDirectory
+    from PIL import Image
+    qc = result['qc']
+    if not qc.get('ocr_tokens') or qc['ok'] or qc.get('spelling_exact') or qc.get('inside_text_zone') or not qc.get('readable'):
+        return result
+    with TemporaryDirectory() as folder, Image.open(target) as image:
+        checks = []
+        for width in (480, 800):
+            probe = Path(folder)/'probe.png'
+            image.resize((width, width*9//16)).save(probe)
+            layout = check.read_layout(probe)
+            row = check.verify_rendered(target, words, side=side, reader=lambda _:layout)['qc']
+            if not row['ok']:
+                return result
+            checks.append(row)
+    readback = transcribe(target)
+    if ' '.join(' '.join(readback['lines']).upper().split()) != ' '.join(words.upper().split()):
+        return result
+    result['qc'] = dict(checks[-1], native_ocr=qc, scaled_ocr=checks, blind_readback=readback,
+                        typography='chatgpt_integrated')
+    return result
+
+
 def finish(source, target, words, side):
     check.normalize_canvas(Path(source), target)
     result = check.verify_rendered(target, words, side=side)
@@ -107,7 +132,7 @@ def finish(source, target, words, side):
                 qc["ok"] = qc["spelling_exact"] = True
         except (StopIteration, OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
             qc["readback_error"] = str(exc)[:180]
-    return result
+    return scale_review(target, words, side, result)
 
 
 def transcribe(path):

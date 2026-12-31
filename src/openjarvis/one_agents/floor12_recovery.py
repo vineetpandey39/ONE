@@ -13,7 +13,7 @@ VISUAL = (f.ART, f.HOOK, f.HAND)
 STORE = f.HOME / "floor12-reviews"
 
 
-def pending(data, folder, now, paused, due):
+def pending(data, folder, now, paused):
     age = now - data['time']
     if data['status'] != 'Partial' or age < 0 or age > 7*86400:
         return []
@@ -21,10 +21,8 @@ def pending(data, folder, now, paused, due):
     for name, step in data['steps'].items():
         if step['status'] != 'Pending':
             continue
-        if name == f.SUB and data['video'] in due:
-            result.append(name)
         if (name in (*VISUAL, CREATE) and step.get('retry') == 'gpu'
-                and step.get('attempts', 0) < 3 and age < 86400 and not paused
+                and step.get('unclaimed') is True and step.get('attempts', 0) < 3 and age < 86400 and not paused
                 and (name != CREATE or not (folder / 'thumbnail').exists())):
             result.append(name)
     return result
@@ -55,7 +53,7 @@ def link_art(data, art, folder):
                         detail=descriptions[name]+' · review '+art['id'][-8:])
 
 
-def reconcile(pointer, due):
+def reconcile(pointer):
     from . import render_priority, sonia_captions as cap
     receipt = f.load(pointer)
     if not receipt.get('steps') or not receipt.get('video'):
@@ -80,6 +78,7 @@ def reconcile(pointer, due):
             or record['master_sha256']!=data.get('source')):
         return
     other = pointer.with_name('art.json' if pointer.name=='state.json' else 'state.json')
+    art_busy = False
     oid = None
     if other.exists():
         oid = f.load(other)['id']
@@ -87,8 +86,10 @@ def reconcile(pointer, due):
             return
         sibling = f.load(pointer.parent/oid/'progress.json')
         if sibling['status'] in ('Running', 'Queued'):
-            return
-        if other.name == 'art.json' and any(data['steps'].get(k,{}).get('status')=='Pending' for k in VISUAL):
+            if other.name != 'art.json':
+                return
+            art_busy = True
+        if not art_busy and other.name == 'art.json' and any(data['steps'].get(k,{}).get('status')=='Pending' for k in VISUAL):
             link_art(data,sibling,pointer.parent/oid)
     step = data['steps'].get(f.SUB,{})
     if step.get('status') == 'Pending':
@@ -106,7 +107,7 @@ def reconcile(pointer, due):
                     step.update(status='Verified')
     if all(s['status']=='Verified' for s in data['steps'].values()):
         data['status']='Verified'
-    names = pending(data,folder,time.time(),render_priority.paused(),due)
+    names = pending(data,folder,time.time(),art_busy or render_priority.paused())
     if f.load(pointer)['id']!=rid or (other.exists() and f.load(other)['id']!=oid):
         return
     if names:
@@ -122,8 +123,6 @@ def reconcile(pointer, due):
 
 
 def sweep():
-    from . import sonia_captions
-    due = set(sonia_captions.due())
     for kind in ('art.json','state.json'):
         for pointer in STORE.glob('*/'+kind):
             if not re.fullmatch('[0-9a-f]{64}',pointer.parent.name):
@@ -132,7 +131,7 @@ def sweep():
                 continue
             try:
                 with FileLock(str(pointer.parent/'recovery.lock'),timeout=0):
-                    reconcile(pointer,due)
+                    reconcile(pointer)
             except Timeout:
                 continue
             except Exception as exc:

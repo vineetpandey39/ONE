@@ -315,11 +315,10 @@ def run(req):
             jid=owner+'-repair-'+rid+'-'+str(i)
             entry.update(status='Running',job=jid)
             save(state,data)
-            started_art=False
+            submitted=False
             try:
                 job=dict(id=jid,floor_id='12',agent_id=owner,mode='execute',
                          task=json.dumps(dict(brand=package['brand'],stage='selected_repair',criterion=name,asset_folder=root.name)))
-                if runtime._govern(job) is not None:raise PermissionError('Governance refused')
                 status='Verified'
                 def stage(message):
                     entry['detail']=message
@@ -328,8 +327,11 @@ def run(req):
                 report_stage(owner,jid,f"{root.name[:40]} · {name}")
                 if name in (ART,HOOK,HAND,art):
                     wait_gpu(stage,deadline)
+                # A GPU wait must not consume a one-time execution claim.
+                entry.pop('unclaimed',None)
+                submitted=True
+                if runtime._govern(job) is not None:raise PermissionError('Governance refused')
                 if name==art:
-                    started_art=True
                     detail=regenerate(root,out,data,stage)
                 elif name==B:
                     info=rebuild(root,out)
@@ -373,8 +375,8 @@ def run(req):
             except Exception as exc:
                 (out/f'error-{i}.txt').write_text(type(exc).__name__+' '+str(exc)[:500],encoding='utf8')
                 from .render_priority import LocalDeferred
-                if isinstance(exc,LocalDeferred) and (name in (ART,HOOK,HAND) or (name==art and not started_art)):
-                    entry['retry']='gpu'
+                if isinstance(exc,LocalDeferred) and not submitted and name in (ART,HOOK,HAND,art):
+                    entry.update(retry='gpu',unclaimed=True)
                     entry.update(status='Pending',detail='Blender active · retry after render')
                 else:
                     reason=str(exc) if str(exc).startswith('incomplete visual analysis for reference ') or str(exc) in ('Timing mismatch','No corrected master','Hand review requires inspection') else 'inspect receipt'

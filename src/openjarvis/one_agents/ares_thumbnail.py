@@ -866,7 +866,7 @@ def retained_art(previous,root,index,variant,portrait):
     path=previous/f'{stem}-receipt.json'
     if not path.is_file():return
     row=json.loads(path.read_bytes())
-    recheck=not row.get('ok') and row.get('retouch',{}).get('pixel_qc',{}).get('verified') and not row.get('qc',{}).get('ocr_tokens')
+    recheck=not row.get('ok') and row.get('retouch',{}).get('pixel_qc',{}).get('verified') and (not row.get('qc',{}).get('ocr_tokens') or (row.get('qc',{}).get('inside_text_zone') is False and not row.get('scale_rechecked')))
     if ((not row.get('ok') and not recheck) or row.get('plan_hash')!=variant.get('plan_hash')
             or row.get('text')!=variant['text'] or not row.get('lao_job') or not row.get('prompt_hash')
             or row.get('prompt_source')!='yatra_full_art' or Path(row['portrait'])!=portrait):return
@@ -887,7 +887,8 @@ def retained_art(previous,root,index,variant,portrait):
         side='left' if row['layout']=='right' else 'right'
         check=yatra_full_art.finish(folder/files[2].name,folder/files[1].name,row['rendered_text'],side)
         row.update(ok=check['qc']['ok'],qc=check['qc'])
-        if not row['ok']:return
+        row['scale_rechecked']=True
+        if not row['ok'] and not check['qc'].get('ocr_tokens'):return
     row['retouch']['path']=str(folder/files[2].name)
     row['identity_lock']['reference_sheet']=str(folder/sheet.name)
     (folder/path.name).write_text(json.dumps(row,ensure_ascii=False),encoding='utf8')
