@@ -26,6 +26,8 @@ LOCATION_PROOF = 'location_proof'
 CONTEXTUAL = 'contextual'
 _CAMERA_WORDS = {'aerial', 'drone', 'vertical', 'cinematic', 'wide', 'close', 'view', 'shot', 'footage'}
 _SUBJECT_ALIASES = {
+    'temples': ('temple', 'temples'), 'temple': ('temple', 'temples'),
+    'cliffs': ('cliff', 'cliffs'), 'cliff': ('cliff', 'cliffs'),
     'aircraft': ('aircraft', 'airplane', 'aeroplane', 'plane', 'airliner', 'jet'),
     'airplane': ('airplane', 'aircraft', 'aeroplane', 'plane', 'airliner', 'jet'),
     'airport': ('airport', 'terminal'), 'bus': ('bus', 'coach'),
