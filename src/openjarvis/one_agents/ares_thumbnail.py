@@ -859,14 +859,14 @@ def make_thumbnail(package_path: Path, *, tool: Any, artifact_roots: Iterable[Pa
     return receipt
 
 
-def retained_art(previous,root,index,variant,portrait):
+def retained_art(previous,root,index,variant,portrait,*,saved_only=False):
     """Keep good ChatGPT jobs, then perform a new whole-batch pixel review."""
     if not previous:return
     stem=f'variant-{index+1}'
     path=previous/f'{stem}-receipt.json'
     if not path.is_file():return
     row=json.loads(path.read_bytes())
-    recheck=not row.get('ok') and row.get('retouch',{}).get('pixel_qc',{}).get('verified') and (not row.get('qc',{}).get('ocr_tokens') or (row.get('qc',{}).get('inside_text_zone') is False and not row.get('scale_rechecked')))
+    recheck=not row.get('ok') and row.get('retouch',{}).get('pixel_qc',{}).get('verified') and (saved_only or not row.get('qc',{}).get('ocr_tokens') or (row.get('qc',{}).get('inside_text_zone') is False and not row.get('scale_rechecked')))
     if ((not row.get('ok') and not recheck) or row.get('plan_hash')!=variant.get('plan_hash')
             or row.get('text')!=variant['text'] or not row.get('lao_job') or not row.get('prompt_hash')
             or row.get('prompt_source')!='yatra_full_art' or Path(row['portrait'])!=portrait):return
@@ -895,7 +895,7 @@ def retained_art(previous,root,index,variant,portrait):
     return row
 
 
-def make_thumbnail_experiment(package_path: Path, *, previous=None, progress=None, history_root=None, tool: Any, artifact_roots: Iterable[Path],
+def make_thumbnail_experiment(package_path: Path, *, saved_only=False, previous=None, progress=None, history_root=None, tool: Any, artifact_roots: Iterable[Path],
                               poll_seconds: float = 30, max_wait_seconds: float = 1800,
                               sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Generate, score and retain four variants; promote only the winner to final.png."""
@@ -938,7 +938,10 @@ def make_thumbnail_experiment(package_path: Path, *, previous=None, progress=Non
         approved = valid_editorial_approval(root)
         if approved:
             return approved
-        result = retained_art(previous,root,index,variant,portrait) or make_thumbnail(package_path, tool=tool, artifact_roots=artifact_roots,
+        result = retained_art(previous,root,index,variant,portrait,saved_only=saved_only)
+        if saved_only and not result:
+            raise ValueError('Incomplete saved artwork; no new image submission during QC')
+        result = result or make_thumbnail(package_path, tool=tool, artifact_roots=artifact_roots,
                                 variant_index=index, poll_seconds=poll_seconds,
                                 max_wait_seconds=max_wait_seconds, sleep=sleep,
                                 layout=layouts[index], portrait=portrait)

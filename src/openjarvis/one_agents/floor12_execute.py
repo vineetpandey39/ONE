@@ -216,7 +216,7 @@ def captions(root,out,delivery,kind):
     return ('Pending' if pending or not n else 'Verified',f"{n} serving · {pending} pending · "+str(state.get('error') or 'ECHO'))
 
 
-def retry_artwork(root,out,package,pkg):
+def retry_artwork(root,out,package,pkg,*,saved_only=False):
     """Reuse only a blocked sibling job with the same video, master and current research."""
     from . import yatra_art_plan as art
     current=load(out/'progress.json')
@@ -227,6 +227,8 @@ def retry_artwork(root,out,package,pkg):
         if run.get('names')!=['Regenerate thumbnail']:continue
         if (run.get('status') not in ('Partial','Blocked') or run.get('video')!=current['video']
                 or run.get('source')!=current['source'] or time.time()-run.get('time',0)>6*3600):return
+        if saved_only and not all((old/'thumbnail'/f'variant-{i}-receipt.json').is_file() for i in range(1,5)):
+            continue
         oldpkg=load(old/'seo'/package.name)
         variants=oldpkg['thumbnail'].get('variants',[])
         if not variants or not variants[0].get('plan_key'):return
@@ -258,11 +260,34 @@ def regenerate(root,out,data,update):
     for field in ('manual','approved','locked','manual_hook','variants','chatgpt_prompt_template'):
         thumb.pop(field,None)
     pkg.pop('thumbnail_receipt',None)
-    previous=retry_artwork(root,out,package,pkg)
+    from .render_priority import LocalDeferred
+    # A previous GPU interruption during local QC must not resubmit any art.
+    saved_only=False
+    for prior in sorted(out.parent.glob('*/progress.json'),key=lambda p:p.stat().st_mtime,reverse=True):
+        if prior.parent==out:continue
+        last=load(prior)
+        if last.get('names')!=['Regenerate thumbnail']:continue
+        err=prior.parent/'error-0.txt'
+        saved_only=bool(last.get('video')==data['video'] and last.get('source')==data['source']
+                        and err.is_file() and err.read_text(encoding='utf8').startswith('LocalDeferred ')
+                        and (prior.parent/'thumbnail/variant-4-base.png').is_file())
+        break
+    previous=retry_artwork(root,out,package,pkg,saved_only=saved_only)
+    if saved_only and not previous:raise ValueError('Missing complete prior batch for QC')
     save(package,pkg)
-    receipt=ares_thumbnail.make_thumbnail_experiment(package,tool=LaoOrchestratorTool(),
-        artifact_roots=runtime._YATRA_ROBOT_ARTIFACTS,progress=update,history_root=root.parent,previous=previous,
-        poll_seconds=12,max_wait_seconds=1350)
+    deadline=time.monotonic()+2400
+    def progress(message):
+        update('Saved artwork QC '+message[16:] if saved_only and message.startswith('ChatGPT artwork ') else message)
+    while True:
+        try:
+            receipt=ares_thumbnail.make_thumbnail_experiment(package,tool=LaoOrchestratorTool(),
+                artifact_roots=runtime._YATRA_ROBOT_ARTIFACTS,progress=progress,history_root=root.parent,previous=previous,
+                poll_seconds=12,max_wait_seconds=1350,saved_only=saved_only)
+            break
+        except LocalDeferred:
+            if not saved_only or time.monotonic()>=deadline:raise
+            time.sleep(3)
+            wait_gpu(update,deadline)
     if not receipt.get('ok'):
         raise ValueError(receipt.get('error','No approved artwork'))
     final=sonia_art_gate.require(package)
