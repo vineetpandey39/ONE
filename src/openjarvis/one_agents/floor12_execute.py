@@ -39,6 +39,42 @@ def ff(*args):
     subprocess.run(['ffmpeg','-nostdin','-v','error',*map(str,args)],check=True,timeout=480)
 
 
+def report_stage(owner,jid,detail=None):
+    # Repair workers are separate processes. Never replace or clear a different job.
+    try:
+        from filelock import FileLock
+        from . import stages
+        with FileLock(str(stages._lock_path()),timeout=2):
+            current=stages.get_stages().get(owner,{})
+            if current and current.get('repair_id')!=jid:
+                return
+            if detail:
+                stages._set_stage_locked(owner,stages.EXECUTING,detail,repair_id=jid)
+            elif current:
+                stages._set_stage_locked(owner,stages.IDLE)
+    except Exception:
+        pass  # Stage telemetry is best effort. The signed-in dashboard still has progress.json.
+
+
+def wait_gpu(update,deadline):
+    from . import render_priority
+    notified=False
+    while render_priority.paused():
+        if time.monotonic()>=deadline:
+            raise render_priority.LocalDeferred(render_priority.REASON)
+        if not notified:
+            update('Waiting for Blender · retrying automatically')
+            notified=True
+        time.sleep(5)
+    if notified:
+        update('GPU available · resuming')
+
+
+def timing_ok(video,audio):
+    from decimal import Decimal
+    return abs(Decimal(str(video))-Decimal(str(audio)))<=Decimal('0.100')
+
+
 def rebuild(root,out):
     import one_audio
     import subscribe_overlay
@@ -61,7 +97,7 @@ def rebuild(root,out):
             'stream=codec_type,duration,nb_frames','-of','json',str(p)]))['streams']
         return {r['codec_type']:r for r in rows}
     streams=probe(candidate)
-    if streams['video']!=probe(edit/'master.mp4')['video'] or abs(float(streams['video']['duration'])-float(streams['audio']['duration']))>.10:
+    if streams['video']!=probe(edit/'master.mp4')['video'] or not timing_ok(streams['video']['duration'],streams['audio']['duration']):
         raise ValueError('Timing mismatch')
     ff('-i',candidate,'-map','0:a','-f','null','-')
     return receipt
@@ -145,6 +181,10 @@ def captions(root,out,delivery,kind):
     state=load(p)
     n=sum(r.get('status')=='serving' for r in state['tracks'].values())
     pending=len(state['pending'])
+    if pending and state.get('error')=='OverflowError':
+        from datetime import datetime,timezone,timedelta
+        when=datetime.fromtimestamp(state['next'],timezone(timedelta(hours=5,minutes=30)))
+        return 'Pending',f"{n} serving · {pending} pending · quota retry from {when:%d %b %H:%M} IST"
     return ('Pending' if pending or not n else 'Verified',f"{n} serving · {pending} pending · "+str(state.get('error') or 'ECHO'))
 
 
@@ -235,7 +275,8 @@ def run(req):
                 or sha(master)!=record['master_sha256']):
             raise ValueError('Private master verification failed')
         data['source']=record['master_sha256']
-        for i,name in enumerate(owners):
+        deadline=time.monotonic()+1200
+        for i,name in sorted(enumerate(owners),key=lambda pair: pair[1] in (ART,HOOK,HAND,art)):
             if name not in names:continue
             entry=data['steps'][name]
             owner=owners[name].lower()
@@ -247,10 +288,14 @@ def run(req):
                          task=json.dumps(dict(brand=package['brand'],stage='selected_repair',criterion=name,asset_folder=root.name)))
                 if runtime._govern(job) is not None:raise PermissionError('Governance refused')
                 status='Verified'
+                def stage(message):
+                    entry['detail']=message
+                    save(state,data)
+                    report_stage(owner,jid,f"{root.name[:40]} · {name} · {message[:90]}")
+                report_stage(owner,jid,f"{root.name[:40]} · {name}")
+                if name in (ART,HOOK,HAND,art):
+                    wait_gpu(stage,deadline)
                 if name==art:
-                    def stage(message):
-                        entry['detail']=message
-                        save(state,data)
                     detail=regenerate(root,out,data,stage)
                 elif name==B:
                     info=rebuild(root,out)
@@ -279,13 +324,28 @@ def run(req):
                     target=(out/'review.mp4' if data.get('review') else master) if name==ENC else None
                     detail=str(voice(root,out,target))+' segments checked'
                 elif name in (ART,HOOK,HAND):
-                    detail=artwork(root,out,package,name)
+                    from .render_priority import LocalDeferred
+                    while True:
+                        try:
+                            detail=artwork(root,out,package,name)
+                            break
+                        except LocalDeferred:
+                            if time.monotonic()>=deadline:raise
+                            time.sleep(3)
+                            wait_gpu(stage,deadline)
                 else:
                     status,detail=captions(root,out,delivery,name)
                 entry.update(status=status,detail=detail)
             except Exception as exc:
                 (out/f'error-{i}.txt').write_text(type(exc).__name__+' '+str(exc)[:500],encoding='utf8')
-                entry.update(status='Blocked',detail=type(exc).__name__+' · inspect receipt')
+                from .render_priority import LocalDeferred
+                if isinstance(exc,LocalDeferred):
+                    entry.update(status='Pending',detail='Blender active · retry after render')
+                else:
+                    reason=str(exc) if str(exc) in ('Timing mismatch','No corrected master','Hand review requires inspection') else 'inspect receipt'
+                    entry.update(status='Blocked',detail=type(exc).__name__+' · '+reason)
+            finally:
+                report_stage(owner,jid)
             save(state,data)
             runtime.floors_bridge.audit(agent_id=owner,floor_id='12',job_id=jid,correlation_id=rid,
                 action='execute',approval_level='A0',status='completed' if entry['status']=='Verified' else 'blocked')
