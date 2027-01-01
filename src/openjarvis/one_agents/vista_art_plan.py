@@ -121,7 +121,10 @@ def check(attempt):
                  and not re.search(r"\b(?:no|without|not|never)\b.{0,12}\b(?:grip|hold|grasp)",gesture,re.I))
     row=dict(ok=True,path=attempt["path"],text=b["headline"],story_visual=b["background"],
              require_grip=contact,vertical=True,source="chatgpt")
+    acting = {k: b[k] for k in ("expression", "gesture", "posture")} if b.get("acting") else {}
     def inspect(payload, images, **kwargs):
+        if acting and not kwargs.get("detail_only"):
+            payload = dict(payload, vista_acting=acting)
         payload={**payload,"vertical_review":(
             "This is a vertical 9:16 Short. Count the visible foreground hands separately. "
             "An image border, a text box or a gesture toward a photo is not a physical contact surface. "
@@ -130,8 +133,12 @@ def check(attempt):
             "the visible face and shoulder. Mark uncertain when the evidence is missing.")}
         return vision.ask(payload, images, **kwargs)
     evidence=vision.review_candidates([row],reference=Path(attempt["portrait"]),
-                                       title=attempt["story_title"],visual=b["background"]+" (vertical hand check v2)",request=inspect)
+                                       title=attempt["story_title"],visual=b["background"]+" (vertical hand check v2)" + (json.dumps(acting, sort_keys=True) if acting else ""),request=inspect)
     report=evidence.get(str(row["path"]),{})
+    if acting:
+        from .vista_acting import passes
+        if not passes(report.get("observations") or {}):
+            raise ValueError("VISTA scene expression, gesture or placement mismatch; keep art for review")
     hand=report.get("observations",{}).get("hand_review") or {}
     # A 2-D composited label cannot prove physical contact. Preserve the raw
     # model answer for audit. Never relax digits, identity or proportion checks.

@@ -137,6 +137,14 @@ def ask(payload,images,*,detail_only=False):
                          identity_issue=flag,boxed_panel=flag,story_score={"type":"integer"},
                          observed_story=string,visible_text=string,choice_options={"type":"array","items":string},
                          generic_map_prop=flag,reason=string,hand_review=hands))
+        if payload.get("vista_acting"):
+            for key in ("expression_matches", "gesture_matches", "placement_matches", "double_palm_reveal", "acting_evidence"):
+                item["properties"][key] = string if key == "acting_evidence" else flag
+                item["required"].append(key)
+            body["messages"][0]["content"] += (
+                " Describe the final image's eyes, mouth, hand action and frame side in acting_evidence. "
+                "Compare those pixels with vista_acting. Mark uncertain matches false. "
+                "double_palm_reveal means both palms presenting the scene, even when mirrored.")
         body["format"]=schema({"candidates":{"type":"array","items":item,"minItems":1,"maxItems":1}})
     from openjarvis.one_agents import render_priority
     render_priority.require_available()
