@@ -7,6 +7,23 @@ from .short_audio_edit import inverse,spans,forward
 from .short_opening import opening,norm,VERSION
 
 
+CADENCE_WAIVABLE={'slow_first_line_completion','slow_two_line_completion','long_early_vocal_gap','low_early_vocal_coverage'}
+
+def owner_cadence_waiver(root,edit,mp,audio,source):
+    """Reason codes the owner waived for exactly this derivative; empty unless a bound owner exception names it."""
+    path=Path(root)/'reviews/today-short-cadence-owner-exception.json'
+    if not path.is_file():return set()
+    owner=read(path);mission=read(Path(root)/'mission.json')
+    if not (owner.get('approved') is True and owner.get('reviewer')=='Owner' and owner.get('authorization_reference')
+            and owner.get('mission_id')==mission['mission_id'] and owner.get('audio_sha256')==digest(source)
+            and owner.get('global_v3_unchanged') is True):return set()
+    for row in owner.get('derivatives',[]):
+        if (row.get('name')==mp.parent.name and row.get('edit_map_sha256')==digest(mp)
+                and row.get('output_sha256')==digest(audio) and abs(float(row.get('tempo',0))-float(edit['tempo']))<1e-9):
+            return set(row.get('waived_reason_codes',[]))&CADENCE_WAIVABLE
+    return set()
+
+
 def verify(root,cut):
     root=Path(root);mp=artifact(root,cut['audio_edit_map']);edit=read(mp);audio=mp.parent/'audio.wav'
     rawpath=root/'audio/local-transcript.json';source=selected_music(root)
@@ -62,13 +79,16 @@ def verify(root,cut):
         occurrences.append({'character_similarity':SequenceMatcher(None,norm(line['text']),norm(text)).ratio()})
     ev={'words':derived,'occurrences':occurrences,'audio_sha256':digest(audio),'transcript_sha256':digest(rawpath),'timing_precision':'Piecewise measured original ASR clock plus pitch-preserving tempo; source-bound manual first-name orthography mapping; not independent new ASR/phonetic verification'}
     local={'start':0.,'end':edit['output_duration']};decision=opening(local,transformed,ev)
-    if not decision['eligible']:raise Blocked('Edited Short still fails unchanged opening policy: '+str(decision['reasons']))
+    waived=owner_cadence_waiver(root,edit,mp,audio,source)
+    if not decision['eligible'] and not set(decision['reasons'])<=waived:raise Blocked('Edited Short still fails unchanged opening policy: '+str(decision['reasons']))
     transport=read(root/'qa/short-tempo-transport-measurements.json');records=[x for x in transport['records'] if x['output_sha256']==digest(audio) and x['edit_map_sha256']==digest(mp)]
     if len(records)!=1:raise Blocked('Actual post-tempo transport evidence missing')
     marks=records[0]['measurements']
-    for cue_index,limit in ((0,4.5),(1,8.5)):
+    for cue_index,limit,code in ((0,4.5,'slow_first_line_completion'),(1,8.5,'slow_two_line_completion')):
         measured=min(marks,key=lambda x:abs(x['nominal_output_time']-transformed[cue_index]['end']))
-        if abs(measured['nominal_output_time']-transformed[cue_index]['end'])>.001 or measured['estimated_output_time']+measured['conservative_local_window_uncertainty_seconds']>limit:
+        if abs(measured['nominal_output_time']-transformed[cue_index]['end'])>.001:
+            raise Blocked('Actual transformed phrase payoff exceeds opening limit')
+        if measured['estimated_output_time']+measured['conservative_local_window_uncertainty_seconds']>limit and code not in waived:
             raise Blocked('Actual transformed phrase payoff exceeds opening limit')
     return {'audio_path':audio,'edit':edit,'opening':decision,'technical_caption_mappings':mapped,'transport_evidence_sha256':digest(root/'qa/short-tempo-transport-measurements.json'),'caption_mapping_sha256':digest(mappingpath),'source_cues':lines,'allow_final_resolution':final_resolution,'maximum_tail_seconds':(technical_recipe or {}).get('maximum_tail_seconds',1.)}
 
