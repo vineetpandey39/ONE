@@ -120,6 +120,13 @@ def emit_once(identifier, kind, **data):
         universe._add([(identifier, kind, data)], events)
 
 
+def _seen(identifier, kind, platform=None):
+    """True when this mission already recorded that event (and stop)."""
+    with universe._locked():
+        return any(e['mission_id'] == identifier and e['type'].endswith('.' + kind.split('.')[-1])
+                   and e.get('platform') == platform for e in universe._read())
+
+
 def after_entry(identifier, row, path, seo):
     key = f"{row['video_id']}:facebook"
     universe.remember(PROFILE, row['video_id'], path, seo['title'], seo['description'], 'video')
@@ -415,6 +422,13 @@ def advance(root, *, launch=False, stages=None):
         write(state_path, state)
         emit_once(identifier, 'mission.created', source='divya', asset=identifier, title=mission['title'],
                   brand=PROFILE, floor='12', route=list(ROUTE), scenario='One Floor 12 release')
+        shown = False
+        if not _seen(identifier, 'mission.launched'):
+            # The ship docks and takes its cargo while the owner can see it, exactly like every other gate post.
+            shown = universe._screen()
+            if shown:
+                emit_once(identifier, 'mission.launch_scheduled', eta=int(universe.DOCK * 1000), docking=True, floor='12')
+                time.sleep(universe.DOCK)
         emit_once(identifier, 'mission.launched')
         index = state['index']
         if index == len(ROUTE):
@@ -423,7 +437,10 @@ def advance(root, *, launch=False, stages=None):
             write(state_path, state)
             return state
         platform = ROUTE[index]
-        emit_once(identifier, 'destination.departed', i=index, platform=platform, eta=1)
+        departed = not _seen(identifier, 'destination.departed', platform)
+        emit_once(identifier, 'destination.departed', i=index, platform=platform, eta=int(universe.TRANSIT * 1000) if shown else 1)
+        if departed and shown:  # it arrives before the upload starts, or it would jump to the planet
+            time.sleep(universe.TRANSIT)
         emit_once(identifier, 'destination.processing_started', i=index, platform=platform, eta=30000)
         try:
             require_no_stop(root)
@@ -433,7 +450,8 @@ def advance(root, *, launch=False, stages=None):
                     links = stages[platform](root, state, seo)
                 else:
                     links = youtube(root, state) if platform == 'youtube' else social(root, state, seo, platform)
-        except (Blocked, universe.SwitchedOff) as exc:
+        except (Blocked, universe.SwitchedOff, OSError, KeyError, ValueError) as exc:
+            # A missing gate file or receipt is a stop that needs review, never a ship that says "Processing" forever.
             state.update(state='blocked', why=universe.clean(exc))
             write(state_path, state)
             universe.write(identifier, 'destination.failed', i=index, platform=platform, code='NEEDS_REVIEW', outbox='NEEDS_YOU',
