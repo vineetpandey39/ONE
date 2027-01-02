@@ -2,6 +2,7 @@
 from contextlib import contextmanager, closing
 from collections import Counter
 from uuid import uuid4
+import time
 
 from . import resource_governor as gov, vista_resources as vr, render_priority
 
@@ -43,6 +44,19 @@ def budget(model, ctx):
     return 10240 + 1024 * max(0, extra - 1), 5120, 12
 
 
+def wait_for_slot(connect, seconds=150):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        with closing(connect()) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='one_resources'").fetchone():
+                return
+            rows = db.execute("SELECT pid,born FROM one_resources WHERE state='step' "
+                              "AND job LIKE 'step:ollama:%'").fetchall()
+        if not any(gov.alive(pid, born) for pid, born in rows):
+            return
+        time.sleep(2)
+
+
 def managed():
     return vr.enabled() or bool(gov.current_job())
 
@@ -71,6 +85,10 @@ def request(body, connect=None):
     if connect is None:
         from .runtime import _connect as connect
     peak, vram, layers = budget(model, ctx)
+    # Shared workers lack VISTA's durable checkpoint retry. Let an already
+    # admitted inference finish without replaying a job or holding a DB lock.
+    if gov.current_job() and not vr.enabled():
+        wait_for_slot(connect)
     host = gov.sample()
     if 8192 < ctx <= 16384 and model in SMALL:
         vram, layers = 5120, 12
