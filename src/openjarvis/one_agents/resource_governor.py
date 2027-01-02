@@ -222,6 +222,10 @@ def select(db, candidates, host, *, worker=False):
 _dispatch = threading.local()
 
 
+def current_job():
+    return getattr(_dispatch, "job_id", "")
+
+
 def dispatching():
     return bool(getattr(_dispatch, "active", False))
 
@@ -292,7 +296,11 @@ class Pools:
             try:
                 # Prevent outbox JOB and other context variables leaking into
                 # the next floor on a reused thread.
-                Context().run(work.target)
+                _dispatch.job_id = work.job_id
+                try:
+                    Context().run(work.target)
+                finally:
+                    del _dispatch.job_id
             except BaseException as exc:
                 print(f"[resources] {work.job_id}: {type(exc).__name__}", flush=True)
             finally:

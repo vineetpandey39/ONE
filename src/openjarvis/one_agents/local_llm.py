@@ -59,8 +59,8 @@ def chat_json(model: str, system: str, payload: dict, *, temperature: float, num
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     from openjarvis.one_agents import vista_resources
-    if vista_resources.enabled():
-        from .adaptive_inference import request
+    from .adaptive_inference import managed, request
+    if managed():
         with request(body):
             return _request_json(body, timeout)
     vista_resources.admit(body)
@@ -85,8 +85,8 @@ def run(kind: str, system: str, payload: dict, *, temperature: float = 0.2, num_
         chat: Callable[..., dict] = chat_json, names: list[str] | None = None) -> dict:
     """Try each installed model for this kind of job until one returns parseable JSON."""
     from openjarvis.one_agents import render_priority
-    from openjarvis.one_agents import vista_resources
-    if not vista_resources.enabled() or chat is not chat_json:
+    from .adaptive_inference import managed
+    if not managed() or chat is not chat_json:
         render_priority.require_available()
     from .adaptive_inference import ModelCapacity
     models = ladder(kind, names)

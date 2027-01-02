@@ -1738,8 +1738,11 @@ def _local_research(prompt: str, max_tokens: int = 2200,
         from openjarvis.one_agents import render_priority
         from . import vista_resources
         reusable = _sanjeevani_research()
-        cpu = vista_resources.enabled() and reusable is not None
-        if not cpu:
+        from . import adaptive_inference, resource_governor
+        governed = bool(resource_governor.current_job() and reusable is not None
+                        and getattr(reusable, "ONE_REQUEST_LEASE", False))
+        cpu = vista_resources.enabled() and reusable is not None and not governed
+        if not cpu and not governed:
             render_priority.require_available()
         elif vista_resources.blender_busy() and preferred == "qwen3.5:9b":
             preferred = "ibm/granite4.1:3b"
@@ -1747,7 +1750,8 @@ def _local_research(prompt: str, max_tokens: int = 2200,
             result = reusable.ollama_synthesize(
                 prompt, evidence or {"eligible": [], "catalog_evidence": []},
                 base_url=base, preferred_model=preferred, max_tokens=max_tokens,
-                **({"vista_admission": vista_resources.admit} if cpu else {}),
+                **({"request_lease": adaptive_inference.request} if governed else
+                   {"vista_admission": vista_resources.admit} if cpu else {}),
             )
             return str(result["text"]), ""
         # Compatibility fallback only when the canonical Sanjeevani library is
