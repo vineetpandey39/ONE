@@ -6,7 +6,7 @@ from pathlib import Path
 from . import footage_geography, helios_repair_coordination
 
 
-def resume_watchdog_job(job_id: str, spec_sha256: str):
+def resume_watchdog_job(job_id: str, spec_sha256: str, *, approved_day: str = ""):
     """Reserve an exact-task successor for a timed-out, partially acquired Short."""
     from . import runtime
 
@@ -18,7 +18,11 @@ def resume_watchdog_job(job_id: str, spec_sha256: str):
         raise ValueError("Expected a timed-out VISTA checkpoint")
     ist = timezone(timedelta(hours=5, minutes=30))
     now = datetime.now(ist)
-    if datetime.fromisoformat(previous["created_at"]).astimezone(ist).date() != now.date():
+    day = datetime.fromisoformat(previous["created_at"]).astimezone(ist).date()
+    if approved_day:
+        if day.isoformat() != approved_day or (now.date() - day).days not in (0, 1):
+            raise ValueError("VISTA approved recovery date does not match the current or previous IST day")
+    elif day != now.date():
         raise ValueError("VISTA watchdog recovery requires today's IST job")
     task = json.loads(previous["task"])
     if not runtime._job_fired_by_trigger(f"daily-vista-short-{task['slot']}", task["origin_job"]):
@@ -28,13 +32,16 @@ def resume_watchdog_job(job_id: str, spec_sha256: str):
         if any(row["status"] in {"queued", "reserved", "running"}
                for row in runtime.list_agent_jobs("vista", 100)):
             raise ValueError("VISTA already has an active job")
-        run = runner.partial_acquisition_run(task["production_spec"], now.strftime("%Y%m%d"))
+        run = runner.partial_acquisition_run(task["production_spec"], day.strftime("%Y%m%d"))
         if run is None or footage_geography.sha(run / "spec.json") != spec_sha256:
             raise ValueError("VISTA requires the checked partial acquisition checkpoint")
+        if approved_day:
+            task["rebuild_run_dir"] = str(run.resolve())
         revision = f"watchdog-partial:{spec_sha256}"
         with helios_repair_coordination.repair_dispatch(previous, revision):
             return runtime.enqueue_job(
-                "vista", previous["task"], mode="execute", tier=previous["tier"], reserved=True,
+                "vista", json.dumps(task) if approved_day else previous["task"],
+                mode="execute", tier=previous["tier"], reserved=not approved_day,
                 dedupe_key=f"vista-watchdog-resume:{job_id}:{spec_sha256}",
             )
 

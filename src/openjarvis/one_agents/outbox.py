@@ -511,10 +511,11 @@ def _creative_check(profile, form, files, urls=None, youtube=None):
 
 def put(key: str, profile: str, kind: str, title: str, caption: str, files: list, route: list[str], *, form: str, youtube: dict | None = None, job: str = "", urls: list[str] | None = None) -> dict:
     """Writes one post down, once. The same key again is the same post, whatever new files somebody brings."""
-    _creative_check(profile, form, files, urls, youtube)
     path = _path(key)
     if path.is_file():
+        # Idempotent lookup. _send rechecks the stored media before delivery.
         return load(key)
+    _creative_check(profile, form, files, urls, youtube)
     today = time.strftime("%Y-%m-%d")
     other = next((e for e in entries() if e["profile"] == profile and e["kind"] == kind and e["day"] == today and open_legs(e)), None)
     if other:
