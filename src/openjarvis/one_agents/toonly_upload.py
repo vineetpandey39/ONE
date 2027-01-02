@@ -5,6 +5,7 @@ UCPs1CJKlUK0-Sl3ADhSf0jw. The uploader refuses any other authenticated channel b
 Nothing here falls back to a browser or to another brand's credential.
 
     python toonly_upload.py check   <episode_dir>                     read-only: token, channel, gates, package
+    python toonly_upload.py private <episode_dir> --variant A          upload private only, on the owner's recorded word
     python toonly_upload.py publish <episode_dir> --variant A          upload private -> verify -> public
     python toonly_upload.py refresh <episode_dir> --video-id ID --variant A   metadata + thumbnail on a live video
 
@@ -172,6 +173,36 @@ def check(episode: Path, variant: str) -> dict:
                                                           "already_uploaded_as", "languages")}}
 
 
+def private(episode: Path, variant: str) -> dict:
+    """Private upload only, so YouTube's copyright check runs before release (Vineet, 2 Jan 2027). Never goes public."""
+    g = gates(episode, variant)
+    verify_colour(g["master"])
+    try:
+        d = json.loads((episode / "seo" / "private-upload.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise GateFailed("No private-upload word from the owner for this package") from None
+    files = [episode / "seo" / "youtube-seo-package.json", g["master"], g["thumbnail"]]
+    if (d.get("decision") != "private" or not str(d.get("words", "")).strip() or d.get("variant") != variant
+            or d.get("files") != {str(p.resolve()): _sha(p) for p in files}):
+        raise GateFailed("The private-upload word belongs to other files")
+    mod = uploader()
+    report = mod.run(upload_package(episode, g), video=g["master"], thumbnail=g["thumbnail"],
+                     synthetic="yes", execute=True)
+    video_id = report.get("video_id") or report.get("already_uploaded_as")
+    if not video_id:
+        raise RuntimeError("Uploader returned no video id")
+    access, _, _ = _auth(mod)
+    status = mod._own_video(access, video_id)["status"]
+    receipt = {"video_id": video_id, "url": f"https://youtu.be/{video_id}", "status": status,
+               "thumbnail": str(g["thumbnail"]), "master_sha256": g["master_sha256"], "owner_words": d["words"],
+               "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+               "uploader": {k: report.get(k) for k in ("thumbnail_set", "stage_b")}}
+    (episode / "seo" / "private-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+    if status.get("privacyStatus") != "private" or status.get("madeForKids") is not True:
+        raise RuntimeError(f"Private/Made-for-Kids verification failed: {status}")
+    return receipt
+
+
 def publish(episode: Path, variant: str) -> dict:
     g = gates(episode, variant)
     verify_visual_review(g["master"])
@@ -220,7 +251,7 @@ def refresh(episode: Path, video_id: str, variant: str) -> dict:
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("check", "publish", "refresh"))
+    ap.add_argument("cmd", choices=("check", "private", "publish", "refresh"))
     ap.add_argument("episode", type=Path)
     ap.add_argument("--variant", default="A")
     ap.add_argument("--video-id")
@@ -228,6 +259,8 @@ def main() -> int:
     try:
         if a.cmd == "check":
             out = check(a.episode, a.variant)
+        elif a.cmd == "private":
+            out = private(a.episode, a.variant)
         elif a.cmd == "publish":
             out = publish(a.episode, a.variant)
         else:
