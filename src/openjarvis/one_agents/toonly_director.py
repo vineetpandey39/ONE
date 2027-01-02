@@ -45,7 +45,9 @@ def assets(b,items):
         if key in DUO or item['source']=='reuse_approved_v6':
             require(b['mode']=='long_form' and key in DUO and item['source']=='reuse_approved_v6' and item['kind']=='character' and not item.get('meshy_prompt'),'Canonical V6 only')
         else:
-            require(item['source'] in ('generate_meshy','reuse_verified_meshy'),'Meshy required for '+key)
+            require(item['source'] in ('generate_meshy','reuse_verified_meshy','original_blender'),'Unknown source for '+key)
+            require(item['source']!='original_blender' or item['kind']!='hero','Meshy required for hero '+key)
+            require(b.get('asset_policy')!='hero_meshy' or item['source']!='generate_meshy' or item['kind']=='hero','Meshy only for a new hero, not '+key)
             if item['source']=='generate_meshy':
                 strings(item,['meshy_prompt'])
                 require(not re.search(r'\b(procedural|placeholder|stand-in)\b',item['meshy_prompt'],re.I),'No substitute assets')
