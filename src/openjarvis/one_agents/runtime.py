@@ -1732,7 +1732,7 @@ def _local_research(prompt: str, max_tokens: int = 2200,
         cpu = vista_resources.enabled() and reusable is not None
         if not cpu:
             render_priority.require_available()
-        elif render_priority.paused() and preferred == "qwen3.5:9b":
+        elif vista_resources.blender_busy() and preferred == "qwen3.5:9b":
             preferred = "ibm/granite4.1:3b"
         if reusable is not None:
             result = reusable.ollama_synthesize(

@@ -84,6 +84,29 @@ def check(peak_gib):
         defer("CPU above 85%")
 
 
+def titli_render(argv):
+    args = [str(arg).lower().replace(chr(92), "/") for arg in argv[1:]]
+    return any(arg in ("-b", "--background") for arg in args) and any(
+        arg.endswith(".blend") and ("/titli-short/" in arg or "/titli-final/" in arg)
+        for arg in args)
+
+
+def blender_busy():
+    if render_priority.paused():
+        return True
+    import psutil
+    for process in psutil.process_iter(["name"]):
+        if (process.info["name"] or "").lower() == "blender.exe":
+            try:
+                if titli_render(process.cmdline()):
+                    return True
+            except psutil.NoSuchProcess:
+                continue
+            except (psutil.AccessDenied, OSError):
+                return True
+    return False
+
+
 def admit(body):
     if not enabled():
         render_priority.require_available()
@@ -96,7 +119,7 @@ def admit(body):
     # Avoid a second GPU consumer even if a workstation override enables GPU.
     options.update(num_gpu=0, num_thread=3)
     body["keep_alive"] = 0
-    if render_priority.paused():
+    if blender_busy():
         if model not in {"qwen3.5:9b", "qwen3:8b", "llama3.1:8b",
                          "ministral-3:3b", "ibm/granite4.1:3b", "phi4-mini"}:
             defer("unprofiled local model")
@@ -131,7 +154,8 @@ def ffmpeg_runner(run, active):
         if Path(args[0]).stem.lower() == "ffmpeg":
             if any(any(x in str(arg).lower() for x in ("_nvenc", "_cuvid", "_cuda"))
                    or arg in ("-hwaccel", "cuda") for arg in args):
-                render_priority.require_available()
+                if blender_busy():
+                    defer("Blender owns the GPU")
             check(3)
             bounded = [args[0], "-filter_complex_threads", "2", "-filter_threads", "2"]
             for arg in args[1:-1]:
