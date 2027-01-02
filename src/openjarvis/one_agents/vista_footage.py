@@ -250,13 +250,13 @@ def _review_frames(prompt, samples, *, fallback_only=False):
                 "keep_alive": 0, "options": {"temperature": 0, "num_predict": 350, "num_gpu": 0, "num_thread": 3}}
         if model == "qwen3.5:9b":
             body["think"] = False
-        from . import vista_resources
-        vista_resources.admit(body)
+        from . import adaptive_inference as routing
         try:
-            response = httpx.post("http://127.0.0.1:11434/api/chat", json=body, timeout=300)
-            response.raise_for_status()
-            return json.loads(response.json()["message"]["content"]), model
-        except httpx.TimeoutException:
+            with routing.request(body):
+                response = httpx.post("http://127.0.0.1:11434/api/chat", json=body, timeout=300)
+                response.raise_for_status()
+                return json.loads(response.json()["message"]["content"]), model
+        except (httpx.TimeoutException, routing.ModelCapacity):
             if model == models[-1]:
                 raise
 

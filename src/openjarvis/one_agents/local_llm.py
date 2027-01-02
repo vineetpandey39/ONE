@@ -1,6 +1,6 @@
-"""Which local model runs which job, CPU-only, walking the installed fleet instead of one hardcoded name.
+"""Which local model runs which job, CPU by default, walking the installed fleet instead of one hardcoded name.
 
-The machine has a small GPU that is nearly full, so every call here runs on the CPU and unloads
+The machine has a small GPU that is nearly full, so each scoped VISTA call uses governed admission and unloads
 right after. Small structured jobs (chapter names, tags, hashtags) go to the small fast models;
 anything that needs real multilingual strength goes to the large ones. If a model is missing or its
 answer cannot be used, the next installed model is tried before the caller falls back to plain text.
@@ -59,6 +59,10 @@ def chat_json(model: str, system: str, payload: dict, *, temperature: float, num
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     from openjarvis.one_agents import vista_resources
+    if vista_resources.enabled():
+        from .adaptive_inference import request
+        with request(body):
+            return _request_json(body, timeout)
     vista_resources.admit(body)
     if body["options"].get("num_gpu") != 0:
         from .resource_governor import gpu_step
@@ -84,6 +88,7 @@ def run(kind: str, system: str, payload: dict, *, temperature: float = 0.2, num_
     from openjarvis.one_agents import vista_resources
     if not vista_resources.enabled() or chat is not chat_json:
         render_priority.require_available()
+    from .adaptive_inference import ModelCapacity
     models = ladder(kind, names)
     if not models:
         raise RuntimeError(f"no installed local model for {kind} work")
@@ -91,6 +96,11 @@ def run(kind: str, system: str, payload: dict, *, temperature: float = 0.2, num_
     for model in models:
         try:
             return chat(model, system, payload, temperature=temperature, num_ctx=num_ctx)
+        except ModelCapacity as exc:
+            if model == models[-1]:
+                raise
+            last = exc
+            continue
         except render_priority.LocalDeferred:
             raise
         except Exception as exc:  # noqa: BLE001 - walk to the next model

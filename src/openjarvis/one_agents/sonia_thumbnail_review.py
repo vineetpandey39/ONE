@@ -156,20 +156,24 @@ def ask(payload,images,*,detail_only=False):
                 "Compare those pixels with vista_acting. Mark uncertain matches false. "
                 "double_palm_reveal means both palms presenting the scene, even when mirrored.")
         body["format"]=schema({"candidates":{"type":"array","items":item,"minItems":1,"maxItems":1}})
-    from openjarvis.one_agents import vista_resources
-    vista_resources.admit(body)
-    request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+    from . import adaptive_inference as routing, vista_resources
+
+    def send(timeout):
+        with routing.request(body):
+            req = urllib.request.Request(local_llm.OLLAMA + '/api/chat',
+                data=json.dumps(body).encode(), headers={'Content-Type':'application/json'})
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return json.loads(response.read())
+
     try:
-        with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
-    except TimeoutError:
-        # Transport fallback only. Never override a completed negative review.
+        raw = send(240 if vista_resources.enabled() else 120)
+    except (TimeoutError, routing.ModelCapacity):
+        # Same pixels and schema. A completed verdict is never retried.
         if not payload.get('vertical_review') or model != 'qwen3.5:9b' or 'ministral-3:3b' not in names:
             raise
         model = body['model'] = 'ministral-3:3b'
-        vista_resources.admit(body)
         body.pop('think', None)
-        request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-        with urllib.request.urlopen(request,timeout=240) as response:raw=json.loads(response.read())
+        raw = send(240)
     return json.loads(raw['message']['content']),model
 
 def review_candidates(candidates,*,reference,title,visual,request=None):
