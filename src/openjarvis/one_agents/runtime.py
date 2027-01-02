@@ -826,6 +826,11 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         )
         # Skip only parked Shorts. Other lanes remain claimable during a render.
         from . import vista_gpu
+        planexium_available += (
+            " AND NOT (jobs.agent_id IN ('vista','helios','ares','lyra') "
+            "AND coalesce(jobs.error,'') GLOB 'vista_retry:*' "
+            "AND CAST(substr(jobs.error,13,10) AS INTEGER)>CAST(strftime('%s','now') AS INTEGER))"
+        )
         if vista_gpu.waiting(db):
             planexium_available += " AND NOT (jobs.agent_id IN ('vista','lyra','ares','helios') AND coalesce(jobs.error,'')='vista_gpu_wait')"
         row = (db.execute(
@@ -839,7 +844,7 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         now = _now()
         changed = db.execute(
             "UPDATE jobs SET status = 'running', progress = 5, updated_at = ?, heartbeat_at = ?, "
-            "error=CASE WHEN error='vista_gpu_wait' THEN '' ELSE error END WHERE id = ? AND status = ?",
+            "error=CASE WHEN error='vista_gpu_wait' OR error GLOB 'vista_retry:*' THEN '' ELSE error END WHERE id = ? AND status = ?",
             (now, now, row["id"], row["status"]),
         ).rowcount
         if not changed:
@@ -1722,12 +1727,16 @@ def _local_research(prompt: str, max_tokens: int = 2200,
     preferred = os.environ.get("ONE_LOCAL_RESEARCH_MODEL", "qwen3.5:9b").strip()
     try:
         from openjarvis.one_agents import render_priority
-        render_priority.require_available()
+        from . import vista_resources
         reusable = _sanjeevani_research()
+        cpu = vista_resources.enabled() and reusable is not None
+        if not cpu:
+            render_priority.require_available()
         if reusable is not None:
             result = reusable.ollama_synthesize(
                 prompt, evidence or {"eligible": [], "catalog_evidence": []},
                 base_url=base, preferred_model=preferred, max_tokens=max_tokens,
+                **({"vista_admission": vista_resources.admit} if cpu else {}),
             )
             return str(result["text"]), ""
         # Compatibility fallback only when the canonical Sanjeevani library is
@@ -7453,7 +7462,10 @@ def _run_ares(job: dict[str, Any]) -> dict[str, Any]:
             resume = getattr(runner, "resume_thumbnail_seo", None)
             if not callable(resume):
                 raise RuntimeError("VISTA runner has no resume_thumbnail_seo(handoff) checkpoint function")
-            result = resume(handoff)
+            from . import vista_resources
+            with vista_resources.scope(job):
+                vista_resources.progress("thumbnail review")
+                result = resume(handoff)
             package = Path(str(result.get("package") or "")) if isinstance(result, dict) else Path("")
             if not isinstance(result, dict) or result.get("status") != "qc_passed" or not package.is_file():
                 raise RuntimeError("ARES did not receive a QC-passed VISTA distribution package")
@@ -8171,6 +8183,7 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
         recovery_id = job_recovery.resume_target(job) or f"vista:{job['id']}"
         job_recovery.attach(_connect, str(job["id"]), recovery_id,
                             kind="vista_checkpoint")
+        from . import vista_resources
         runner = _load_vista_runner()
         stages.set_stage("vista", stages.EXECUTING, "Researching and writing the Short with LAO's ChatGPT")
         from openjarvis.one_agents import resource_lanes
@@ -8185,6 +8198,7 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
                              "Producing with VISTA's isolated browser and Envato lane")
             runner_payload = {**payload, "publish_authorized": True, "trigger_id": trigger_id,
                               "_writer": _vista_chatgpt,
+                              "_checkpoint": lambda root: vista_resources.checkpoint(_connect, job, root),
                               "_assert_active": lambda: _require_active_job(job, "continue VISTA production")}
             if job.get("external_kind") == "vista_checkpoint" and not payload.get("rebuild_run_dir"):
                 from .vista_recovery import saved_script_run
@@ -8192,12 +8206,14 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
                 ist = timezone(timedelta(hours=5, minutes=30))
                 checkpoint = saved_script_run(
                     runner.ROOT, payload.get("production_spec") or {},
-                    datetime.now(ist).strftime("%Y%m%d"),
+                    datetime.fromisoformat(job["created_at"]).astimezone(ist).strftime("%Y%m%d"),
                 )
                 if checkpoint:
                     runner_payload["rebuild_run_dir"] = str(checkpoint)
             try:
-                result = runner.run(runner_payload)
+                with vista_resources.scope(job):
+                    vista_resources.progress("production started")
+                    result = runner.run(runner_payload)
             except Exception as exc:
                 from .vista_footage import EssentialFootageUnavailable
 
@@ -10201,19 +10217,21 @@ def _iris_dispatch_brand(job: dict[str, Any], brand: dict[str, Any], *,
                 # receipt. The stable child key below prevents duplicate media.
                 job_recovery.attach(_connect, str(job["id"]),
                                     f"vista-research:{job['id']}", kind="vista_research_checkpoint")
-                story = commission(
-                    job["id"], recent_stories, reusable=reusable,
-                    synthesize=_research_synthesis,
-                    pick_story=lambda: _sonia_story_pick(
-                        reusable, prior, job["id"], check_all_prior=True,
-                        recent_stories=recent_stories),
-                    output_dir=_home() / "agent_outputs",
-                    unique=lambda brief, note, candidate: _sonia_unique_evergreen_brief(
-                        brief, note, prompt=candidate["prompt"],
-                        evidence=candidate["synthesis_evidence"], recent=vista_unique_recent),
-                    progress=lambda detail: stages.set_stage(head_id, stages.RESEARCHING, detail),
-                    keyword=str(request_payload.get("research_keyword") or ""),
-                    footage_probe=_vista_footage_probe)
+                from . import vista_resources
+                with vista_resources.scope(job):
+                    story = commission(
+                        job["id"], recent_stories, reusable=reusable,
+                        synthesize=_research_synthesis,
+                        pick_story=lambda: _sonia_story_pick(
+                            reusable, prior, job["id"], check_all_prior=True,
+                            recent_stories=recent_stories),
+                        output_dir=_home() / "agent_outputs",
+                        unique=lambda brief, note, candidate: _sonia_unique_evergreen_brief(
+                            brief, note, prompt=candidate["prompt"],
+                            evidence=candidate["synthesis_evidence"], recent=vista_unique_recent),
+                        progress=lambda detail: stages.set_stage(head_id, stages.RESEARCHING, detail),
+                        keyword=str(request_payload.get("research_keyword") or ""),
+                        footage_probe=_vista_footage_probe)
             else:
                 from openjarvis.one_agents.sonia_research import commission_longform
                 from openjarvis.one_agents.sonia_outliers import commission_root
@@ -13607,6 +13625,11 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     if not _job_is_active(str(job.get("id") or "")):
         return
     if "error" in outcome:
+        from . import vista_resources
+        if vista_resources.retry(_connect, job, outcome["error"], _now()):
+            return
+        if "VISTA capacity:" in str(outcome["error"]):
+            outcome["error"] = RuntimeError(f"VISTA capacity retry exhausted or unavailable: {outcome['error']}")
         if job.get("agent_id") == "helios":
             from . import vista_gpu
             if vista_gpu.park_research(_connect, job, outcome["error"], _now()):
@@ -13876,6 +13899,9 @@ def run_worker(poll_seconds: float = 2.0) -> None:
                 _finish_active_job(entry["job"], entry["outcome"])
                 del active[job_id]
             elif time.time() >= entry["deadline"]:
+                from . import vista_resources
+                if vista_resources.extend(entry, time.time()):
+                    continue
                 _abandon_active_job(entry["job"])  # raises SystemExit past the threshold
                 del active[job_id]
 

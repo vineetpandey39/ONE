@@ -250,6 +250,8 @@ def _review_frames(prompt, samples, *, fallback_only=False):
                 "options": {"temperature": 0, "num_predict": 350}}
         if model == "qwen3.5:9b":
             body["think"] = False
+        from . import vista_resources
+        vista_resources.admit(body)
         try:
             response = httpx.post("http://127.0.0.1:11434/api/chat", json=body, timeout=300)
             response.raise_for_status()
@@ -288,11 +290,14 @@ def review_manifest(spec, root, manifest, *, fallback_only=False):
                   '{"verdict":"approved|rejected|uncertain","observations":"specific visible facts"}.')
         from openjarvis.one_agents import render_priority
         try:
-            render_priority.require_available()
+            from . import vista_resources
+            vista_resources.progress(f"vision slot {row['slot']}")
+            if not vista_resources.enabled():
+                render_priority.require_available()
+            verdict, reviewer = _review_frames(prompt, samples, fallback_only=fallback_only)
         except render_priority.LocalDeferred as exc:
             exc.vista_root = root.resolve()
             raise
-        verdict, reviewer = _review_frames(prompt, samples, fallback_only=fallback_only)
         fallback_only = reviewer == "ministral-3:3b"
         original_verdict = str(verdict.get("verdict") or "")
         visible_anchor = ""

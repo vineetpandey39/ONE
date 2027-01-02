@@ -156,8 +156,8 @@ def ask(payload,images,*,detail_only=False):
                 "Compare those pixels with vista_acting. Mark uncertain matches false. "
                 "double_palm_reveal means both palms presenting the scene, even when mirrored.")
         body["format"]=schema({"candidates":{"type":"array","items":item,"minItems":1,"maxItems":1}})
-    from openjarvis.one_agents import render_priority
-    render_priority.require_available()
+    from openjarvis.one_agents import vista_resources
+    vista_resources.admit(body)
     request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     try:
         with urllib.request.urlopen(request,timeout=120) as response:raw=json.loads(response.read())
@@ -165,8 +165,8 @@ def ask(payload,images,*,detail_only=False):
         # Transport fallback only. Never override a completed negative review.
         if not payload.get('vertical_review') or model != 'qwen3.5:9b' or 'ministral-3:3b' not in names:
             raise
-        render_priority.require_available()
         model = body['model'] = 'ministral-3:3b'
+        vista_resources.admit(body)
         body.pop('think', None)
         request=urllib.request.Request(local_llm.OLLAMA+'/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
         with urllib.request.urlopen(request,timeout=240) as response:raw=json.loads(response.read())

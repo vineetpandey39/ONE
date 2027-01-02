@@ -58,8 +58,8 @@ def chat_json(model: str, system: str, payload: dict, *, temperature: float, num
             "options": options(temperature, num_ctx, num_predict=num_predict),
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
-    from openjarvis.one_agents import render_priority
-    render_priority.require_available()
+    from openjarvis.one_agents import vista_resources
+    vista_resources.admit(body)
     req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -70,7 +70,9 @@ def run(kind: str, system: str, payload: dict, *, temperature: float = 0.2, num_
         chat: Callable[..., dict] = chat_json, names: list[str] | None = None) -> dict:
     """Try each installed model for this kind of job until one returns parseable JSON."""
     from openjarvis.one_agents import render_priority
-    render_priority.require_available()
+    from openjarvis.one_agents import vista_resources
+    if not vista_resources.enabled() or chat is not chat_json:
+        render_priority.require_available()
     models = ladder(kind, names)
     if not models:
         raise RuntimeError(f"no installed local model for {kind} work")
@@ -78,6 +80,8 @@ def run(kind: str, system: str, payload: dict, *, temperature: float = 0.2, num_
     for model in models:
         try:
             return chat(model, system, payload, temperature=temperature, num_ctx=num_ctx)
+        except render_priority.LocalDeferred:
+            raise
         except Exception as exc:  # noqa: BLE001 - walk to the next model
             last = exc
     raise RuntimeError(f"every local model failed for {kind} work: {type(last).__name__}: {last}")
