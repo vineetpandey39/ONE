@@ -168,6 +168,27 @@ def checkpoint(connect, job, root):
     progress("script saved")
 
 
+def owns_checkpoint(job):
+    owner = {"vista": ("vista_checkpoint", "vista:"),
+             "helios": ("vista_research_checkpoint", "vista-research:"),
+             "ares": ("sonia_art_checkpoint", "sonia-art:")}.get(job.get("agent_id"))
+    return bool(owner and job.get("mode") == "execute"
+                and job.get("external_kind") == owner[0]
+                and job.get("external_job") == owner[1] + job["id"])
+
+
+def retry_suffix(connect, job):
+    """Only a committed queue deferral grants one additional attempt."""
+    if not owns_checkpoint(job):
+        return ""
+    with connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vista_retries'").fetchone():
+            return ""
+        count = db.execute("SELECT sum(attempts) FROM vista_retries WHERE job=? AND reason IN ('capacity','network')",
+                           (job["id"],)).fetchone()[0]
+    return f":vista-retry:{count}" if count else ""
+
+
 def retry(connect, job, error, now):
     """Run only after the worker thread has exited. No replay of uploads."""
     if job.get("mode") != "execute" or age(job) >= LIMIT:

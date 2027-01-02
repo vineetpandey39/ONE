@@ -13330,6 +13330,9 @@ def _govern(job: dict[str, Any]) -> dict[str, Any] | None:
                              or discovery_resume
                              or bool(job_recovery.resume_target(job))):
         attempt_key += f":resume:{resume_count}"
+    if agent_id in {"vista", "helios", "ares"}:
+        from . import vista_resources
+        attempt_key += vista_resources.retry_suffix(_connect, job)
     repeat = floors_bridge.claim_once(attempt_key, event_type="job.execute")
     if repeat is False:
         return {"governed": "refused",
@@ -13671,6 +13674,11 @@ def _finish_active_job(job: dict[str, Any], outcome: dict[str, Any]) -> None:
     #
     # None means the registry could not answer - tree absent, index
     # stale - and None is not permission. Hold, and let a person look.
+    if result.get("governed") == "refused" and job.get("agent_id") in {"vista", "helios", "ares"}:
+        from . import vista_resources
+        if job.get("agent_id") == "vista" or vista_resources.owns_checkpoint(job):
+            mark_blocked(job["id"], {**result, "blocked_reason": result.get("reason")})
+            return
     if result.pop("_await_provider", False):
         with _connect() as db:
             db.execute("UPDATE jobs SET status='awaiting_provider',result=?,error='',updated_at=? WHERE id=?",
