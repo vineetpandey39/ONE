@@ -1732,6 +1732,8 @@ def _local_research(prompt: str, max_tokens: int = 2200,
         cpu = vista_resources.enabled() and reusable is not None
         if not cpu:
             render_priority.require_available()
+        elif render_priority.paused() and preferred == "qwen3.5:9b":
+            preferred = "ibm/granite4.1:3b"
         if reusable is not None:
             result = reusable.ollama_synthesize(
                 prompt, evidence or {"eligible": [], "catalog_evidence": []},
@@ -8189,7 +8191,7 @@ def _run_vista(job: dict[str, Any]) -> dict[str, Any]:
         from openjarvis.one_agents import resource_lanes
         stages.set_stage("vista", stages.EXECUTING,
                          "Waiting for VISTA's own Envato session")
-        with resource_lanes.claim(
+        with vista_resources.browser_lane(resource_lanes.claim,
             "browser:vista-envato",
             heartbeat=lambda: job_recovery.heartbeat(_connect, str(job["id"])),
             cancelled=lambda: not _job_is_active(str(job["id"])),

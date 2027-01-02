@@ -39,12 +39,16 @@ def age(job):
         return 0
 
 
+def check_deadline():
+    if enabled() and age(_scope.get()) >= LIMIT:
+        raise RuntimeError("VISTA production deadline expired; inspect original checkpoint")
+
+
 def progress(label):
     job = _scope.get()
     if job is None:
         return
-    if age(job) >= LIMIT:
-        raise RuntimeError("VISTA production deadline expired; inspect original checkpoint")
+    check_deadline()
     thread = threading.current_thread()
     if getattr(thread, "_vista_step", None) != label:
         thread._vista_step = label
@@ -56,6 +60,9 @@ def extend(entry, now):
     job = entry["job"]
     if job.get("agent_id") != "vista" or job.get("mode") != "execute":
         return False
+    if getattr(entry["thread"], "_vista_waiting", False) and age(job) < LIMIT:
+        entry["deadline"] = now + min(30, LIMIT - age(job))
+        return True
     last = getattr(entry["thread"], "_vista_progress", 0)
     idle = 2100 if getattr(entry["thread"], "_vista_step", "").startswith("Envato ") else IDLE
     if not last or last + idle <= now or age(job) >= LIMIT:
@@ -81,6 +88,7 @@ def admit(body):
     if not enabled():
         render_priority.require_available()
         return
+    check_deadline()
     model = body["model"].removesuffix(":latest")
     options = body["options"]
     if not options.get("num_ctx"):
@@ -95,6 +103,44 @@ def admit(body):
         peak = 6 if model in {"ministral-3:3b", "ibm/granite4.1:3b", "phi4-mini"} else 10
         check(peak + max(0, (options["num_ctx"] - 8192 + 8191) // 8192))
         options["num_thread"] = 2
+    else:
+        check(6 if model in {"ministral-3:3b", "ibm/granite4.1:3b", "phi4-mini"} else 10)
+
+
+@contextmanager
+def waiting():
+    thread = threading.current_thread()
+    thread._vista_waiting = True
+    try:
+        yield
+    finally:
+        thread._vista_waiting = False
+        thread._vista_progress = time.time()
+
+
+@contextmanager
+def browser_lane(claim, *args, **kwargs):
+    with waiting(), claim(*args, **kwargs):
+        threading.current_thread()._vista_waiting = False
+        yield
+
+
+def ffmpeg_runner(run, active):
+    def guarded(args):
+        active()
+        if Path(args[0]).stem.lower() == "ffmpeg":
+            if any(any(x in str(arg).lower() for x in ("_nvenc", "_cuvid", "_cuda"))
+                   or arg in ("-hwaccel", "cuda") for arg in args):
+                render_priority.require_available()
+            check(3)
+            bounded = [args[0], "-filter_complex_threads", "2", "-filter_threads", "2"]
+            for arg in args[1:-1]:
+                if arg == "-i":
+                    bounded.extend(["-threads", "1"])
+                bounded.append(arg)
+            args = [*bounded, "-threads", "2", args[-1]]
+        return run(args)
+    return guarded
 
 
 def disk(path):
@@ -128,7 +174,7 @@ def retry(connect, job, error, now):
         return False
     agent = job.get("agent_id")
     kind = {"vista": "vista_checkpoint", "helios": "vista_research_checkpoint"}.get(agent)
-    if agent == "ares" and isinstance(error, render_priority.LocalDeferred):
+    if agent == "ares" and isinstance(error, render_priority.LocalDeferred) and "VISTA capacity:" in str(error):
         task = json.loads(job["task"])
         if task.get("stage") == "vista_thumbnail_seo" and task.get("handoff"):
             kind = "sonia_art_checkpoint"
@@ -178,7 +224,7 @@ def submit_once(directory, identity, submit):
     except FileExistsError:
         try:
             saved = json.loads(path.read_bytes())
-            if saved.get("id"):
+            if isinstance(saved, dict) and saved.get("id"):
                 return saved
         except (OSError, ValueError):
             pass
