@@ -122,7 +122,15 @@ def check(attempt):
     row=dict(ok=True,path=attempt["path"],text=b["headline"],story_visual=b["background"],
              require_grip=contact,vertical=True,source="chatgpt")
     acting = {k: b[k] for k in ("expression", "gesture", "posture")} if b.get("acting") else {}
+    reference = Path(attempt["portrait"])
+    body = attempt.get("body_reference")
+    if body:
+        reference = Path(body["path"])
+        if body.get("policy") != "vista-proportions-v1" or vision.digest(reference) != body.get("sha256"):
+            raise ValueError("VISTA body reference changed")
     def inspect(payload, images, **kwargs):
+        if body and not kwargs.get("detail_only"):
+            payload = dict(payload, vista_proportions=body["policy"])
         if acting and not kwargs.get("detail_only"):
             payload = dict(payload, vista_acting=acting)
         payload={**payload,"vertical_review":(
@@ -132,9 +140,17 @@ def check(attempt):
             "and where the fingers curl behind it for a grip. Check each wrist and forearm against "
             "the visible face and shoulder. Mark uncertain when the evidence is missing.")}
         return vision.ask(payload, images, **kwargs)
-    evidence=vision.review_candidates([row],reference=Path(attempt["portrait"]),
-                                       title=attempt["story_title"],visual=b["background"]+" (vertical hand check v2)" + (json.dumps(acting, sort_keys=True) if acting else ""),request=inspect)
+    evidence=vision.review_candidates([row],reference=reference,
+                                       title=attempt["story_title"],visual=b["background"]+" (vertical hand check v2)" + (body["policy"] if body else "") + (json.dumps(acting, sort_keys=True) if acting else ""),request=inspect)
     report=evidence.get(str(row["path"]),{})
+    if body:
+        observed = report.get("observations") or {}
+        checks = ("face_contour_ok", "head_neck_ok", "shoulder_span_ok", "arm_torso_ok")
+        evidence_text = observed.get("proportion_evidence")
+        if (not all(observed.get(key) is True for key in checks)
+                or not isinstance(evidence_text, str) or not evidence_text.strip()):
+            raise ValueError("VISTA physical proportions unverified or inconsistent with Sonia's reference")
+        report["proportion_policy"] = body["policy"]
     if acting:
         from .vista_acting import passes
         if not passes(report.get("observations") or {}):

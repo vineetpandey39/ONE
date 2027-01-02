@@ -244,7 +244,7 @@ def _crop_around(image: Any, face: tuple[int, int, int, int] | None, *, wide: fl
     return crop.resize((max(1, round(crop.width * scale)), height), Image.LANCZOS)
 
 
-def reference_sheet(portrait: Path, library: Path, out: Path, *, always_anchor: bool = False) -> dict[str, Any]:
+def reference_sheet(portrait: Path, library: Path, out: Path, *, always_anchor: bool = False, body_anchor: str = "") -> dict[str, Any]:
     """What ChatGPT sees as Sonia: the chosen photo cropped to head and shoulders, plus her clearest close-up.
 
     Air France, 2026-10-09: the chosen photo was full-length, Sonia's face was 81 px of a 1310 px image, and
@@ -271,6 +271,14 @@ def reference_sheet(portrait: Path, library: Path, out: Path, *, always_anchor: 
         if anchors:
             _, a_image, a_face = max(anchors, key=lambda a: a[0])
             panels.append(_crop_around(a_image, a_face, wide=1.9, up=0.55, down=1.45))
+    if body_anchor:
+        approved = json.loads((library / "portraits.json").read_text(encoding="utf8"))["preferred"]
+        if body_anchor not in approved or len(panels) != 2:
+            raise ValueError("VISTA needs an approved standing portrait and a separate face close-up")
+        standing, boxes = _faces(library / body_anchor)
+        if not boxes or boxes[0][1] + 4 * boxes[0][3] > standing.height:
+            raise ValueError("VISTA standing reference lacks a clear head-to-torso view")
+        panels.insert(1, _crop_around(standing, boxes[0], wide=5.0, up=0.8, down=5.5))
     gap = 16
     sheet = Image.new("RGB", (sum(p.width for p in panels) + gap * (len(panels) - 1), 1024), (255, 255, 255))
     x = 0

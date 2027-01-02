@@ -137,6 +137,16 @@ def ask(payload,images,*,detail_only=False):
                          identity_issue=flag,boxed_panel=flag,story_score={"type":"integer"},
                          observed_story=string,visible_text=string,choice_options={"type":"array","items":string},
                          generic_map_prop=flag,reason=string,hand_review=hands))
+        if payload.get("vista_proportions"):
+            for key in ("face_contour_ok", "head_neck_ok", "shoulder_span_ok", "arm_torso_ok", "proportion_evidence"):
+                item["properties"][key] = string if key == "proportion_evidence" else flag
+                item["required"].append(key)
+            body["messages"][0]["content"] += (
+                " Image 1 is a three-panel identity sheet of one person. Compare the last image to "
+                "the RIGHT face close-up for cheek and jaw contour and CENTRE standing view for head "
+                "scale, neck length, shoulder span, upper arms and torso relative to the head. "
+                "Account for pose, expression, hair and fabric. Reject widening and slimming equally. "
+                "Mark unverifiable checks false. Describe the visible comparisons in proportion_evidence.")
         if payload.get("vista_acting"):
             for key in ("expression_matches", "gesture_matches", "placement_matches", "double_palm_reveal", "acting_evidence"):
                 item["properties"][key] = string if key == "acting_evidence" else flag
