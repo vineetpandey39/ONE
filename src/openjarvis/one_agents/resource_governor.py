@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 from contextvars import Context
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from uuid import uuid4
 from dataclasses import asdict, dataclass
 import json
@@ -249,7 +249,7 @@ class Ticket:
 def release(connect, key):
     # A completed target can be awaiting settlement for one worker poll.
     # The running jobs row still counts until settlement.
-    with connect() as db:
+    with closing(connect()) as db, db:
         db.execute("DELETE FROM one_resources WHERE job=? AND pid=? AND state IN ('owned','step')",
                    (key, os.getpid()))
 
@@ -322,8 +322,10 @@ def report(db):
     running = [dict(r) for r in db.execute("SELECT id,agent_id,mode,task FROM jobs WHERE status='running'")]
     for job in running:
         if not any(row["job"] == job["id"] for row in rows):
-            rows.append(dict(job=job["id"], agent_id=job["agent_id"], state="running",
+            rows.append(dict(job=job["id"], agent_id=job["agent_id"], state="running", status="running",
                              **asdict(classify(job))))
+    rows = [row for row in rows if row.get("status") == "running"
+            or row["state"] == "waiting" or alive(row["pid"], row["born"])]
     vram = sum(r["vram"] for r in rows if r["state"] != "waiting")
     return dict(host=asdict(host), pools=LIMITS, max_jobs=capacity(), jobs=rows,
                 reserved_vram=vram, vram_headroom=VRAM_RESERVE, ram_headroom=RAM_RESERVE,
@@ -341,7 +343,7 @@ def gpu_step(label, mib, connect=None):
     host = sample()
     key = f"step:{label}:{uuid4().hex}"
     need = Need("gpu", 0, mib)
-    with connect() as db:
+    with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         install(db)
         values = account(db).values()
@@ -366,4 +368,3 @@ def attest(home: Path, pools):
         sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         workers=[t.name for t in pools.threads if t.is_alive()])), encoding="utf-8")
     tmp.replace(path)
-

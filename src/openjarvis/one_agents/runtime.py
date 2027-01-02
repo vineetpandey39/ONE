@@ -803,8 +803,9 @@ def expire_planexium_reservation(job_id: str, *, expected_mission: str) -> bool:
 
 
 def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
+    from contextlib import closing
     from . import resource_governor as resources
-    with _connect() as db:
+    with closing(_connect()) as db, db:
         # Do not probe hardware on empty worker polls or under a writer lock.
         exists = (db.execute("SELECT 1 FROM jobs WHERE id=? AND status IN ('queued','reserved')", (job_id,))
                   if job_id else db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1"))
@@ -857,7 +858,7 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         if not changed:
             db.rollback()
             return None
-    return get_job(row["id"])
+        return _row(db.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone())
 
 
 def finish_job(job_id: str, result: dict[str, Any]) -> None:
