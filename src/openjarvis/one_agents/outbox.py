@@ -802,6 +802,23 @@ def set_review_disposition(mission: str, action: str, expected: dict | None = No
         return disposition or "returned"
 
 
+# Floor 13 (Vineet, 2 Jan 2027): a long film that went public goes on to the other ticked platforms by itself.
+AFTER_RELEASE = ("toonly_moonly",)
+
+
+def _after_release() -> list[str]:
+    """Only long films, only what the gate marked due. Shorts stay with their own route and the phone."""
+    from . import after_youtube
+    sent = []
+    for e in universe.after_youtube():
+        if e["profile"] in AFTER_RELEASE and e["form"] == "post" and not e.get("flight"):
+            if e["state"] == "unknown":
+                after_youtube.recheck(e)  # asks the platform, never sends again
+            elif e["state"] == "due" and not after_youtube.waiting_for(e, time.time()):
+                after_youtube.post(e["key"]); sent.append(e["key"])
+    return sent
+
+
 def keep_going() -> list[str]:
     with _only_one(home() / "keeper.lock") as mine:
         if not mine:
@@ -820,6 +837,10 @@ def keep_going() -> list[str]:
                 except Exception as exc:  # noqa: BLE001
                     print(entry["key"], universe.clean(exc), flush=True)
         universe.sweep()
+        try:
+            out += _after_release()
+        except Exception as exc:  # noqa: BLE001
+            print("after YouTube", universe.clean(exc), flush=True)
         return out
 
 
