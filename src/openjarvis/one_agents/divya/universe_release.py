@@ -21,6 +21,7 @@ STATE = 'runtime/one-universe-flight.json'
 OWNER = 'runtime/owner-publication-authorization.json'
 PACKAGE = 'publishing/package.json'
 SEO = 'publishing/platform-seo.json'
+META_CTA_APPROVAL = 'runtime/meta-cta-delivery-authorization.json'
 GATE_APPROVAL = 'Owner launched these sealed original-audio cuts from ONE Universe.'
 LEGACY_ROUTE_HOLD = 'Only YouTube authorized in this confirmation. Meta on hold.'
 
@@ -331,9 +332,29 @@ def original_manifest(root, state, seo, source, number):
             or music.get('owner_listening_approved') is not True or music.get('audio_sha256') != digest(selected_music(root))):
         raise Blocked('An exact-cut approval or an approved Meta-ready manifest is required for each Short')
     media = root / f'edit/unbranded/part-{number}.mp4'
+    source_sha = digest(media)
+    if source_sha != source['master_sha256']:
+        raise Blocked('The published source differs from the sealed original-audio Short')
+    grant_path = root / META_CTA_APPROVAL
+    grant = read(grant_path) if grant_path.is_file() else None
+    if grant is not None:
+        if (grant.get('flight_id') != state['id'] or grant.get('fingerprint') != state['fingerprint']
+                or grant.get('scope') != 'meta_only_subscribe_cta' or not grant.get('owner_reference')
+                or grant.get('platforms') != list(ROUTE[1:]) or state['index'] < 1
+                or (state['stops']['youtube'].get(f'short-{number}') != f"https://youtu.be/{source['video_id']}")):
+            raise Blocked('The Meta-only CTA approval does not belong to this verified flight')
+        cut = grant.get('shorts', {}).get(f'short-{number}', {})
+        media = crosspost.bound_path(root, cut.get('media', ''))
+        qa = media.with_suffix('.audio-qa.json')
+        if (cut.get('source_sha256') != source_sha or cut.get('source_video_id') != source['video_id']
+                or not media.is_file() or cut.get('media_sha256') != digest(media)
+                or cut.get('cta_receipt_sha256') != digest(media.with_suffix('.subscribe.json'))
+                or cut.get('audio_qa_sha256') != digest(qa) or read(qa).get('sha256') != cut['media_sha256']):
+            raise Blocked('The authorized Meta-only CTA copy or its receipt changed')
     sha = digest(media)
     cta = publishing.require_short_subscribe_cta(media)
-    if sha != source['master_sha256'] or cta.get('official_library_music_embedded') is not False:
+    if (cta.get('official_library_music_embedded') is not False
+            or (grant is not None and cta.get('input_visual_sha256') != source_sha)):
         raise Blocked('The published source differs from the approved original-audio Short')
     targets = {p: row['account_id'] for p, row in read(crosspost.DEFAULT_HOME / 'config.json')['platforms'].items()}
     prefix = f"publishing/{state['id']}-short-{number}"
@@ -341,7 +362,8 @@ def original_manifest(root, state, seo, source, number):
                 'media': {'media_sha256': sha, 'contains_youtube_subscribe': True,
                           'contains_youtube_library_audio': False, 'platform_watermark_free': True},
                 'rights': {'verified': True, 'media_sha256': sha, 'platforms': list(ROUTE[1:]),
-                           'source_audio_sha256': music['audio_sha256'], 'owner_reference': state['exact_cut_approval']}}
+                            'source_audio_sha256': music['audio_sha256'],
+                            'owner_reference': grant['owner_reference'] if grant else state['exact_cut_approval']}}
     for role, receipt in receipts.items():
         path = root / f'{prefix}-{role}.json'
         if not path.is_file():
@@ -351,7 +373,8 @@ def original_manifest(root, state, seo, source, number):
             'clean_master_receipt': f'{prefix}-media.json',
             'rights': {'mode': 'original_crossplatform', 'verified': True, 'media_sha256': sha, 'evidence': f'{prefix}-rights.json'},
             'approval': {'approved': True, 'media_sha256': sha, 'permission_id': f"{state['id']}-{sha[:20]}",
-                         'platforms': list(ROUTE[1:]), 'target_ids': targets, 'retain_existing_cta': True},
+                         'platforms': list(ROUTE[1:]), 'target_ids': targets, 'retain_existing_cta': True,
+                         **({'source_media_sha256': source_sha} if grant else {})},
             'platform_metadata': {p: seo[p] for p in ROUTE[1:]}}
 
 

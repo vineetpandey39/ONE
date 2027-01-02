@@ -203,6 +203,12 @@ def prepare(home,manifest_path,platforms=PLATFORMS):
             json.dumps([BRAND,platform,m['source_video_id'],sha]).encode()).hexdigest()[:32]
         with connection(home) as db:
             db.execute('BEGIN IMMEDIATE')
+            # A Meta-only CTA copy and its sealed source are two files for one delivery.
+            other = db.execute('''SELECT 1 FROM outbox WHERE platform=? AND source_video_id=? AND id<>?
+                AND (? OR json_extract(payload,'$.approval.source_media_sha256') IS NOT NULL) LIMIT 1''',
+                (platform, item['source_video_id'], ident, bool(approval.get('source_media_sha256')))).fetchone()
+            if other:
+                queued.append({'id':ident,'platform':platform,'status':'BLOCKED_FLIGHT_OWNER'});continue
             old=db.execute("SELECT *,json_extract(payload,'$.universe_flight') AS flight FROM outbox WHERE id=?",(ident,)).fetchone()
             if old:
                 started = (old['status'] in {'PUBLISHED','UNKNOWN','LEASED','RETRY'}
