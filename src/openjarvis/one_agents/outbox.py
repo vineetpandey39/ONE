@@ -819,6 +819,41 @@ def _after_release() -> list[str]:
     return sent
 
 
+def review_delivery(mission: str, platform: str, action: str) -> dict:
+    """Review an unresolved delivery using the same lock and checkpoints as the keeper."""
+    if not re.fullmatch(r"POST-\d{4,}", mission) or action not in ("delivery_status", "retry", "reject_delivery"):
+        raise ValueError("Select a failed outbox delivery")
+    if platform not in NAME or (platform == "youtube" and action != "retry"):
+        raise ValueError("Use the YouTube status and rejection controls for that delivery")
+    keys = [entry["key"] for entry in entries() if entry.get("mission") == mission]
+    if len(keys) != 1:
+        raise ValueError("This mission has no single outbox record")
+    key = keys[0]
+    with _only_one(_path(key).with_name("entry.lock")) as held:
+        if not held:
+            raise ValueError("ONE is already working on this mission")
+        entry = load(key)
+        leg = entry["legs"].get(platform, {})
+        if leg.get("owner_disposition") or leg.get("state") not in ("waiting", "stuck") or not leg.get("why"):
+            raise ValueError("This delivery is no longer awaiting retry")
+        if action == "retry":
+            if leg.get("quota_until", 0) > time.time():
+                raise ValueError("YouTube is still waiting for its quota reset")
+            leg.update(state="waiting", next=0)
+            save(entry)
+            return {"key": key}
+        if action == "reject_delivery":
+            if "youtube" in entry["legs"] and entry["legs"]["youtube"]["state"] != "posted":
+                raise ValueError("Review the YouTube delivery before rejecting this mission")
+            for pending in entry["legs"].values():
+                if pending["state"] not in ("posted", "off"):
+                    pending.update(state="stuck", owner_disposition="rejected", why="Rejected by the owner")
+            save(entry)
+            universe.write(mission, "mission.rejected", i=entry["route"].index(platform), platform=platform)
+            return {"state": "rejected"}
+        return {"state": "failed", "can_retry": True, "blockers": []}
+
+
 def keep_going() -> list[str]:
     with _only_one(home() / "keeper.lock") as mine:
         if not mine:

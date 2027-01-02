@@ -66,7 +66,7 @@ def approved(root, *, verify_files=False, ready_only=False):
     return mission, owner, package, seo
 
 
-def candidates():
+def output_roots():
     config = universe.home().parent / 'shloka-crosspost'
     if not (config / 'mobile-policy.json').is_file():
         return
@@ -74,7 +74,13 @@ def candidates():
     outputs = Path(policy['outputs']).resolve()
     for folder in sorted(outputs.iterdir()):
         root = folder.resolve()
-        if root.parent != outputs or not (root / PACKAGE).is_file() or not (root / SEO).is_file():
+        if root.parent == outputs and root.is_dir():
+            yield root
+
+
+def candidates():
+    for root in output_roots():
+        if not (root / PACKAGE).is_file() or not (root / SEO).is_file():
             continue
         if (root / 'publishing/public-release-receipt.json').is_file() and not (root / STATE).is_file():
             continue  # historical publication is never a new launch candidate
@@ -95,6 +101,63 @@ def lookup(identifier):
         if card['id'] == identifier:
             return root, card
     raise Blocked('No approved Floor 12 flight matches this mission')
+
+
+def review_flight(identifier, action):
+    """Review or reject a failed flight even when its release files have been removed."""
+    from .shorts_delivery import require_no_stop
+
+    if action not in ('status', 'retry', 'reject'):
+        raise Blocked('Choose a Floor 12 mission action')
+    root = next((path for path in output_roots() if mission_id(path) == identifier), None)
+    if root is None or not (root / STATE).parent.is_dir():
+        raise Blocked('This Floor 12 mission folder is unavailable')
+    path = root / STATE
+    try:
+        with FileLock(str(path.with_suffix('.lock')), timeout=0):
+            with universe._locked():
+                events = [event for event in universe._read() if event['mission_id'] == identifier
+                          and not event['type'].endswith('.mission.attempts_archived')]
+            state = read(path) if path.is_file() else {}
+            if state and state.get('id') != identifier:
+                raise Blocked('The saved flight belongs to a different mission')
+            rejected = state.get('state') == 'rejected'
+            last = events[-1] if events else {}
+            failed = last.get('type', '').endswith('.destination.failed')
+            if not rejected and (not failed or state.get('state') not in (None, 'blocked', 'active')):
+                raise Blocked('Only a failed Floor 12 mission can be reviewed here')
+            index = state.get('index', last.get('i'))
+            if index not in range(len(ROUTE)):
+                raise Blocked('The failed platform could not be identified')
+            if action == 'reject' or rejected:
+                if action == 'retry':
+                    raise Blocked('This mission was rejected by the owner')
+                if action == 'reject' and not rejected:
+                    state.update(id=identifier, index=index, state='rejected', rejected_at=time.time())
+                    write(path, state)
+                emit_once(identifier, 'mission.rejected', i=index, platform=ROUTE[index])
+                return {'state': 'rejected', 'can_retry': False}
+
+            blockers = []
+            try:
+                require_no_stop(root)
+            except Blocked as exc:
+                blockers.append(str(exc))
+            if not state or any(not (root / name).is_file() for name in (PACKAGE, OWNER, SEO)):
+                blockers.append('The original sealed release package or flight checkpoint is missing')
+            elif action == 'retry' and not blockers:
+                _, owner, _, seo = approved(root, verify_files=True)
+                validate_routes(root, owner, seo)
+                if state.get('fingerprint') != [owner['package_sha256'], digest(root / OWNER), digest(root / SEO)]:
+                    raise Blocked('The saved flight belongs to a different sealed package')
+            if action == 'retry' and blockers:
+                raise Blocked('. '.join(blockers))
+            links = [url for event in events if event['type'].endswith('.destination.published')
+                     and event.get('visibility') == 'public'
+                     for url in (event.get('links') or {'post': event.get('permalink')}).values() if url]
+            return {'state': 'failed', 'can_retry': not blockers, 'blockers': blockers, 'public_links': links}
+    except Timeout:
+        raise Blocked('ONE is working on this mission. Try again when it stops') from None
 
 
 @contextmanager
@@ -386,7 +449,11 @@ def advance(root, *, launch=False, stages=None):
     state_path = root / STATE
     identifier = mission_id(root)
     with FileLock(str(state_path.with_suffix('.lock')), timeout=0):
-        if not state_path.exists() and not launch:
+        saved = read(state_path) if state_path.is_file() else None
+        if saved and saved.get('state') == 'rejected':
+            emit_once(identifier, 'mission.rejected', i=saved['index'], platform=ROUTE[saved['index']])
+            return saved
+        if saved is None and not launch:
             return
         mission, owner, _, seo = approved(root, verify_files=True, ready_only=launch and not state_path.exists())
         validate_routes(root, owner, seo)
@@ -395,7 +462,7 @@ def advance(root, *, launch=False, stages=None):
             owner['approved_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
             write(root / OWNER, owner)
         fingerprint = [owner['package_sha256'], digest(root / OWNER), digest(root / SEO)]
-        state = read(state_path) if state_path.is_file() else {
+        state = saved if saved is not None else {
             'id': identifier, 'fingerprint': fingerprint, 'started': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'exact_cut_approval': GATE_APPROVAL, 'approved_route': list(ROUTE),
             'index': 0, 'stops': {platform: {} for platform in ROUTE}, 'state': 'active'}
