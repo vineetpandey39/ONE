@@ -119,7 +119,7 @@ def _review_batch(reference, shots):
     payload = {"model": "qwen3.5:9b",
         "stream": False, "think": False, "format": schema, "messages": [{"role": "user",
         "content": prompt, "images": [_jpeg(s["image"]) for s in shots] + [_jpeg(reference, (960, 720))]}],
-        "options": {"temperature": 0, "num_predict": 2400, "num_ctx": 16384}}
+        "keep_alive": 0, "options": {"temperature": 0, "num_predict": 2400, "num_ctx": 16384, "num_gpu": 0, "num_thread": 3}}
     # This fixed loopback endpoint is plain HTTP. Avoid initializing an unused
     # TLS context, which can fail when the launcher inherits SSLKEYLOGFILE.
     from openjarvis.one_agents import render_priority

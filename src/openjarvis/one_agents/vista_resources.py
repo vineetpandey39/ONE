@@ -156,6 +156,9 @@ def ffmpeg_runner(run, active):
                    or arg in ("-hwaccel", "cuda") for arg in args):
                 if blender_busy():
                     defer("Blender owns the GPU")
+                gpu_required = True
+            else:
+                gpu_required = False
             check(3)
             bounded = [args[0], "-filter_complex_threads", "2", "-filter_threads", "2"]
             for arg in args[1:-1]:
@@ -163,6 +166,12 @@ def ffmpeg_runner(run, active):
                     bounded.extend(["-threads", "1"])
                 bounded.append(arg)
             args = [*bounded, "-threads", "2", args[-1]]
+            if gpu_required:
+                from .resource_governor import gpu_step
+                with gpu_step("vista-ffmpeg", 1536) as reason:
+                    if reason:
+                        defer(reason)
+                    return run(args)
         return run(args)
     return guarded
 

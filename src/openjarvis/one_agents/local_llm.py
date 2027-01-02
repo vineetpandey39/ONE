@@ -60,6 +60,17 @@ def chat_json(model: str, system: str, payload: dict, *, temperature: float, num
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     from openjarvis.one_agents import vista_resources
     vista_resources.admit(body)
+    if body["options"].get("num_gpu") != 0:
+        from .resource_governor import gpu_step
+        from .render_priority import LocalDeferred
+        with gpu_step("ollama", 6144) as reason:
+            if reason:
+                raise LocalDeferred("GPU capacity: " + reason)
+            return _request_json(body, timeout)
+    return _request_json(body, timeout)
+
+
+def _request_json(body, timeout):
     req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:

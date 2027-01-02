@@ -132,9 +132,19 @@ def _force_align(original_text: str, heard: list[tuple[float, float, str]]) -> l
 
 
 def _audio_aligned_chunks(text: str, audio: Path, language: str) -> list[tuple[float, float, str]]:
+    device = os.environ.get("ONE_SUBTITLE_WHISPER_DEVICE", "cpu")
+    if device in ("auto", "cuda"):
+        from .resource_governor import gpu_step
+        with gpu_step("subtitle-whisper", 3072) as reason:
+            if not reason:
+                return _whisper_chunks(text, audio, language, device)
+        device = "cpu"
+    return _whisper_chunks(text, audio, language, device)
+
+
+def _whisper_chunks(text, audio, language, device):
     from faster_whisper import WhisperModel
 
-    device = os.environ.get("ONE_SUBTITLE_WHISPER_DEVICE", "cpu")
     model = WhisperModel(str(WHISPER_MODEL), device=device, compute_type="float16" if device == "cuda" else "int8")
     # Whisper takes a bare language ("en"); YouTube's tag may carry a region ("en-US").
     segments, _info = model.transcribe(str(audio), language=language.split("-")[0], beam_size=5, word_timestamps=True,

@@ -332,7 +332,7 @@ def _ollama_chat(prompt: str, *, num_predict: int = 500, timeout: float = 60) ->
             "stream": False,
             "think": False,
             "messages": [{"role": "user", "content": prompt}],
-            "options": {"temperature": 0.4, "num_predict": num_predict},
+            "keep_alive": 0, "options": {"temperature": 0.4, "num_predict": num_predict, "num_gpu": 0, "num_thread": 3},
         },
         timeout=timeout,
     )

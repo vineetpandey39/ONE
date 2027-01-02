@@ -247,7 +247,7 @@ def _review_frames(prompt, samples, *, fallback_only=False):
     for model in models:
         body = {"model": model, "stream": False, "format": "json",
                 "messages": [{"role": "user", "content": prompt, "images": images}],
-                "options": {"temperature": 0, "num_predict": 350}}
+                "keep_alive": 0, "options": {"temperature": 0, "num_predict": 350, "num_gpu": 0, "num_thread": 3}}
         if model == "qwen3.5:9b":
             body["think"] = False
         from . import vista_resources

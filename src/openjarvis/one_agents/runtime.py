@@ -803,7 +803,14 @@ def expire_planexium_reservation(job_id: str, *, expected_mission: str) -> bool:
 
 
 def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
+    from . import resource_governor as resources
     with _connect() as db:
+        # Do not probe hardware on empty worker polls or under a writer lock.
+        exists = (db.execute("SELECT 1 FROM jobs WHERE id=? AND status IN ('queued','reserved')", (job_id,))
+                  if job_id else db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1"))
+        if not exists.fetchone():
+            return None
+        machine = resources.sample()
         db.execute("BEGIN IMMEDIATE")
         # A scoped deployment may reserve a job so an older running worker
         # cannot win the claim and execute stale code. Only an exact-id claim
@@ -833,12 +840,12 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
         )
         if vista_gpu.waiting(db):
             planexium_available += " AND NOT (jobs.agent_id IN ('vista','lyra','ares','helios') AND coalesce(jobs.error,'')='vista_gpu_wait')"
-        row = (db.execute(
-                   "SELECT * FROM jobs WHERE status IN ('queued','reserved') AND id = ? AND "
-                   + planexium_available, (job_id,)).fetchone()
-               if job_id else db.execute(
-                   "SELECT * FROM jobs WHERE status = 'queued' AND " + planexium_available
-                   + " ORDER BY created_at LIMIT 1").fetchone())
+        candidates = (db.execute(
+            "SELECT * FROM jobs WHERE status IN ('queued','reserved') AND id = ? AND "
+            + planexium_available, (job_id,)) if job_id else db.execute(
+            "SELECT * FROM jobs WHERE status = 'queued' AND " + planexium_available
+            + " ORDER BY created_at, rowid"))
+        row = resources.select(db, candidates, machine, worker=resources.dispatching())
         if not row:
             return None
         now = _now()
@@ -848,6 +855,7 @@ def claim_job(job_id: str | None = None) -> dict[str, Any] | None:
             (now, now, row["id"], row["status"]),
         ).rowcount
         if not changed:
+            db.rollback()
             return None
     return get_job(row["id"])
 
@@ -1312,7 +1320,7 @@ def _local_plan(job: dict[str, Any]) -> dict[str, Any]:
                     "stream": False,
                     "think": False,
                     "messages": [{"role": "user", "content": prompt}],
-                    "options": {"temperature": 0.2, "num_predict": 700},
+                    "keep_alive": 0, "options": {"temperature": 0.2, "num_predict": 700, "num_gpu": 0, "num_thread": 3},
                 },
                 timeout=180,
             )
@@ -1756,7 +1764,7 @@ def _local_research(prompt: str, max_tokens: int = 2200,
             json={
                 "model": model, "stream": False, "think": False,
                 "messages": [{"role": "user", "content": prompt}],
-                "options": {"temperature": 0.1, "num_predict": max_tokens},
+                "keep_alive": 0, "options": {"temperature": 0.1, "num_predict": max_tokens, "num_gpu": 0, "num_thread": 3},
             },
             timeout=300,
         )
@@ -13843,10 +13851,14 @@ def run_worker(poll_seconds: float = 2.0) -> None:
         print(f"[one-agents] restart recovery skipped: {exc}", flush=True)
     _reconcile_publishing_projection()
 
+    from . import resource_governor as resources
+    max_concurrent = resources.capacity()
+    pools = resources.Pools(_connect)
     try:
-        max_concurrent = max(1, int(os.environ.get("ONE_WORKER_MAX_CONCURRENT_JOBS", "6")))
-    except ValueError:
-        max_concurrent = 6
+        resources.attest(_home(), pools)
+    except OSError as exc:
+        print(f"[resources] startup receipt unavailable {exc}", flush=True)
+    print(f"[resources] pools ready {resources.LIMITS}, global limit {max_concurrent}", flush=True)
 
     active: dict[str, dict[str, Any]] = {}  # job_id -> {thread, job, outcome, deadline}
     last_schedule_check = 0.0
@@ -13917,7 +13929,7 @@ def run_worker(poll_seconds: float = 2.0) -> None:
 
         # Claim new work up to the concurrency limit.
         while len(active) < max_concurrent:
-            job = claim_job()
+            job = pools.claim(claim_job)
             if not job:
                 break
 
@@ -13927,16 +13939,13 @@ def run_worker(poll_seconds: float = 2.0) -> None:
                 def _target() -> None:
                     try:
                         outcome["result"] = execute_job(job)
-                    except Exception as exc:  # noqa: BLE001 - surfaced via outcome
+                    except BaseException as exc:  # noqa: BLE001 - surfaced via outcome
                         outcome["error"] = exc
                         import traceback
                         outcome["traceback"] = traceback.format_exc()
                 return _target
 
-            worker_thread = threading.Thread(
-                target=_make_target(job, outcome), name=f"job-{job['id']}", daemon=True
-            )
-            worker_thread.start()
+            worker_thread = pools.submit(job, _make_target(job, outcome))
             active[job["id"]] = {
                 "thread": worker_thread, "job": job, "outcome": outcome,
                 "deadline": time.time() + _job_watchdog_seconds(job),

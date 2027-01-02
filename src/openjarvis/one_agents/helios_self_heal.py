@@ -785,7 +785,7 @@ def _run_qwen_native_tools(command: list[str], *, repo: Path, timeout: int) -> s
     for _ in range(16):
         remaining = max(1, int(deadline - time.monotonic()))
         body = json.dumps({"model": model, "messages": messages, "tools": tools,
-                           "stream": False, "options": {"temperature": 0.1, "num_ctx": 32768}}).encode()
+                           "stream": False, "keep_alive": 0, "options": {"temperature": 0.1, "num_ctx": 32768, "num_gpu": 0, "num_thread": 3}}).encode()
         from openjarvis.one_agents import render_priority
         if render_priority.paused():
             return subprocess.CompletedProcess(command, 1, "", render_priority.REASON)
