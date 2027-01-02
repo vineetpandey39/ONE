@@ -48,7 +48,8 @@ def parse_packaging(text: str) -> dict[str, str]:
 
 
 def split_list(value: str) -> list[str]:
-    return [p.strip() for p in re.split(r"\s*,\s*", value or "") if p.strip()]
+    # ChatGPT sometimes puts each tag in quotes, and YouTube tags may not hold quotes.
+    return [q for p in re.split(r"\s*,\s*", value or "") if (q := p.strip().strip("\"'“”").strip())]
 
 
 def title_from(pkg: dict[str, str]) -> str:

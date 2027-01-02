@@ -179,6 +179,20 @@ def thumbnails(episode: Path, n: int = 2) -> list[dict]:
                                                      "(left) and Moonly (right), our own 3D characters, for YouTube "
                                                      "thumbnails. Do not generate anything yet. Reply READY."}},
     ]
+    # The hero must look like the one in the film, so its real frames go along when the brief names them.
+    look = str(brief.get("hero_reference") or "")
+    if look:
+        if not Path(look).is_file():
+            raise ValueError("hero_reference in seo/brief.json does not exist: " + look)
+        steps += [
+            {"action": "upload_image_to_chatgpt", "args": {"path": look, "as": "hero_attached"}},
+            {"action": "ask_chatgpt", "args": {"timeout_ms": 180000, "settle_ms": 4000, "expected_markers": ["READY"],
+                                               "as": "hero_ack",
+                                               "prompt": f"These frames are from our finished film and show the episode hero, {hero}. "
+                                                         "In both thumbnails copy this exact design: same wing shape, "
+                                                         "colours and markings, face, eyes and body. Ignore the "
+                                                         "backgrounds here. Do not generate anything yet. Reply READY."}},
+        ]
     for v in variants:
         steps.append({"action": "generate_and_download_chatgpt_image", "args": {
             "prompt": THUMB_PROMPT.format(title=brief["title_seed"], concept=v["concept"], setting=brief["setting"],
