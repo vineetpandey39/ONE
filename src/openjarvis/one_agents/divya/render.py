@@ -80,14 +80,19 @@ def mix(root, mission):
     review=require_review(root,'music-and-pronunciation',binding)
     if review.get('pronunciation_verified') is not True or review.get('lyrics_match_verified') is not True:
         raise Blocked('Actual sung words and pronunciation need listening review')
-    measurement=loudness(source)
+    from openjarvis.one_agents import bass_guard
+    controlled=root/'audio/bass-controlled.wav';controlled.parent.mkdir(parents=True,exist_ok=True)
+    try:bass=bass_guard.fix(source,controlled)
+    except ValueError as exc:raise Blocked(str(exc)) from exc
+    measurement=loudness(controlled)
     if not all(math.isfinite(float(measurement[k])) for k in ('input_i','input_tp','input_lra','input_thresh','target_offset')):
         raise Blocked('Silent or invalid composition cannot be mastered')
     target=root/'audio/master.wav'
     chain=(f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I={measurement['input_i']}:measured_TP={measurement['input_tp']}:"
            f"measured_LRA={measurement['input_lra']}:measured_thresh={measurement['input_thresh']}:offset={measurement['target_offset']}:linear=true")
-    _run(['ffmpeg','-y','-v','error','-i',str(source),'-af',chain,'-ar','48000','-ac','2','-c:a','pcm_s24le',str(target)])
-    write(root/'audio/mastering.json',{'method':'two-pass loudnorm','target_lufs':-16,'true_peak_db':-1.5,'before':measurement,'after':loudness(target),
+    _run(['ffmpeg','-y','-v','error','-i',str(controlled),'-af',chain,'-ar','48000','-ac','2','-c:a','pcm_s24le',str(target)])
+    bass_guard.require(target)
+    write(root/'audio/mastering.json',{'method':'two-pass loudnorm','bass':bass,'target_lufs':-16,'true_peak_db':-1.5,'before':measurement,'after':loudness(target),
           'arrangement':'Full approved composition contains vocals and instruments; no unlicensed beds or external recordings mixed'})
     return {'files':[str(target),str(root/'audio/mastering.json')]}
 

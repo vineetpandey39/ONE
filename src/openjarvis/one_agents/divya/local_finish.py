@@ -32,12 +32,16 @@ def fit_scene(image,width=W,height=H):
 
 def master(root):
     from .core import selected_music
-    src=selected_music(root); dst=root/'audio/master.wav'
+    from openjarvis.one_agents import bass_guard
+    original=selected_music(root); dst=root/'audio/master.wav'
+    src=root/'audio/bass-controlled.wav'; src.parent.mkdir(parents=True,exist_ok=True)
+    bass=bass_guard.fix(original,src)
     measure=loudness(src)
     if not math.isfinite(float(measure['input_i'])): raise ValueError('Silent music')
     chain=f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I={measure['input_i']}:measured_TP={measure['input_tp']}:measured_LRA={measure['input_lra']}:measured_thresh={measure['input_thresh']}:offset={measure['target_offset']}:linear=true"
     _run(['ffmpeg','-y','-v','error','-i',str(src),'-af',chain,'-ar','48000','-ac','2','-c:a','pcm_s24le',str(dst)])
-    write(root/'audio/mastering.json',{'source':str(src),'source_sha256':digest(src),'before':measure,'after':loudness(dst),'human_pronunciation_review':'PENDING','additional_credits':0})
+    bass_guard.require(dst)
+    write(root/'audio/mastering.json',{'source':str(original),'source_sha256':digest(original),'bass':bass,'before':measure,'after':loudness(dst),'human_pronunciation_review':'PENDING','additional_credits':0})
 
 def cues(root,mission):
     data=read(root/'audio/local-transcript.json'); result=[]
